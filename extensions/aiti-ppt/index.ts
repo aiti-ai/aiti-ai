@@ -14,11 +14,11 @@
  */
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, watch, writeFileSync, copyFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync, copyFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -446,30 +446,194 @@ export default {
 
       // ---- narration media + rendering helpers ----
 
-      // POST /tts { text, voice? } -> audio bytes (aiti-ai-speek.tts; edge first, local fallback)
+      // GET /voices -> available TTS voices for the narration settings popup
+      if (p[0] === "voices" && p.length === 1 && req.method === "GET") {
+        const tts = ctx.services?.get?.("aiti-ai-speek.tts") as any;
+        if (!tts) return json({ ok: false, error: "aiti-ai-speek.tts is not available" }, 503);
+        try {
+          if (typeof tts.edgeVoices === "function") {
+            const r = await tts.edgeVoices();
+            const list = (Array.isArray(r?.voices) ? r.voices : [])
+              .map((v: any) => ({ id: String(v?.id || ""), label: String(v?.label || v?.id || ""), sample: v?.sample ? String(v.sample) : "" }))
+              .filter((v: any) => v.id);
+            return json({ ok: true, engine: "edge", voices: list });
+          }
+          if (typeof tts.voices === "function") {
+            const r = await tts.voices();
+            const list = (Array.isArray(r?.voices) ? r.voices : [])
+              .map((v: any) => ({ id: String(v?.id || ""), label: String(v?.label || v?.id || "") }))
+              .filter((v: any) => v.id);
+            return json({ ok: true, engine: "local", voices: list });
+          }
+        } catch (e) {
+          return json({ ok: false, error: "voices probe failed: " + ((e as Error)?.message || e) }, 502);
+        }
+        return json({ ok: true, voices: [] });
+      }
+
+      // POST /tts { text, engine? ("auto"|"edge"|"local"), voice?, localVoice?, provider?, rate? }
+      // -> audio bytes; x-tts-engine reports which backend actually produced it.
       if (p[0] === "tts" && p.length === 1 && req.method === "POST") {
-        const body = (await req.json().catch(() => null)) as null | { text?: unknown; voice?: unknown };
+        const body = (await req.json().catch(() => null)) as null | {
+          text?: unknown; engine?: unknown; voice?: unknown; localVoice?: unknown; provider?: unknown; rate?: unknown;
+        };
         const text = typeof body?.text === "string" ? body.text.trim() : "";
         if (!text) return json({ ok: false, error: "text is required" }, 400);
         const tts = ctx.services?.get?.("aiti-ai-speek.tts") as any;
         if (!tts) return json({ ok: false, error: "aiti-ai-speek.tts is not available" }, 503);
-        const voice = typeof body?.voice === "string" ? body.voice : undefined;
+        const engineReq: "auto" | "edge" | "local" = body?.engine === "edge" || body?.engine === "local" ? body.engine : "auto";
+        const edgeVoice = typeof body?.voice === "string" && body.voice.trim() ? body.voice.trim() : undefined;
+        const localVoice = typeof body?.localVoice === "string" && body.localVoice.trim() ? body.localVoice.trim() : undefined;
+        const provider = typeof body?.provider === "string" && body.provider.trim() ? body.provider.trim() : undefined;
+        const rate = typeof body?.rate === "string" && /^[-+]?\d+(?:\.\d+)?%$/.test(body.rate.trim()) ? body.rate.trim() : undefined;
         let cached: { buffer: Buffer; ext: string; contentType: string } | null = null;
-        try {
-          if (typeof tts.synthesizeEdge === "function") {
-            const r = await tts.synthesizeEdge({ text, voice });
-            if (r?.ok && r.key) cached = await tts.readCached(r.key);
+        let actualEngine = "";
+        let lastErr = "";
+        const tryEdge = async () => {
+          if (typeof tts.synthesizeEdge !== "function") throw new Error("edge-tts 不可用");
+          const r = await tts.synthesizeEdge({ text, ...(edgeVoice ? { voice: edgeVoice } : {}), ...(rate ? { rate } : {}) });
+          if (r?.ok && r.key) {
+            const hit = await tts.readCached(r.key);
+            if (hit?.buffer?.length) { cached = hit; actualEngine = "edge"; return; }
           }
-          if (!cached && typeof tts.synthesize === "function") {
-            const r = await tts.synthesize({ texts: [text], voice });
-            const key = r?.items?.[0]?.key || r?.keys?.[0];
-            if (key) cached = await tts.readCached(key);
+          throw new Error(r?.error || "edge-tts produced no audio");
+        };
+        const tryLocal = async () => {
+          if (typeof tts.synthesize !== "function") throw new Error("本地 TTS 不可用");
+          if (typeof tts.ensure === "function") {
+            const st = await tts.ensure({ ...(provider ? { provider } : {}) });
+            if (st && st.running === false) {
+              const phase = st.prepare?.phase || st.status || (st.starting ? "starting" : "stopped");
+              throw new Error(`本地 TTS 未就绪（${st.error || phase}）`);
+            }
+          }
+          const r = await tts.synthesize({ texts: [text], ...(localVoice ? { voice: localVoice } : {}), ...(provider ? { model: provider } : {}) });
+          const key = r?.items?.[0]?.key || r?.keys?.[0];
+          if (key) {
+            const hit = await tts.readCached(key);
+            if (hit?.buffer?.length) { cached = hit; actualEngine = "local"; return; }
+          }
+          throw new Error(r?.error || r?.items?.[0]?.error || "本地 TTS produced no audio");
+        };
+        try {
+          if (engineReq === "edge") await tryEdge();
+          else if (engineReq === "local") await tryLocal();
+          else {
+            try { await tryEdge(); } catch (e) { lastErr = String((e as Error)?.message || e); }
+            if (!cached) {
+              try { await tryLocal(); } catch (e) { lastErr = [lastErr, String((e as Error)?.message || e)].filter(Boolean).join(" / "); }
+            }
           }
         } catch (e) {
-          return json({ ok: false, error: "TTS failed: " + ((e as Error)?.message || e) }, 502);
+          lastErr = String((e as Error)?.message || e);
         }
-        if (!cached) return json({ ok: false, error: "TTS produced no audio (check aiti-ai-speek settings)" }, 502);
-        return new Response(new Uint8Array(cached.buffer), { headers: { "content-type": cached.contentType || "audio/mpeg", "cache-control": "no-store" } });
+        if (!cached) return json({ ok: false, error: "TTS failed: " + (lastErr || "no audio") }, 502);
+        return new Response(new Uint8Array(cached.buffer), {
+          headers: {
+            "content-type": cached.contentType || "audio/mpeg",
+            "cache-control": "no-store",
+            "x-tts-engine": actualEngine || engineReq,
+          },
+        });
+      }
+
+      // POST /narration/ai { slides:[{index,current,title,paragraphs,bullets,tables,notes}] }
+      // -> AI-rewritten spoken narration (tables summarized, not read cell by cell)
+      if (p[0] === "narration" && p[1] === "ai" && p.length === 2 && req.method === "POST") {
+        const invoke = (ctx as any).invokeAI;
+        if (typeof invoke !== "function") return json({ ok: false, error: "host AI 通道不可用（invokeAI 未提供）" }, 503);
+        const body = (await req.json().catch(() => null)) as null | { slides?: unknown };
+        const rawSlides = Array.isArray(body?.slides) ? (body!.slides as any[]).slice(0, 40) : [];
+        if (!rawSlides.length) return json({ ok: false, error: "slides is required" }, 400);
+        const clip = (v: unknown, n: number) => String(v ?? "").slice(0, n);
+        const slides = rawSlides.map((s: any, i: number) => ({
+          index: Number.isFinite(Number(s?.index)) ? Number(s.index) : i + 1,
+          current: clip(s?.current, 2000),
+          title: clip(s?.title, 400),
+          paragraphs: (Array.isArray(s?.paragraphs) ? s.paragraphs : []).slice(0, 20).map((x: unknown) => clip(x, 600)),
+          bullets: (Array.isArray(s?.bullets) ? s.bullets : []).slice(0, 30).map((x: unknown) => clip(x, 600)),
+          tables: (Array.isArray(s?.tables) ? s.tables : []).slice(0, 5).map((t: any) =>
+            (Array.isArray(t) ? t : []).slice(0, 15).map((row: any) =>
+              (Array.isArray(row) ? row : []).slice(0, 12).map((c: unknown) => clip(c, 240)))),
+          notes: clip(s?.notes, 1200),
+        }));
+        const system = [
+          "你是演示文稿的演说词编辑，把每页的页面内容（标题、段落、要点、表格、演讲者备注）改写成可直接朗读的演讲解说词。",
+          "要求：",
+          "1. 语言与原页面/原解说词一致（中文页面用中文，英文页面用英文）。",
+          "2. 口语化、自然、像真人在演讲；每页 1–3 句，约 40–180 字（英文按 20–90 words），按信息量调整。",
+          "3. 遇到表格时不要逐格朗读或罗列单元格，要用一句顺畅的话归纳表格表达的结论、趋势或对比（例如“对比下来，A 更…，B 更…”）。",
+          "4. 保留关键数字、专有名词和页面里的事实，不要编造未出现的信息。",
+          "5. current 非空时视为用户原稿：保留原意和关键信息，润色、顺句、去除机械感；current 为空时依据 title/paragraphs/bullets/tables/notes 起草。",
+          "6. 不要输出标题、页码、编号、Markdown、列表或任何解释；只返回严格 JSON。",
+          '返回格式：{"slides":[{"index":1,"text":"..."}]}；index 必须与输入 slides[].index 一致，且每个输入页恰好返回一条。',
+        ].join("\n");
+        const parseAiNarration = (rawText: string) => {
+          const raw = String(rawText || "").trim();
+          const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
+          let parsed: any = null;
+          try { parsed = JSON.parse(cleaned); } catch {
+            const m = cleaned.match(/\{[\s\S]*\}/);
+            if (m) { try { parsed = JSON.parse(m[0]); } catch { /* fall through */ } }
+          }
+          const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.slides) ? parsed.slides : [];
+          return list
+            .map((it: any) => ({ index: Number(it?.index), text: typeof it?.text === "string" ? it.text.trim() : "" }))
+            .filter((it: any) => Number.isFinite(it.index) && it.index > 0 && it.text);
+        };
+        // The core invokeAI default can pick a plan-scoped model that cannot serve
+        // one-shot completions; use the host model picker's default + ok models as retry candidates.
+        let candidates: Array<{ provider?: string; modelId?: string }> = [];
+        try {
+          const mr = await fetch(apiBase(req) + "/api/models", {
+            method: "POST", headers: { "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(5000),
+          });
+          const md: any = await mr.json().catch(() => null);
+          const addCand = (provider: unknown, modelId: unknown) => {
+            if (typeof provider !== "string" || !provider || typeof modelId !== "string" || !modelId) return;
+            if (/combo/i.test(provider)) return;
+            if (candidates.some((c) => c.provider === provider && c.modelId === modelId)) return;
+            candidates.push({ provider, modelId });
+          };
+          if (md?.defaultModel) addCand(md.defaultModel.provider, md.defaultModel.modelId);
+          for (const m of Array.isArray(md?.modelList) ? md.modelList : []) {
+            if (candidates.length >= 8) break;
+            if (m?.avail !== "ok") continue;
+            addCand(m.provider, m.id);
+          }
+        } catch { /* fall back to invokeAI default */ }
+        if (!candidates.length) candidates = [{}];
+        let chosen: { r: any; out: any[] } | null = null;
+        let lastErr = "";
+        for (const cand of candidates.slice(0, 5)) {
+          let timer: any = null;
+          try {
+            const r: any = await Promise.race([
+              Promise.resolve().then(() => invoke({
+                ...(cand.provider ? { provider: cand.provider, modelId: cand.modelId } : {}),
+                system,
+                messages: [{ role: "user", content: JSON.stringify({ slides }, null, 2) }],
+                maxTokens: Math.min(4000, 400 + slides.length * 300),
+                temperature: 0.6,
+                reasoning: "off",
+                caller: "aiti-ppt/narration-ai",
+              })),
+              new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error("AI 请求超时（30s）")), 30_000);
+              }),
+            ]);
+            const raw = String(r?.text || "").trim();
+            const out = parseAiNarration(raw);
+            if (out.length) { chosen = { r, out }; break; }
+            lastErr = raw ? "AI 返回格式无法解析：" + raw.slice(0, 160) : `模型 ${cand.provider || "default"}/${cand.modelId || ""} 返回空内容`;
+          } catch (e) {
+            lastErr = (e as Error)?.message || String(e);
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
+        }
+        if (!chosen) return json({ ok: false, error: "AI 优化失败：" + (lastErr || "没有可用模型") }, 502);
+        return json({ ok: true, slides: chosen.out, provider: chosen.r?.provider || null, model: chosen.r?.model || null });
       }
 
       // POST /assets { deckPath, name, mime, base64 } -> save narration audio next to the deck
@@ -523,10 +687,44 @@ export default {
         if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
         const videoPath = deckPath.replace(/\.ppt\.html$/i, ".mp4");
         const vsApi = apiBase(req) + "/api/extensions/aiti-video-studio";
-        const run = await runScript(skill.dir, "video.mjs", [deckPath, "--out", videoPath, "--vs-api", vsApi, "--json"], 1_200_000);
-        const summary = parseSummary(run.stdout);
-        if (run.code !== 0) return json({ ok: false, error: (run.stderr || run.stdout).slice(-4000), summary }, 500);
-        return json({ ok: true, video: videoPath, summary });
+        // No narration block in the deck -> draft narration from the visible slide text
+        // and hand video.mjs a temporary copy (same dir so relative assets resolve).
+        let runDeck = deckPath;
+        let tempDeck = "";
+        try {
+          const narMod = await import(pathToFileURL(path.join(skill.dir, "scripts", "narration.mjs")).href) as any;
+          const rawHtml = readFileSync(deckPath, "utf8");
+          const existing = typeof narMod.readNarration === "function" ? narMod.readNarration(rawHtml) : null;
+          const prevSlides = existing && Array.isArray(existing.slides) ? existing.slides : [];
+          const hasSpeech = prevSlides.some((s: any) => s && (String(s.text || "").trim() || s.audio));
+          if (!hasSpeech && typeof narMod.autoNarration === "function" && typeof narMod.writeNarration === "function") {
+            const auto = narMod.autoNarration(rawHtml);
+            const merged = (auto.slides || []).map((a: any, i: number) => ({ ...(prevSlides[i] || {}), text: a.text }));
+            const narration = typeof narMod.normalizeNarration === "function"
+              ? narMod.normalizeNarration({ ...(existing || {}), slides: merged }, merged.length)
+              : { ...(existing || {}), slides: merged };
+            tempDeck = path.join(path.dirname(deckPath), `.${path.basename(deckPath)}.${randomUUID().slice(0, 8)}.auto.ppt.html`);
+            writeFileSync(tempDeck, narMod.writeNarration(rawHtml, narration));
+            runDeck = tempDeck;
+          }
+        } catch { /* narration helper unavailable: run video.mjs on the original deck */ }
+        try {
+          // edge-tts occasionally returns an empty stream; per-segment results are cached,
+          // so retrying the same run only synthesizes the missing pieces.
+          let run: ExportRun = { code: -1, stdout: "", stderr: "" };
+          let summary: any = null;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            run = await runScript(skill.dir, "video.mjs", [runDeck, "--out", videoPath, "--vs-api", vsApi, "--json"], 1_200_000);
+            summary = parseSummary(run.stdout);
+            if (run.code === 0) break;
+            if (!/tts produced no audio/i.test(run.stderr || run.stdout)) break;
+          }
+          if (run.code !== 0) return json({ ok: false, error: (run.stderr || run.stdout).slice(-4000), summary }, 500);
+          if (summary && typeof summary === "object" && "deck" in summary) summary.deck = deckPath;
+          return json({ ok: true, video: videoPath, summary });
+        } finally {
+          if (tempDeck) { try { rmSync(tempDeck, { force: true }); } catch { /* ignore */ } }
+        }
       }
 
       // POST /publish { deckPath, target, deploy?, repo? } -> static site (+ optional push/deploy)
@@ -606,12 +804,18 @@ export default {
         const which = (bin: string) => { try { execFileSync("which", [bin], { stdio: ["ignore", "ignore", "ignore"] }); return true; } catch { return false; } };
         let videoStudio = false;
         try {
+          // cli-info is the authoritative "Video Studio can render" probe: it answers fast
+          // (health runs environment detection and can exceed any short capability timeout).
           const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 1500);
-          const r = await fetch(apiBase(req) + "/api/extensions/aiti-video-studio/health", { signal: ctrl.signal });
-          clearTimeout(timer);
-          videoStudio = r.ok;
-        } catch { /* not running / not installed */ }
+          const timer = setTimeout(() => ctrl.abort(), 5000);
+          try {
+            const r = await fetch(apiBase(req) + "/api/extensions/aiti-video-studio/cli-info", { signal: ctrl.signal, cache: "no-store" });
+            const d = (await r.json().catch(() => null)) as { ok?: boolean; available?: boolean } | null;
+            videoStudio = !!(r.ok && d && d.ok && d.available);
+          } finally {
+            clearTimeout(timer);
+          }
+        } catch { /* not running / not installed / older extension without cli-info */ }
         const skill = resolveSkillDir();
         return json({
           ok: true,

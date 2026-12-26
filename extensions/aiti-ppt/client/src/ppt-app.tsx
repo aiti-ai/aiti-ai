@@ -12,17 +12,80 @@ import { apiUrl, sendChatMessage } from "./host-shim";
 
 const API = "/api/extensions/aiti-ppt";
 
+type VoiceEngine = "auto" | "edge" | "local" | "browser";
+type MobileTab = "lib" | "edit" | "preview" | "export";
+type VoiceSettings = {
+  enabled: boolean;
+  engine: VoiceEngine;
+  edgeVoice: string;
+  localProvider: string;
+  localVoice: string;
+  browserVoice: string;
+  rate: string;
+  volume: number;
+  subtitles: boolean;
+};
+const VOICE_SETTINGS_KEY = "aiti-ppt:voice-settings";
+const VOICE_RATES = ["-50%", "-25%", "-10%", "+0%", "+10%", "+25%", "+50%", "+100%"];
+const LOCAL_PROVIDERS = [
+  { id: "hojo-40m", label: "Hojo 40M · CPU · 内置音色" },
+  { id: "hojo-80m", label: "Hojo 80M · 克隆音色" },
+  { id: "qwen3-0.6b", label: "Qwen3 0.6B · 需 torch" },
+  { id: "stub", label: "stub · 链路排障" },
+];
+const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
+  enabled: true,
+  engine: "auto",
+  edgeVoice: "zh-CN-XiaoxiaoNeural",
+  localProvider: "hojo-40m",
+  localVoice: "",
+  browserVoice: "",
+  rate: "+0%",
+  volume: 1,
+  subtitles: true,
+};
+
+function readVoiceSettings(): VoiceSettings {
+  try {
+    const raw = localStorage.getItem(VOICE_SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_VOICE_SETTINGS };
+    const v = JSON.parse(raw);
+    const engine: VoiceEngine = ["auto", "edge", "local", "browser"].includes(v?.engine) ? v.engine : "auto";
+    const legacyVoice = typeof v?.voice === "string" ? v.voice.trim() : "";
+    return {
+      enabled: v?.enabled !== false,
+      engine,
+      edgeVoice: typeof v?.edgeVoice === "string" && v.edgeVoice.trim() ? v.edgeVoice.trim() : (legacyVoice || DEFAULT_VOICE_SETTINGS.edgeVoice),
+      localProvider: typeof v?.localProvider === "string" && v.localProvider.trim() ? v.localProvider.trim() : DEFAULT_VOICE_SETTINGS.localProvider,
+      localVoice: typeof v?.localVoice === "string" ? v.localVoice.trim() : "",
+      browserVoice: typeof v?.browserVoice === "string" ? v.browserVoice.trim() : "",
+      rate: typeof v?.rate === "string" && /^[-+]?\d+(?:\.\d+)?%$/.test(v.rate) ? v.rate : DEFAULT_VOICE_SETTINGS.rate,
+      volume: typeof v?.volume === "number" && Number.isFinite(v.volume) ? Math.max(0, Math.min(1, v.volume)) : 1,
+      subtitles: v?.subtitles !== false,
+    };
+  } catch {
+    return { ...DEFAULT_VOICE_SETTINGS };
+  }
+}
+
+function rateMultiplier(rate: string): number {
+  const m = /^([-+]?\d+(?:\.\d+)?)%$/.exec(String(rate || ""));
+  if (!m) return 1;
+  return Math.min(2, Math.max(0.5, 1 + Number(m[1]) / 100));
+}
+
 const CSS = `
 .ppt-mask { position: fixed; inset: 0; z-index: 2147483000; background: rgba(0,0,0,.32); display: flex; align-items: center; justify-content: center; }
 .ppt-panel { width: 1100px; max-width: calc(100vw - 20px); height: min(780px, 92vh); display: flex; flex-direction: column; overflow: hidden; color-scheme: light;
   background: #ffffff; color: #1a1a1a; border: 1px solid #e0e0e0; border-radius: 12px;
   box-shadow: 0 16px 64px rgba(0,0,0,.25); font-size: 13px; line-height: 1.5; }
+.ppt-shell { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; max-height: 100vh; max-height: 100dvh; }
 .ppt-embedwrap { width: 100%; height: 100%; min-height: 0; display: flex; }
 .ppt-panel.embedded { width: 100%; height: 100%; max-width: none; border: none; border-radius: 0; box-shadow: none; }
 .ppt-body { flex: 1; min-height: 0; display: flex; }
-.ppt-work { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.ppt-lib { width: 270px; flex-shrink: 0; border-right: 1px solid #e0e0e0; background: #f8f9fb; display: flex; flex-direction: column; min-height: 0; }
-.ppt-lib-top { padding: 10px; display: flex; flex-direction: column; gap: 7px; border-bottom: 1px solid #e5e7eb; }
+.ppt-work { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.ppt-lib { width: 270px; flex-shrink: 0; border-right: 1px solid #e0e0e0; background: #f8f9fb; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.ppt-lib-top { padding: 10px; display: flex; flex-direction: column; gap: 7px; border-bottom: 1px solid #e5e7eb; flex-shrink: 0; }
 .ppt-lib-row { display: flex; gap: 6px; align-items: center; }
 .ppt-lib-row .ppt-btn { padding: 4px 9px; font-size: 11.5px; }
 .ppt-lib-input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid #d8d8d8; border-radius: 6px; font-size: 12px; background: #fff; color: #1a1a1a; outline: none; }
@@ -34,18 +97,20 @@ const CSS = `
 .ppt-lib-item.on { background: #e3ecff; border-color: #b8ccf8; }
 .ppt-lib-name { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1a1a1a; }
 .ppt-lib-meta { font-size: 11px; color: #7b8494; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ppt-lib-foot { border-top: 1px solid #e5e7eb; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.ppt-lib-foot { border-top: 1px solid #e5e7eb; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
 .ppt-lib-chips { display: flex; gap: 5px; flex-wrap: wrap; }
 .ppt-cap { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; background: #f1f3f6; color: #9aa3b2; border: 1px solid #e5e7eb; }
 .ppt-cap.ok { background: #eaf7ee; color: #15803d; border-color: #c9ebd4; }
+.ppt-lib-err { display: none; }
 @media (max-width: 900px) {
   .ppt-body { flex-direction: column; }
-  .ppt-lib { width: auto; max-height: 38vh; border-right: none; border-bottom: 1px solid #e0e0e0; }
+  .ppt-lib { width: auto; max-height: 45vh; border-right: none; border-bottom: 1px solid #e0e0e0; }
 }
-.ppt-head { display: flex; align-items: center; gap: 10px; padding: 11px 16px; border-bottom: 1px solid #e0e0e0; flex-shrink: 0; background: #f7f7f7; }
-.ppt-title { font-size: 14px; font-weight: 700; }
-.ppt-sub { color: #888; font-size: 11.5px; }
+.ppt-head { display: flex; align-items: center; gap: 10px; padding: 11px 16px; border-bottom: 1px solid #e0e0e0; flex-shrink: 0; background: #f7f7f7; flex-wrap: nowrap; }
+.ppt-title { font-size: 14px; font-weight: 700; white-space: nowrap; flex-shrink: 0; }
+.ppt-sub { color: #888; font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ppt-x { margin-left: auto; border: none; background: none; cursor: pointer; color: #888; font-size: 16px; line-height: 1; padding: 4px 6px; border-radius: 6px; }
+.ppt-head:has(> [data-ext-corner-group]) > .ppt-x { margin-left: 0; }
 .ppt-x:hover { background: #eee; color: #1a1a1a; }
 .ppt-bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid #e0e0e0; flex-wrap: wrap; flex-shrink: 0; }
 .ppt-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; border: 1px solid #d8d8d8; border-radius: 7px; cursor: pointer;
@@ -59,15 +124,15 @@ const CSS = `
 .ppt-chip b { color: #1a1a1a; font-weight: 600; }
 .ppt-chip button { border: none; background: none; cursor: pointer; color: inherit; padding: 0 0 0 2px; }
 .ppt-main { flex: 1; min-height: 0; display: flex; gap: 0; }
-.ppt-left { flex: 1 1 46%; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid #e0e0e0; }
-.ppt-right { flex: 1 1 54%; min-width: 0; display: flex; flex-direction: column; background: #f4f6fb; }
+.ppt-left { flex: 1 1 46%; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid #e0e0e0; }
+.ppt-right { flex: 1 1 54%; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: #f4f6fb; }
 .ppt-ta { flex: 1; min-height: 0; width: 100%; box-sizing: border-box; resize: none; padding: 12px 14px; border: none; outline: none;
   background: #ffffff; color: #1a1a1a; font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .ppt-pvhead { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid #e0e0e0; flex-shrink: 0; }
 .ppt-pvhead .ppt-btn { padding: 2px 9px; }
 .ppt-pvhead .ppt-count { font-size: 11.5px; color: #777; }
-.ppt-framewrap { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
-.ppt-frame { display: block; width: 100%; border: 1px solid #d8d8d8; border-radius: 8px; background: #fff; }
+.ppt-framewrap { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; justify-content: center; align-items: flex-start; }
+.ppt-frame { display: block; max-width: 100%; flex-shrink: 0; border: 1px solid #d8d8d8; border-radius: 8px; background: #fff; }
 .ppt-foot { flex-shrink: 0; border-top: 1px solid #e0e0e0; padding: 8px 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 38px; }
 .ppt-msg { font-size: 12px; }
 .ppt-msg.ok { color: #16a34a; }
@@ -79,19 +144,66 @@ const CSS = `
 .ppt-spin { display: inline-block; width: 11px; height: 11px; border: 2px solid rgba(255,255,255,.4); border-top-color: #fff; border-radius: 50%; animation: ppt-spin .8s linear infinite; }
 @keyframes ppt-spin { to { transform: rotate(360deg); } }
 .ppt-present { position: fixed; inset: 0; z-index: 2147483600; background: #0b0d12; color: #e5e7eb; display: flex; flex-direction: column; }
+.ppt-present:fullscreen { width: 100vw; height: 100vh; }
+.ppt-present:-webkit-full-screen { width: 100vw; height: 100vh; }
+.ppt-present:focus { outline: none; }
 .ppt-present-top { height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: #11141b; border-bottom: 1px solid #232a36; flex-shrink: 0; }
 .ppt-present-count { font-size: 12px; color: #9aa4b2; font-variant-numeric: tabular-nums; }
 .ppt-present-hint { font-size: 11.5px; color: #68717f; }
+.ppt-present-hint-touch { display: none; }
+.ppt-present-lbl-short { display: none; }
 .ppt-present-actions { margin-left: auto; display: flex; gap: 8px; }
 .ppt-present-actions .ppt-btn { background: #1a202b; color: #e5e7eb; border-color: #2c3543; }
 .ppt-present-actions .ppt-btn:hover { background: #232c3a; }
-.ppt-present-stage { flex: 1; min-height: 0; position: relative; }
+.ppt-present-actions .ppt-btn.exit { background: #3a1b22; border-color: #7f2a39; color: #fecdd3; }
+.ppt-present-actions .ppt-btn.exit:hover { background: #4c2029; }
+/* Hide chrome without removing it from flex layout: the slide stage must keep
+   the exact same size/position when controls toggle (no height/scale jump). */
+.ppt-present.chrome-hidden .ppt-present-top,
+.ppt-present.chrome-hidden .ppt-progress,
+.ppt-present.chrome-hidden .ppt-notes { visibility: hidden; pointer-events: none; }
+.ppt-present.chrome-hidden .ppt-nav { visibility: hidden; pointer-events: none; }
+.ppt-present-stage { flex: 1; min-height: 0; position: relative; touch-action: none; -webkit-user-select: none; user-select: none; }
+@media (hover: none) and (pointer: coarse) {
+  .ppt-present-hint-desktop { display: none; }
+  .ppt-present-hint-touch { display: inline; }
+  .ppt-present-actions .ppt-btn { padding: 9px 12px; font-size: 13px; }
+  .ppt-nav { width: 48px; height: 48px; }
+}
+@media (max-width: 720px) {
+  .ppt-present-top { height: auto; min-height: 44px; flex-wrap: wrap; padding: 6px 10px; gap: 6px; }
+  .ppt-present-hint { display: none !important; }
+  .ppt-present-actions { flex-wrap: wrap; }
+  .ppt-present-actions .ppt-btn { padding: 6px 10px; }
+}
 .ppt-present-stage iframe { display: block; width: 100%; height: 100%; border: none; background: #0b0d12; }
+.ppt-subtitle { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: 86%; padding: 8px 18px; border-radius: 8px;
+  background: rgba(0,0,0,.72); color: #fff; font-size: clamp(16px, 2.4vmin, 28px); line-height: 1.5; text-align: center;
+  white-space: pre-wrap; pointer-events: none; z-index: 2; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
 .ppt-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 42px; height: 42px; border-radius: 50%; border: 1px solid rgba(255,255,255,.18); background: rgba(15,20,28,.75); color: #fff; font-size: 22px; line-height: 1; cursor: pointer; opacity: .55; }
 .ppt-nav:hover { opacity: 1; }
 .ppt-nav.left { left: 14px; }
 .ppt-nav.right { right: 14px; }
 .ppt-notes { flex-shrink: 0; max-height: 28vh; overflow: auto; padding: 10px 16px; background: #11141b; border-top: 1px solid #232a36; font-size: 13px; line-height: 1.6; white-space: pre-wrap; color: #c9d1dc; }
+.ppt-voice-mask { position: absolute; inset: 0; z-index: 20; background: rgba(0,0,0,.45); display: flex; align-items: flex-start; justify-content: center; padding-top: 56px; }
+.ppt-voice-pop { width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 80px); overflow: auto; background: #151a24; color: #e5e7eb; border: 1px solid #2c3543; border-radius: 12px; box-shadow: 0 18px 60px rgba(0,0,0,.5); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.ppt-voice-head { display: flex; align-items: center; justify-content: space-between; }
+.ppt-voice-head b { font-size: 14px; }
+.ppt-voice-x { border: none; background: none; color: #9aa4b2; cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 4px; }
+.ppt-voice-row, .ppt-voice-field { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ppt-voice-field > span { flex-shrink: 0; min-width: 60px; color: #b6c0ce; }
+.ppt-voice-field select { flex: 1; min-width: 0; background: #1e2530; color: #e5e7eb; border: 1px solid #2c3543; border-radius: 6px; padding: 5px 8px; font-size: 12.5px; }
+.ppt-voice-field input[type=range] { flex: 1; min-width: 0; accent-color: #4f8cff; }
+.ppt-voice-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.ppt-voice-foot .ppt-muted { flex: 1; min-width: 120px; color: #8b96a5; font-size: 11.5px; }
+.ppt-voice-box { border: 1px solid #2c3543; border-radius: 8px; padding: 9px 10px; display: flex; flex-direction: column; gap: 8px; background: #11161f; }
+.ppt-voice-boxhd { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: #cdd5e1; }
+.ppt-voice-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #2b3340; color: #b6c0ce; white-space: nowrap; }
+.ppt-voice-badge.ok { background: #163a27; color: #6ee7a8; }
+.ppt-voice-badge.warn { background: #3d2a15; color: #fbbf24; }
+.ppt-voice-mini { font-size: 11px; color: #8b96a5; line-height: 1.45; }
+.ppt-voice-mini.warn { color: #fbbf24; }
+.ppt-voice-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ppt-progress { height: 3px; background: #232a36; flex-shrink: 0; }
 .ppt-progress > div { height: 100%; background: #4f8cff; transition: width .25s ease; }
 .ppt-airow { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid #e0e0e0; background: #f8faff; flex-wrap: wrap; }
@@ -122,6 +234,69 @@ const CSS = `
 .ppt-fixactions { display: flex; justify-content: flex-end; gap: 8px; }
 .ppt-narr-ta { flex: 1 1 100%; width: 100%; box-sizing: border-box; min-height: 70px; resize: vertical; padding: 7px 9px; border: 1px solid #d8d8d8; border-radius: 7px; font: 12px/1.6 inherit; color: #1a1a1a; background: #fff; }
 @media (max-width: 860px) { .ppt-main { flex-direction: column; } .ppt-left { border-right: none; border-bottom: 1px solid #e0e0e0; flex-basis: 45%; } }
+
+/* Small screens: one pane at a time via tabs (library / editor / preview / export) so
+   flex children never squeeze or overlap each other in a phone-sized viewport. */
+.ppt-mobile-tabs { display: none; }
+@media (max-width: 860px), (max-height: 560px) {
+  .ppt-mask { height: 100vh; height: 100dvh; }
+  .ppt-shell { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); box-sizing: border-box; }
+  .ppt-head { padding: 8px 10px; gap: 6px; }
+  .ppt-title { font-size: 14.5px; }
+  .ppt-sub { display: none; }
+  .ppt-x { padding: 6px 8px; font-size: 18px; }
+  .ppt-mobile-tabs { display: flex; flex-shrink: 0; background: #f7f7f7; border-bottom: 1px solid #e0e0e0; }
+  .ppt-mtab { flex: 1 1 0; min-width: 0; border: none; border-bottom: 2px solid transparent; background: none; padding: 10px 4px; font-size: 13px; font-weight: 500; color: #5b6472; cursor: pointer; }
+  .ppt-mtab.on { color: #245bce; border-bottom-color: #245bce; font-weight: 700; }
+  .ppt-body { flex-direction: column; }
+  .ppt-lib { display: none; width: auto; max-height: none; flex: 1 1 auto; min-height: 0; border-right: none; border-bottom: none; overflow: hidden; }
+  .ppt-panel.ppt-m-lib .ppt-lib { display: flex; }
+  .ppt-panel.ppt-m-lib .ppt-work { display: none; }
+  .ppt-work { flex: 1 1 auto; }
+  .ppt-main { flex-direction: column; flex: 1 1 auto; min-height: 0; }
+  .ppt-left, .ppt-right { flex: 1 1 auto; min-height: 0; }
+  .ppt-left { border-right: none; border-bottom: none; }
+  .ppt-panel.ppt-m-edit .ppt-right, .ppt-panel.ppt-m-preview .ppt-left { display: none; }
+  .ppt-panel.ppt-m-edit .ppt-ta { padding: 10px 12px; font-size: 12.5px; }
+  .ppt-bar { display: none; }
+  .ppt-panel.ppt-m-export .ppt-bar { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 8px; padding: 10px; overflow-y: auto; }
+  .ppt-panel.ppt-m-export .ppt-bar .ppt-btn, .ppt-panel.ppt-m-export .ppt-bar .ppt-sel { width: 100%; min-height: 40px; justify-content: center; box-sizing: border-box; font-size: 13.5px; }
+  .ppt-panel.ppt-m-export .ppt-bar .ppt-chip { align-self: flex-start; }
+  .ppt-panel.ppt-m-export .ppt-main, .ppt-panel.ppt-m-export .ppt-dock, .ppt-panel.ppt-m-lib .ppt-dock { display: none; }
+  .ppt-lib-top { padding: 8px; gap: 6px; }
+  .ppt-lib-foot { padding: 8px; }
+  .ppt-lib-item { padding: 10px; }
+  .ppt-lib-row .ppt-btn, .ppt-lib-filters .ppt-btn { padding: 7px 10px; font-size: 12.5px; }
+  .ppt-panel.ppt-m-lib .ppt-lib-err { display: block; }
+  .ppt-lib-input, .ppt-sel { min-height: 36px; box-sizing: border-box; font-size: 13px; }
+  .ppt-pvhead { flex-wrap: wrap; padding: 6px 8px; gap: 6px; }
+  .ppt-pvhead .ppt-btn { padding: 7px 12px; font-size: 13px; }
+  .ppt-pvhead .ppt-muted { display: none; }
+  .ppt-framewrap { padding: 8px; }
+  .ppt-dock { max-height: 46vh; }
+  .ppt-dock-tabs { padding: 4px 8px 0; }
+  .ppt-tab { padding: 8px 12px; }
+  .ppt-dock-body { padding: 8px; gap: 8px; }
+  .ppt-aiinput { min-width: 0; flex-basis: 100%; }
+  .ppt-foot { padding: 6px 10px; gap: 6px; max-height: 28vh; overflow-y: auto; font-size: 11.5px; }
+  .ppt-foot-tool { display: none; }
+  .ppt-present-top { height: auto; min-height: 44px; flex-wrap: nowrap; overflow-x: auto; gap: 8px; padding: 6px 8px; -webkit-overflow-scrolling: touch; }
+  .ppt-present-count { flex-shrink: 0; }
+  .ppt-present-hint { display: none !important; }
+  .ppt-present-actions { margin-left: 0; flex-wrap: nowrap; flex-shrink: 0; gap: 4px; }
+  .ppt-present-actions .ppt-btn { padding: 8px 8px; font-size: 12.5px; }
+  .ppt-present-lbl-full { display: none; }
+  .ppt-present-lbl-short { display: inline; }
+  .ppt-notes { max-height: 32vh; }
+  .ppt-voice-mask { padding-top: 12px; }
+  .ppt-voice-pop { max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); }
+  .ppt-fixactions { flex-wrap: wrap; }
+  .ppt-framewrap { align-items: center; }
+}
+@media (max-width: 350px) {
+  .ppt-present-top { flex-wrap: wrap; }
+  .ppt-present-actions { flex-wrap: wrap; }
+}
 `;
 
 const PREVIEW_CSS = `
@@ -131,12 +306,46 @@ html, body { margin: 0 !important; padding: 0 !important; background: #eef1f7 !i
 `;
 
 const PRESENT_CSS = `
-html, body { margin: 0 !important; padding: 0 !important; background: #0b0d12 !important; overflow: hidden !important; }
+html, body { margin: 0 !important; padding: 0 !important; background: #0b0d12 !important; overflow: hidden !important; touch-action: none !important; overscroll-behavior: none !important; -webkit-user-select: none !important; user-select: none !important; }
 .slide { visibility: hidden !important; position: absolute !important; left: 0 !important; top: 0 !important; }
 .slide.__ppt_sel__ { visibility: visible !important; transform-origin: top left !important; }
 @keyframes ppt-enter { from { opacity: 0; } to { opacity: 1; } }
 .slide.__ppt_anim__ { animation: ppt-enter .32s ease; }
 `;
+
+/** Fullscreen API helpers with the WebKit-prefixed fallback (iPad Safari). */
+function fsElement(): Element | null {
+  if (typeof document === "undefined") return null;
+  const d = document as any;
+  return d.fullscreenElement || d.webkitFullscreenElement || null;
+}
+
+function requestFullscreen(el: HTMLElement): Promise<void> {
+  const anyEl = el as any;
+  try {
+    if (typeof anyEl.requestFullscreen === "function") return anyEl.requestFullscreen();
+    if (typeof anyEl.webkitRequestFullscreen === "function") {
+      const r = anyEl.webkitRequestFullscreen();
+      return r && typeof r.then === "function" ? r : Promise.resolve();
+    }
+  } catch (e) {
+    return Promise.reject(e);
+  }
+  return Promise.reject(new Error("fullscreen unsupported"));
+}
+
+function exitFullscreen(): void {
+  if (typeof document === "undefined") return;
+  const d = document as any;
+  try {
+    if (typeof d.exitFullscreen === "function" && (d.fullscreenElement || d.webkitFullscreenElement)) {
+      const p = d.exitFullscreen();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    } else if (typeof d.webkitExitFullscreen === "function" && d.webkitFullscreenElement) {
+      d.webkitExitFullscreen();
+    }
+  } catch { /* ignore */ }
+}
 
 const STYLE_ID = "aiti-ppt-styles";
 function ensureStyles(): void {
@@ -197,6 +406,52 @@ function writeNarrationBlock(html: string, narration: any): string {
   return html + "\n" + block;
 }
 
+/** Plain narration draft from a slide's visible text; tables become per-row clauses instead of cell-by-cell reading. */
+function narrationTextFromSlide(slideEl: Element): string {
+  const clean = (v: unknown) => String(v || "").replace(/\s+/g, " ").trim();
+  const parts: string[] = [];
+  const push = (v: unknown) => {
+    const t = clean(v).replace(/[。．.!！?？；;]+$/, "");
+    if (t && !parts.includes(t)) parts.push(t);
+  };
+  const blocks = [...slideEl.querySelectorAll("h1, h2, h3, p, li, blockquote, figcaption, dt, dd")]
+    .filter((el) => !el.closest("table"))
+    .filter((el) => {
+      let p = el.parentElement;
+      while (p && p !== slideEl) {
+        if (/^(H1|H2|H3|P|LI|BLOCKQUOTE|FIGCAPTION|DT|DD)$/.test(p.tagName)) return false;
+        p = p.parentElement;
+      }
+      return true;
+    });
+  for (const el of blocks) push(el.textContent);
+  for (const table of slideEl.querySelectorAll("table")) {
+    const rows = [...table.querySelectorAll("tr")]
+      .map((tr) => [...tr.children].filter((c) => /^(TD|TH)$/i.test(c.tagName)).map((c) => clean(c.textContent)))
+      .filter((r) => r.some(Boolean));
+    if (!rows.length) continue;
+    const firstRow = table.querySelector("tr");
+    let headers: string[] = [];
+    if (firstRow && firstRow.querySelectorAll("th").length >= 2) headers = rows.shift() || [];
+    const phrases = rows.map((r) => {
+      if (!r.length) return "";
+      if (headers.length >= 2 && r.length >= 2) {
+        const pairs: string[] = [];
+        for (let i = 1; i < r.length; i++) {
+          const v = r[i];
+          if (!v) continue;
+          const h = headers[i] || "";
+          pairs.push(h ? `${h}：${v}` : v);
+        }
+        return r[0] ? `${r[0]}${pairs.length ? `（${pairs.join("，")}）` : ""}` : pairs.join("，");
+      }
+      return r.filter(Boolean).join("，");
+    }).filter(Boolean);
+    if (phrases.length) push(phrases.join("；"));
+  }
+  return (parts.length ? parts.join("。") + "。" : clean(slideEl.textContent)).slice(0, 600);
+}
+
 function autoNarration(html: string): any {
   const doc = new DOMParser().parseFromString(html, "text/html");
   const slides = [...doc.querySelectorAll(".slide")];
@@ -204,11 +459,41 @@ function autoNarration(html: string): any {
     version: 1,
     voice: "",
     rate: 1,
-    slides: slides.map((s) => ({
-      text: [...s.querySelectorAll("h1,h2,h3,p,li,td")].map((e) => (e.textContent || "").replace(/\s+/g, " ").trim()).filter((t, i, a) => t && a.indexOf(t) === i).join("。").slice(0, 600),
-      durationMs: 0,
-    })),
+    slides: slides.map((s) => ({ text: narrationTextFromSlide(s), durationMs: 0 })),
   };
+}
+
+/** Compact per-slide brief for the AI narration optimizer (no images/base64, tables kept as rows). */
+function narrationBriefsForAi(html: string, indices: number[], narration: any): any[] {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const slides = [...doc.querySelectorAll(".slide")];
+  const clean = (v: unknown) => String(v || "").replace(/\s+/g, " ").trim();
+  const out: any[] = [];
+  for (const idx of indices) {
+    const el = slides[idx] as Element | undefined;
+    if (!el) continue;
+    const title = clean([...el.querySelectorAll("h1, h2, h3")].map((h) => h.textContent).join(" / "));
+    const paragraphs = [...el.querySelectorAll("p, figcaption, dt, dd")]
+      .filter((x) => !x.closest("table") && !x.closest("li") && !x.closest("blockquote"))
+      .map((x) => clean(x.textContent)).filter(Boolean).slice(0, 20);
+    const bullets = [...el.querySelectorAll("li, blockquote")]
+      .filter((x) => !x.closest("table"))
+      .map((x) => clean(x.textContent)).filter(Boolean).slice(0, 30);
+    const tables = [...el.querySelectorAll("table")].slice(0, 5).map((t) =>
+      [...t.querySelectorAll("tr")]
+        .map((tr) => [...tr.children].filter((c) => /^(TD|TH)$/i.test(c.tagName)).map((c) => clean(c.textContent)))
+        .filter((r) => r.some(Boolean)));
+    out.push({
+      index: idx + 1,
+      current: clean(narration?.slides?.[idx]?.text || ""),
+      title,
+      paragraphs,
+      bullets,
+      tables,
+      notes: clean(el.getAttribute("data-pptx-notes") || ""),
+    });
+  }
+  return out;
 }
 
 function normalizeNarration(n: any, count: number): any {
@@ -264,6 +549,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const [dockTab, setDockTab] = useState<"" | "narration" | "ai">("");
   const [narration, setNarration] = useState<any | null>(null);
   const [narrMsg, setNarrMsg] = useState("");
+  const [narrAiBusy, setNarrAiBusy] = useState(false);
   const [asrAsk, setAsrAsk] = useState<{ index: number; rel: string } | null>(null);
   const [asrBusy, setAsrBusy] = useState(false);
   const [autoPlay, setAutoPlay] = useState(false);
@@ -285,17 +571,49 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const [libBusy, setLibBusy] = useState(false);
   const [libMsg, setLibMsg] = useState("");
   const [batchMsg, setBatchMsg] = useState("");
+  const [mobileTab, setMobileTab] = useState<MobileTab>(embedded || filePath ? "preview" : "lib");
   const autoTokenRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playResolveRef = useRef<(() => void) | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const autoPlayingRef = useRef(false);
+  const presentIndexRef = useRef(0);
+  const presentNavigateRef = useRef<(target: number) => void>(() => {});
   const dirtyRef = useRef(false);
   const esRef = useRef<EventSource | null>(null);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const [previewW, setPreviewW] = useState(0);
   const [presenting, setPresenting] = useState(false);
+  const [presentFs, setPresentFs] = useState(false);
+  const [chromeHidden, setChromeHidden] = useState(false);
+  const [presentSubtitle, setPresentSubtitle] = useState("");
   const [showNotes, setShowNotes] = useState(false);
   const [presentNotes, setPresentNotes] = useState("");
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(readVoiceSettings());
+  const [voiceList, setVoiceList] = useState<Array<{ id: string; label?: string; sample?: string }>>([]);
+  const [voiceListMsg, setVoiceListMsg] = useState("");
+  const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false);
+  const [voicePreviewBusy, setVoicePreviewBusy] = useState(false);
+  const [browserVoices, setBrowserVoices] = useState<Array<{ id: string; label: string }>>([]);
+  const [localVoices, setLocalVoices] = useState<Array<{ id: string; label: string }>>([]);
+  const [speekStatus, setSpeekStatus] = useState<any>(null);
+  const [localPrepare, setLocalPrepare] = useState<any>(null);
+  const [localRunning, setLocalRunning] = useState(false);
+  const [localBusy, setLocalBusy] = useState(false);
+  const localEsRef = useRef<EventSource | null>(null);
+  const voicePreviewBrowserRef = useRef(false);
+  const speechResolveRef = useRef<(() => void) | null>(null);
+  const voicePreviewRef = useRef<HTMLAudioElement | null>(null);
+  const voiceSettingsRef = useRef<VoiceSettings>(voiceSettings);
+  const presentRootRef = useRef<HTMLDivElement | null>(null);
   const presentFrameRef = useRef<HTMLIFrameElement | null>(null);
   const presentStageRef = useRef<HTMLDivElement | null>(null);
+  const presentingRef = useRef(false);
+  const pendingFsRef = useRef(false);
+  const suppressFsExitRef = useRef(false);
+  const toggleAutoRef = useRef<() => void>(() => {});
+  const applyPresentRef = useRef<() => void>(() => {});
+  const touchRef = useRef<{ x: number; y: number; t: number; moved: boolean } | null>(null);
   const wheelLockRef = useRef(0);
   const slideCountRef = useRef(0);
 
@@ -304,16 +622,45 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
 
   const slideCount = useMemo(() => countSlides(html), [html]);
   const current = Math.min(slideIndex, Math.max(0, slideCount - 1));
+  presentIndexRef.current = current;
   useEffect(() => { slideCountRef.current = slideCount; }, [slideCount]);
 
   useEffect(() => {
     fetch(apiUrl(API + "/status")).then((r) => r.json()).then(setStatus).catch(() => setStatus(null));
   }, []);
 
+  // Browser Web Speech voices (browser engine option in the voice settings).
+  useEffect(() => {
+    const synth = typeof speechSynthesis !== "undefined" ? speechSynthesis : null;
+    if (!synth) return;
+    const load = () => {
+      try {
+        const rows = (synth.getVoices() || [])
+          .map((v) => ({ id: String(v.name || v.voiceURI || ""), label: `${v.name}${v.lang ? " · " + v.lang : ""}` }))
+          .filter((v) => v.id);
+        setBrowserVoices(rows);
+      } catch { /* ignore */ }
+    };
+    load();
+    try { synth.addEventListener?.("voiceschanged", load); } catch { /* ignore */ }
+    return () => { try { synth.removeEventListener?.("voiceschanged", load); } catch { /* ignore */ } };
+  }, []);
+
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
-    const measure = () => setPreviewW(Math.max(160, el.clientWidth - 24));
+    const measure = () => {
+      const cw = el.clientWidth;
+      const ch = el.clientHeight;
+      if (cw <= 0 || ch <= 0) return;
+      const cs = getComputedStyle(el);
+      const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      const availW = Math.max(120, cw - padX);
+      const availH = ch - padY;
+      const byH = availH > 80 ? Math.floor(availH * 16 / 9) : availW;
+      setPreviewW(Math.max(120, Math.min(availW, byH)));
+    };
     measure();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
     ro?.observe(el);
@@ -347,27 +694,131 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
 
   useEffect(() => { applyPreview(); }, [applyPreview, html]);
 
+  /** Start/stop the presentation overlay. Entering tries to go fullscreen like a PPT show. */
+  const startPresent = useCallback(() => {
+    suppressFsExitRef.current = false;
+    pendingFsRef.current = true;
+    presentingRef.current = true;
+    setChromeHidden(false);
+    setShowNotes(false);
+    setPresentSubtitle("");
+    setVoiceSettingsOpen(false);
+    stopVoicePreview();
+    stopLocalProgress();
+    setPresenting(true);
+  }, []);
+
+  const closePresent = useCallback(() => {
+    stopAuto();
+    presentingRef.current = false;
+    const fsEl = fsElement();
+    const root = presentRootRef.current;
+    if (fsEl && root && (fsEl === root || root.contains(fsEl))) {
+      suppressFsExitRef.current = true;
+      exitFullscreen();
+    }
+    setPresenting(false);
+    setChromeHidden(false);
+    setPresentSubtitle("");
+    setVoiceSettingsOpen(false);
+    stopVoicePreview();
+    stopLocalProgress();
+  }, []);
+
+  const togglePresentFullscreen = useCallback(() => {
+    const root = presentRootRef.current;
+    if (!root) return;
+    const fsEl = fsElement();
+    if (fsEl && (fsEl === root || root.contains(fsEl))) {
+      // Explicit toggle out of fullscreen keeps the slideshow overlay open.
+      suppressFsExitRef.current = true;
+      exitFullscreen();
+      return;
+    }
+    suppressFsExitRef.current = false;
+    requestFullscreen(root).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    presentingRef.current = presenting;
+    if (!presenting) {
+      setPresentFs(false);
+      setChromeHidden(false);
+      return;
+    }
+    const root = presentRootRef.current;
+    if (root) {
+      // Keep keyboard focus in the host window: F/Esc need top-level user activation.
+      root.focus?.({ preventScroll: true });
+      if (pendingFsRef.current) {
+        pendingFsRef.current = false;
+        requestFullscreen(root).catch(() => {});
+      }
+    }
+  }, [presenting]);
+
+  // Browser-initiated fullscreen exit (Esc, system back, gesture): end the show like PowerPoint.
+  // An explicit "exit fullscreen" toggle sets suppressFsExitRef and only leaves fullscreen.
+  useEffect(() => {
+    const onChange = () => {
+      const fsEl = fsElement();
+      const root = presentRootRef.current;
+      const owned = !!(fsEl && root && (fsEl === root || root.contains(fsEl)));
+      setPresentFs(owned);
+      if (owned) {
+        applyPresentRef.current?.();
+        return;
+      }
+      if (suppressFsExitRef.current) {
+        suppressFsExitRef.current = false;
+        return;
+      }
+      if (presentingRef.current) {
+        presentingRef.current = false;
+        stopAuto();
+        setPresenting(false);
+        setChromeHidden(false);
+      }
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    document.addEventListener("webkitfullscreenchange", onChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      document.removeEventListener("webkitfullscreenchange", onChange);
+    };
+  }, []);
+
+  // Release fullscreen if the panel unmounts mid-show.
+  useEffect(() => () => {
+    const fsEl = fsElement();
+    if (fsEl && fsEl.classList && fsEl.classList.contains("ppt-present")) {
+      suppressFsExitRef.current = true;
+      exitFullscreen();
+    }
+  }, []);
+
   /** Keyboard navigation shared by the parent window and the presentation iframe. */
   const presentKey = useCallback((e: KeyboardEvent) => {
     const k = e.key;
-    if (k === "Escape") { stopAuto(); setPresenting(false); return; }
-    if (k === "ArrowRight" || k === "ArrowDown" || k === "PageDown" || k === " ") {
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // leave browser shortcuts alone
+    setChromeHidden(false);
+    if (k === "Escape") { e.preventDefault(); closePresent(); return; }
+    if (k === "f" || k === "F") { e.preventDefault(); togglePresentFullscreen(); return; }
+    if (k === "ArrowRight" || k === "ArrowDown" || k === "PageDown" || (k === " " && !e.shiftKey)) {
       e.preventDefault();
-      stopAuto();
-      setSlideIndex((i) => Math.min(slideCountRef.current - 1, i + 1));
+      presentNavigateRef.current(presentIndexRef.current + 1);
       return;
     }
-    if (k === "ArrowLeft" || k === "ArrowUp" || k === "PageUp") {
+    if (k === "ArrowLeft" || k === "ArrowUp" || k === "PageUp" || k === "Backspace" || (k === " " && e.shiftKey)) {
       e.preventDefault();
-      stopAuto();
-      setSlideIndex((i) => Math.max(0, i - 1));
+      presentNavigateRef.current(presentIndexRef.current - 1);
       return;
     }
-    if (k === "Home") { stopAuto(); setSlideIndex(0); return; }
-    if (k === "End") { stopAuto(); setSlideIndex(slideCountRef.current - 1); return; }
-    if (k.toLowerCase() === "n") setShowNotes((v) => !v);
-    if (k.toLowerCase() === "a") toggleAuto();
-  }, []);
+    if (k === "Home") { e.preventDefault(); presentNavigateRef.current(0); return; }
+    if (k === "End") { e.preventDefault(); presentNavigateRef.current(slideCountRef.current - 1); return; }
+    if (k.toLowerCase() === "n") { e.preventDefault(); setShowNotes((v) => !v); return; }
+    if (k.toLowerCase() === "a") { e.preventDefault(); toggleAutoRef.current(); }
+  }, [closePresent, togglePresentFullscreen]);
 
   useEffect(() => {
     if (!presenting) return;
@@ -385,9 +836,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     const now = Date.now();
     if (now - wheelLockRef.current < 420) return;
     wheelLockRef.current = now;
-    stopAuto();
-    if (dy > 0) setSlideIndex((i) => Math.min(slideCountRef.current - 1, i + 1));
-    else setSlideIndex((i) => Math.max(0, i - 1));
+    setChromeHidden(false);
+    presentNavigateRef.current(presentIndexRef.current + (dy > 0 ? 1 : -1));
   }, []);
 
   useEffect(() => {
@@ -395,6 +845,72 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     window.addEventListener("wheel", presentWheel, { passive: false });
     return () => window.removeEventListener("wheel", presentWheel);
   }, [presenting, presentWheel]);
+
+  /** Touch navigation: horizontal swipe flips slides, a tap toggles the control chrome. */
+  const presentTouchStart = useCallback((e: TouchEvent) => {
+    presentRootRef.current?.focus?.({ preventScroll: true });
+    if (e.touches.length !== 1) { touchRef.current = null; return; }
+    const t = e.touches[0];
+    touchRef.current = { x: t.clientX, y: t.clientY, t: Date.now(), moved: false };
+  }, []);
+
+  const presentTouchMove = useCallback((e: TouchEvent) => {
+    const st = touchRef.current;
+    if (!st) return;
+    if (e.touches.length !== 1) { touchRef.current = null; return; }
+    const t = e.touches[0];
+    const dx = t.clientX - st.x;
+    const dy = t.clientY - st.y;
+    if (Math.abs(dx) > 10 || Math.abs(dy) > 10) st.moved = true;
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
+      try { e.preventDefault(); } catch { /* passive listener */ }
+    }
+  }, []);
+
+  const presentTouchCancel = useCallback(() => { touchRef.current = null; }, []);
+
+  const presentTouchEnd = useCallback((e: TouchEvent) => {
+    presentRootRef.current?.focus?.({ preventScroll: true });
+    const st = touchRef.current;
+    touchRef.current = null;
+    if (!st) return;
+    const t = e.changedTouches && e.changedTouches[0];
+    if (!t) return;
+    const dx = t.clientX - st.x;
+    const dy = t.clientY - st.y;
+    if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      try { e.preventDefault(); } catch { /* ignore */ }
+      presentNavigateRef.current(presentIndexRef.current + (dx < 0 ? 1 : -1));
+      return;
+    }
+    const target = e.target as Element | null;
+    if (target && typeof target.closest === "function" && target.closest("button,a,input,select,textarea,label")) return;
+    if (!st.moved && Date.now() - st.t < 600 && Math.abs(dx) < 16 && Math.abs(dy) < 16) {
+      setChromeHidden((v) => !v);
+    }
+  }, []);
+
+  /** Mouse clicks inside the script-less iframe must not steal keyboard focus from the host window. */
+  const presentFrameMouseDown = useCallback((e: MouseEvent) => {
+    e.preventDefault();
+    presentRootRef.current?.focus?.({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    if (!presenting) return;
+    const stage = presentStageRef.current;
+    if (!stage) return;
+    stage.addEventListener("touchstart", presentTouchStart as EventListener, { passive: true });
+    stage.addEventListener("touchmove", presentTouchMove as EventListener, { passive: false });
+    stage.addEventListener("touchend", presentTouchEnd as EventListener, { passive: false });
+    stage.addEventListener("touchcancel", presentTouchCancel as EventListener, { passive: true });
+    return () => {
+      stage.removeEventListener("touchstart", presentTouchStart as EventListener);
+      stage.removeEventListener("touchmove", presentTouchMove as EventListener);
+      stage.removeEventListener("touchend", presentTouchEnd as EventListener);
+      stage.removeEventListener("touchcancel", presentTouchCancel as EventListener);
+    };
+  }, [presenting, presentTouchStart, presentTouchMove, presentTouchEnd, presentTouchCancel]);
 
   /** One slide at a time in the presentation iframe, scaled to fit and centered. */
   const applyPresent = useCallback(() => {
@@ -435,6 +951,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       }
     });
   }, [current]);
+  applyPresentRef.current = applyPresent;
 
   useEffect(() => {
     if (!presenting) return;
@@ -461,6 +978,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       if (!d.ok) throw new Error(d.error || "demo unavailable");
       setHtml(d.html);
       setSlideIndex(0);
+      setMobileTab("preview");
     } catch (e) {
       setError("加载示例失败：" + ((e as Error).message || e));
     }
@@ -482,6 +1000,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       if (!d || !d.ok) throw new Error((d && d.error) || `import failed (HTTP ${r.status})`);
       setHtml(d.html);
       setSlideIndex(0);
+      setMobileTab("preview");
       let createdPath = "";
       if (wsDir || cwd) {
         try { createdPath = (await createDeckFromHtml(d.html, file.name.replace(/\.pptx$/i, "") + ".ppt.html")) || ""; } catch { /* keep the editor content */ }
@@ -573,6 +1092,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       setSlideIndex(0);
       setDirty(false);
       setStale(false);
+      setMobileTab("preview");
       void watchDeck(d.path);
     } catch (e) {
       setError("打开失败：" + ((e as Error).message || e));
@@ -693,6 +1213,36 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     setNarrMsg("已写入 HTML · 点底部「保存」写回文件");
   }
 
+  async function aiOptimizeNarration(scope: "current" | "all") {
+    if (narrAiBusy) return;
+    const base = narration || normalizeNarration(readNarrationBlock(html) || autoNarration(html), slideCount);
+    const indices = scope === "current" ? [current] : base.slides.map((_: unknown, i: number) => i);
+    const slides = narrationBriefsForAi(html, indices, base);
+    if (!slides.length) { setNarrMsg("没有可优化的页面"); return; }
+    setNarrAiBusy(true);
+    setNarrMsg(scope === "current" ? `AI 正在优化第 ${current + 1} 页解说词…` : `AI 正在优化全部 ${slides.length} 页解说词…`);
+    try {
+      const r = await fetch(apiUrl(API + "/narration/ai"), {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slides }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      const byIndex = new Map<number, string>();
+      for (const item of d.slides || []) {
+        const idx = Number(item?.index) - 1;
+        const text = typeof item?.text === "string" ? item.text.trim() : "";
+        if (Number.isInteger(idx) && idx >= 0 && text) byIndex.set(idx, text);
+      }
+      if (!byIndex.size) throw new Error("AI 没有返回可用解说词");
+      setNarration({ ...base, slides: base.slides.map((s: any, i: number) => byIndex.has(i) ? { ...s, text: byIndex.get(i) } : s) });
+      setNarrMsg(`AI 已优化 ${byIndex.size} 页（${d.model || d.provider || "AI"}）· 点「保存到 HTML」再「保存」写回文件`);
+    } catch (e) {
+      setNarrMsg("AI 优化失败：" + ((e as Error).message || e));
+    } finally {
+      setNarrAiBusy(false);
+    }
+  }
+
   async function uploadAudio(i: number, file: File) {
     setNarrMsg("");
     try {
@@ -748,80 +1298,508 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     }
   }
 
-  function playUrl(url: string): Promise<void> {
+  /** Split narration text into short subtitle captions (sentence boundaries; split long ones on commas). */
+  function splitCaption(text: string): string[] {
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    if (!clean) return [];
+    const sentences = clean.match(/[^。！？!?；;|]+[。！？!?；;|]*/g) || [clean];
+    const out: string[] = [];
+    for (const raw of sentences) {
+      const s = raw.trim();
+      if (!s) continue;
+      if (s.length <= 42) { out.push(s); continue; }
+      const pieces = s.match(/[^，,、：:]+[，,、：:]*/g) || [s];
+      let buf = "";
+      for (const piece of pieces) {
+        if (buf && (buf + piece).trim().length > 42) { out.push(buf.trim()); buf = piece; }
+        else buf += piece;
+      }
+      if (buf.trim()) out.push(buf.trim());
+    }
+    return out.length ? out : [clean];
+  }
+
+  /** Play one audio clip while advancing subtitle captions proportionally to its duration. */
+  function playUrl(url: string, caption = "", token = 0, ttsEngine = ""): Promise<void> {
     return new Promise((resolve) => {
+      if (token && token !== autoTokenRef.current) { resolve(); return; }
       const a = new Audio(url);
+      const vs = voiceSettingsRef.current;
+      a.volume = vs.volume;
+      // Local TTS caches natural-speed audio; apply the chosen speech rate at playback time.
+      if (ttsEngine === "local") {
+        try { a.playbackRate = rateMultiplier(vs.rate); a.preservesPitch = true; } catch { /* ignore */ }
+      }
       audioRef.current = a;
-      a.onended = () => resolve();
-      a.onerror = () => resolve();
-      a.play().catch(() => resolve());
+      const chunks = splitCaption(caption);
+      let shown = -2;
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (playResolveRef.current === finish) playResolveRef.current = null;
+        if (audioRef.current === a) audioRef.current = null;
+        resolve();
+      };
+      playResolveRef.current = finish;
+      const showAt = (t: number, dur: number) => {
+        if (!chunks.length) return;
+        if (token && token !== autoTokenRef.current) return;
+        const total = chunks.reduce((n, c) => n + c.length, 0) || 1;
+        const frac = dur > 0 ? Math.max(0, Math.min(0.999, t / dur)) : 0;
+        let acc = 0;
+        let want = chunks.length - 1;
+        for (let i = 0; i < chunks.length; i++) {
+          acc += chunks[i].length / total;
+          if (frac < acc) { want = i; break; }
+        }
+        if (want !== shown) { shown = want; showCaption(chunks[want] || ""); }
+      };
+      if (chunks.length) { shown = 0; showCaption(chunks[0]); }
+      a.onloadedmetadata = () => showAt(0, a.duration);
+      a.ontimeupdate = () => showAt(a.currentTime, a.duration);
+      a.onended = () => { if (!token || token === autoTokenRef.current) setPresentSubtitle(""); finish(); };
+      a.onerror = () => finish();
+      a.play().catch(() => finish());
     });
   }
 
-  async function speakText(text: string, token: number): Promise<void> {
+  /** Speak one caption-sized chunk with browser Web Speech and resolve when it ends. */
+  function speakBrowserChunk(text: string, token: number): Promise<void> {
+    return new Promise((resolve) => {
+      if (typeof speechSynthesis === "undefined" || typeof SpeechSynthesisUtterance === "undefined") {
+        setTimeout(resolve, Math.max(800, text.length * 180));
+        return;
+      }
+      const s = voiceSettingsRef.current;
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = rateMultiplier(s.rate);
+      u.volume = s.volume;
+      try {
+        const v = speechSynthesis.getVoices().find((x) => x.name === s.browserVoice || x.voiceURI === s.browserVoice);
+        if (v) u.voice = v;
+      } catch { /* ignore */ }
+      let done = false;
+      let timer: any = null;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        if (speechResolveRef.current === finish) speechResolveRef.current = null;
+        resolve();
+      };
+      speechResolveRef.current = finish;
+      u.onend = finish;
+      u.onerror = finish;
+      timer = setTimeout(finish, Math.max(5000, Math.round((text.length * 360) / Math.max(0.5, rateMultiplier(s.rate))) + 4000));
+      try { speechSynthesis.speak(u); } catch { finish(); }
+    });
+  }
+
+  async function speakBrowserText(text: string, token: number): Promise<void> {
     for (const seg of segmentText(text)) {
       if (token !== autoTokenRef.current) return;
-      if (seg.pause) { await new Promise((r) => setTimeout(r, seg.pause)); continue; }
+      if (seg.pause) { setPresentSubtitle(""); await new Promise((r) => setTimeout(r, seg.pause)); continue; }
+      for (const chunk of splitCaption(seg.text || "")) {
+        if (token !== autoTokenRef.current) return;
+        showCaption(chunk);
+        await speakBrowserChunk(chunk, token);
+        if (token !== autoTokenRef.current) return;
+      }
+    }
+    if (token === autoTokenRef.current) setPresentSubtitle("");
+  }
+
+  async function speakText(text: string, token: number): Promise<void> {
+    if (voiceSettingsRef.current.engine === "browser") {
+      await speakBrowserText(text, token);
+      return;
+    }
+    for (const seg of segmentText(text)) {
+      if (token !== autoTokenRef.current) return;
+      if (seg.pause) { setPresentSubtitle(""); await new Promise((r) => setTimeout(r, seg.pause)); continue; }
       const t = (seg.text || "").trim();
       if (!t) continue;
+      const chunks = splitCaption(t);
+      const vs = voiceSettingsRef.current;
+      // Show the first caption right away; TTS synthesis can take a couple of seconds.
+      if (chunks.length) showCaption(chunks[0]);
+      let objectUrl = "";
+      const ctrl = new AbortController();
+      try { ttsAbortRef.current?.abort(); } catch { /* ignore */ }
+      ttsAbortRef.current = ctrl;
       try {
-        const r = await fetch(apiUrl(API + "/tts"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: t }) });
+        const engine = vs.engine === "edge" || vs.engine === "local" ? vs.engine : "auto";
+        const payload: Record<string, unknown> = { text: t, engine };
+        if (vs.rate) payload.rate = vs.rate;
+        if (engine !== "local" && vs.edgeVoice) payload.voice = vs.edgeVoice;
+        if (engine !== "edge") {
+          if (vs.localVoice) payload.localVoice = vs.localVoice;
+          if (vs.localProvider) payload.provider = vs.localProvider;
+        }
+        const r = await fetch(apiUrl(API + "/tts"), {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload), signal: ctrl.signal,
+        });
+        if (token !== autoTokenRef.current) return;
         if (r.ok) {
-          const url = URL.createObjectURL(await r.blob());
-          await playUrl(url);
-          URL.revokeObjectURL(url);
+          const blob = await r.blob();
+          if (token !== autoTokenRef.current) return;
+          objectUrl = URL.createObjectURL(blob);
+          const actualEngine = String(r.headers.get("x-tts-engine") || (engine === "auto" ? "edge" : engine));
+          await playUrl(objectUrl, t, token, actualEngine);
+          if (token !== autoTokenRef.current) return;
           continue;
         }
-      } catch { /* fall through to browser TTS */ }
-      if (typeof speechSynthesis !== "undefined") {
-        await new Promise<void>((resolve) => {
-          const u = new SpeechSynthesisUtterance(t);
-          u.onend = () => resolve();
-          u.onerror = () => resolve();
-          speechSynthesis.speak(u);
-        });
-      } else {
-        await new Promise((r) => setTimeout(r, Math.max(800, t.length * 180)));
+      } catch {
+        // Aborted by a slide switch / stop: drop this segment silently.
+        if (token !== autoTokenRef.current) return;
+      } finally {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        if (ttsAbortRef.current === ctrl) ttsAbortRef.current = null;
+      }
+      if (token !== autoTokenRef.current) return;
+      // Server engine unavailable -> browser Web Speech fallback, spoken caption by caption.
+      for (const chunk of chunks) {
+        if (token !== autoTokenRef.current) return;
+        showCaption(chunk);
+        await speakBrowserChunk(chunk, token);
+        if (token !== autoTokenRef.current) return;
+      }
+      if (token === autoTokenRef.current) setPresentSubtitle("");
+    }
+  }
+
+  /** Cancel whatever the auto presenter is speaking/synthesizing right now. */
+  function stopSpeech() {
+    autoTokenRef.current++;
+    setPresentSubtitle("");
+    try { ttsAbortRef.current?.abort(); } catch { /* ignore */ }
+    ttsAbortRef.current = null;
+    const finish = playResolveRef.current;
+    playResolveRef.current = null;
+    const speechFinish = speechResolveRef.current;
+    speechResolveRef.current = null;
+    try { audioRef.current?.pause(); } catch { /* ignore */ }
+    audioRef.current = null;
+    try { speechSynthesis?.cancel(); } catch { /* ignore */ }
+    if (speechFinish) speechFinish();
+    if (finish) finish();
+  }
+
+  /** Show a subtitle chunk only while auto voice + subtitles are both enabled. */
+  function showCaption(text: string) {
+    const s = voiceSettingsRef.current;
+    if (s.enabled && s.subtitles) setPresentSubtitle(text);
+    else setPresentSubtitle("");
+  }
+
+  function patchVoiceSettings(patch: Partial<VoiceSettings>) {
+    const cur = voiceSettingsRef.current;
+    const next: VoiceSettings = { ...cur, ...patch };
+    if (typeof next.volume === "number" && Number.isFinite(next.volume)) {
+      next.volume = Math.max(0, Math.min(1, Math.round(next.volume * 100) / 100));
+    }
+    if (!["auto", "edge", "local", "browser"].includes(next.engine)) next.engine = DEFAULT_VOICE_SETTINGS.engine;
+    if (typeof next.edgeVoice !== "string" || !next.edgeVoice.trim()) next.edgeVoice = DEFAULT_VOICE_SETTINGS.edgeVoice;
+    if (typeof next.localProvider !== "string" || !next.localProvider.trim()) next.localProvider = DEFAULT_VOICE_SETTINGS.localProvider;
+    if (typeof next.localVoice !== "string") next.localVoice = "";
+    if (typeof next.browserVoice !== "string") next.browserVoice = "";
+    if (typeof next.rate !== "string" || !/^[-+]?\d+(?:\.\d+)?%$/.test(next.rate)) next.rate = DEFAULT_VOICE_SETTINGS.rate;
+    if (cur.engine !== next.engine) stopVoicePreview();
+    voiceSettingsRef.current = next;
+    setVoiceSettings(next);
+    try { localStorage.setItem(VOICE_SETTINGS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+    if (audioRef.current) { try { audioRef.current.volume = next.volume; } catch { /* ignore */ } }
+    if (!next.subtitles) setPresentSubtitle("");
+    if (cur.enabled !== next.enabled) {
+      stopVoicePreview();
+      if (autoPlayingRef.current) {
+        // Toggling voice mid-show takes effect immediately: cancel the current speech
+        // (TTS request / audio / browser TTS) and restart this slide in the new mode.
+        const idx = presentIndexRef.current;
+        stopSpeech();
+        const n = narration || readNarrationBlock(html) || normalizeNarration(autoNarration(html), slideCount);
+        setNarration(n);
+        const token = ++autoTokenRef.current;
+        setAutoPlay(true);
+        autoPlayingRef.current = true;
+        void autoRun(idx, token, n);
       }
     }
   }
 
-  function stopAuto() {
-    autoTokenRef.current++;
-    setAutoPlay(false);
-    try { audioRef.current?.pause(); } catch { /* ignore */ }
-    audioRef.current = null;
-    try { speechSynthesis?.cancel(); } catch { /* ignore */ }
+  function stopVoicePreview() {
+    try { voicePreviewRef.current?.pause(); } catch { /* ignore */ }
+    voicePreviewRef.current = null;
+    if (voicePreviewBrowserRef.current) {
+      voicePreviewBrowserRef.current = false;
+      try { speechSynthesis?.cancel(); } catch { /* ignore */ }
+    }
   }
 
-  async function autoRun(i: number, token: number): Promise<void> {
+  function stopLocalProgress() {
+    try { localEsRef.current?.close(); } catch { /* ignore */ }
+    localEsRef.current = null;
+  }
+
+  function closeVoiceSettings() {
+    stopVoicePreview();
+    stopLocalProgress();
+    setLocalBusy(false);
+    setVoiceSettingsOpen(false);
+  }
+
+  /** Fetch aiti-ai-speek engine availability + the selected local provider's voices/status. */
+  async function refreshLocal(provider?: string) {
+    const p = provider || voiceSettingsRef.current.localProvider || "hojo-40m";
+    try {
+      const [stRes, lvRes] = await Promise.all([
+        fetch(apiUrl("/api/extensions/aiti-ai-speek/engine-status")),
+        fetch(apiUrl("/api/extensions/aiti-ai-speek/tts/voices?model=" + encodeURIComponent(p))),
+      ]);
+      const st = await stRes.json().catch(() => null);
+      const lv = await lvRes.json().catch(() => null);
+      if (st && st.ok) {
+        setSpeekStatus(st);
+        if (st.local?.prepare) setLocalPrepare(st.local.prepare);
+      }
+      if (lv && lv.ok) {
+        setLocalVoices((Array.isArray(lv.voices) ? lv.voices : []).map((v: any) => ({
+          id: String(v?.id || v?.name || ""),
+          label: String(v?.label || v?.id || v?.name || ""),
+        })).filter((v: any) => v.id));
+        setLocalRunning(!!lv.running);
+      }
+    } catch { /* ignore */ }
+  }
+
+  async function startLocalTts(action: "start" | "restart" = "start", providerOverride?: string) {
+    const provider = providerOverride || voiceSettingsRef.current.localProvider;
+    setLocalBusy(true);
+    setVoiceListMsg(action === "restart" ? "正在重启本地 TTS 服务…" : "正在启动本地 TTS 服务…");
+    try {
+      const r = await fetch(apiUrl("/api/extensions/aiti-ai-speek/tts/control"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action, provider }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      if (d.running) {
+        setLocalRunning(true);
+        setLocalBusy(false);
+        setLocalPrepare(null);
+        setVoiceListMsg("本地 TTS 服务已就绪");
+        await refreshLocal(provider);
+        return;
+      }
+      setLocalRunning(false);
+      if (d.prepare) setLocalPrepare(d.prepare);
+      setVoiceListMsg(d.error ? "本地 TTS 启动失败：" + d.error : "本地 TTS 正在准备…");
+      stopLocalProgress();
+      try {
+        const es = new EventSource(apiUrl("/api/extensions/aiti-ai-speek/tts/progress"));
+        localEsRef.current = es;
+        es.addEventListener("prepare", (ev: any) => {
+          try {
+            const pf = JSON.parse(ev.data || "{}");
+            setLocalPrepare(pf);
+            const phase = String(pf?.phase || "");
+            const pct = typeof pf?.percent === "number" ? ` ${pf.percent}%` : "";
+            if (["ready", "failed", "idle-stop"].includes(phase)) {
+              es.close();
+              if (localEsRef.current === es) localEsRef.current = null;
+              setLocalBusy(false);
+              setLocalRunning(phase === "ready");
+              setVoiceListMsg(phase === "ready" ? "本地 TTS 服务已就绪" : phase === "failed" ? "本地 TTS 准备失败：" + String(pf?.message || "") : "本地 TTS 服务已退出");
+              void refreshLocal(provider);
+            } else {
+              setVoiceListMsg(`本地 TTS 准备中：${phase}${pct}${pf?.message ? " · " + String(pf.message) : ""}`);
+            }
+          } catch { /* ignore frame */ }
+        });
+        es.onerror = () => {
+          es.close();
+          if (localEsRef.current === es) localEsRef.current = null;
+          setLocalBusy(false);
+        };
+      } catch { setLocalBusy(false); }
+    } catch (e) {
+      setLocalBusy(false);
+      setVoiceListMsg("启动本地 TTS 失败：" + ((e as Error).message || e));
+    }
+  }
+
+  async function applyLocalProvider(provider: string) {
+    patchVoiceSettings({ localProvider: provider, localVoice: "" });
+    try {
+      await fetch(apiUrl("/api/extensions/aiti-ai-speek/feature"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: "tts.local.provider", value: provider }),
+      });
+    } catch { /* ignore */ }
+    if (localRunning || speekStatus?.local?.up) {
+      await startLocalTts("restart", provider);
+    } else {
+      setLocalVoices([]);
+      setLocalPrepare(null);
+      await refreshLocal(provider);
+    }
+  }
+
+  function openVoiceSettings() {
+    setVoiceSettingsOpen(true);
+    setVoiceListMsg("");
+    fetch(apiUrl(API + "/voices"))
+      .then((r) => r.json())
+      .then((d) => {
+        if (d && d.ok && Array.isArray(d.voices)) {
+          setVoiceList(d.voices);
+          if (!d.voices.length) setVoiceListMsg("音色列表为空，将使用默认音色");
+        } else {
+          setVoiceListMsg((d && d.error) || "音色列表加载失败，使用默认音色");
+        }
+      })
+      .catch((e) => setVoiceListMsg("音色列表加载失败：" + ((e as Error).message || e)));
+    void refreshLocal();
+  }
+
+  async function previewVoice() {
+    if (autoPlayingRef.current) stopAuto();
+    stopVoicePreview();
+    setVoiceListMsg("");
+    setVoicePreviewBusy(true);
+    try {
+      const s = voiceSettingsRef.current;
+      const sample = "这是一段语音试听，用来确认音色和语速。";
+      if (s.engine === "browser") {
+        if (typeof speechSynthesis === "undefined" || typeof SpeechSynthesisUtterance === "undefined") {
+          throw new Error("当前浏览器不支持 Web Speech");
+        }
+        await new Promise<void>((resolve) => {
+          const u = new SpeechSynthesisUtterance(sample);
+          u.rate = rateMultiplier(s.rate);
+          u.volume = s.volume;
+          try {
+            const v = speechSynthesis.getVoices().find((x) => x.name === s.browserVoice || x.voiceURI === s.browserVoice);
+            if (v) u.voice = v;
+          } catch { /* ignore */ }
+          let done = false;
+          let timer: any = null;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            if (timer) clearTimeout(timer);
+            voicePreviewBrowserRef.current = false;
+            resolve();
+          };
+          voicePreviewBrowserRef.current = true;
+          u.onend = finish;
+          u.onerror = finish;
+          timer = setTimeout(finish, Math.max(5000, Math.round((sample.length * 360) / Math.max(0.5, rateMultiplier(s.rate))) + 4000));
+          try { speechSynthesis.speak(u); } catch { finish(); }
+        });
+        return;
+      }
+      const payload: Record<string, unknown> = { text: sample, engine: s.engine };
+      if (s.rate) payload.rate = s.rate;
+      if (s.engine !== "local" && s.edgeVoice) payload.voice = s.edgeVoice;
+      if (s.engine !== "edge") {
+        if (s.localVoice) payload.localVoice = s.localVoice;
+        if (s.localProvider) payload.provider = s.localProvider;
+      }
+      const r = await fetch(apiUrl(API + "/tts"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!r.ok) {
+        const d = await r.json().catch(() => null);
+        throw new Error((d && d.error) || ("HTTP " + r.status));
+      }
+      const actualEngine = String(r.headers.get("x-tts-engine") || (s.engine === "auto" ? "edge" : s.engine));
+      const url = URL.createObjectURL(await r.blob());
+      const a = new Audio(url);
+      a.volume = s.volume;
+      if (actualEngine === "local") {
+        try { a.playbackRate = rateMultiplier(s.rate); a.preservesPitch = true; } catch { /* ignore */ }
+      }
+      voicePreviewRef.current = a;
+      const done = () => { URL.revokeObjectURL(url); if (voicePreviewRef.current === a) voicePreviewRef.current = null; };
+      a.onended = done;
+      a.onerror = done;
+      await a.play().catch(() => {});
+    } catch (e) {
+      setVoiceListMsg("试听失败：" + ((e as Error).message || e));
+    } finally {
+      setVoicePreviewBusy(false);
+    }
+  }
+
+  function stopAuto() {
+    stopSpeech();
+    autoPlayingRef.current = false;
+    setAutoPlay(false);
+  }
+
+  async function autoRun(i: number, token: number, narr: any): Promise<void> {
     if (token !== autoTokenRef.current) return;
-    if (i >= slideCount) { setAutoPlay(false); return; }
+    if (i >= slideCount) { autoPlayingRef.current = false; setAutoPlay(false); setPresentSubtitle(""); return; }
     setSlideIndex(i);
-    const n = (narration?.slides || readNarrationBlock(html)?.slides || [])[i] || {};
+    const n = (narr?.slides || [])[i] || {};
     const t0 = Date.now();
+    const voiceOn = voiceSettingsRef.current.enabled;
     if (n.audio) {
-      const url = await fetchAudioUrl(n.audio);
-      if (url) { await playUrl(url); URL.revokeObjectURL(url); }
+      if (voiceOn) {
+        const url = await fetchAudioUrl(n.audio);
+        if (token !== autoTokenRef.current) { if (url) URL.revokeObjectURL(url); return; }
+        if (url) { await playUrl(url, String(n.subtitle || n.text || ""), token); URL.revokeObjectURL(url); }
+      }
     } else if (n.text) {
-      await speakText(n.text, token);
+      if (voiceOn) await speakText(n.text, token);
     }
     if (token !== autoTokenRef.current) return;
-    const dur = Number(n.durationMs) || (n.text || n.audio ? 500 : 5000);
+    setPresentSubtitle("");
+    const captionText = String(n.subtitle || n.text || "");
+    const silentDur = Math.max(2500, Math.round(captionText.length * 180) + 1000);
+    const dur = Number(n.durationMs) || (voiceOn ? (n.text || n.audio ? 500 : 5000) : silentDur);
     const left = dur - (Date.now() - t0);
     if (left > 0) await new Promise((r) => setTimeout(r, left));
     if (token !== autoTokenRef.current) return;
-    await autoRun(i + 1, token);
+    await autoRun(i + 1, token, narr);
   }
 
-  function toggleAuto() {
-    if (autoPlay) { stopAuto(); return; }
+  /** Slide switch during a show: cancel the old voice immediately; if auto-play is on,
+   *  continue auto narration from the new slide instead of letting stale audio leak. */
+  function presentNavigate(target: number) {
+    const max = Math.max(0, slideCountRef.current - 1);
+    const t = Math.max(0, Math.min(max, Math.round(target)));
+    if (t === presentIndexRef.current) return;
+    const wasAuto = autoPlayingRef.current;
+    stopSpeech();
+    presentIndexRef.current = t;
+    setSlideIndex(t);
+    if (!wasAuto) { autoPlayingRef.current = false; setAutoPlay(false); return; }
     const n = narration || readNarrationBlock(html) || normalizeNarration(autoNarration(html), slideCount);
     setNarration(n);
     const token = ++autoTokenRef.current;
     setAutoPlay(true);
-    void autoRun(current, token);
+    autoPlayingRef.current = true;
+    void autoRun(t, token, n);
   }
+  presentNavigateRef.current = presentNavigate;
+
+  function toggleAuto() {
+    if (autoPlay) { stopAuto(); return; }
+    // Pass the freshly computed narration into autoRun: state updates are async, and a deck
+    // without an embedded narration block relies on this auto-generated draft for voice/subs.
+    const n = narration || readNarrationBlock(html) || normalizeNarration(autoNarration(html), slideCount);
+    setNarration(n);
+    const token = ++autoTokenRef.current;
+    setAutoPlay(true);
+    autoPlayingRef.current = true;
+    void autoRun(current, token, n);
+  }
+  toggleAutoRef.current = toggleAuto;
 
   // ---------- video / publish ----------
   async function exportVideo() {
@@ -912,6 +1890,20 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   }
 
   const frameHeight = previewW > 0 ? Math.round(previewW * 9 / 16) : 360;
+  const localUp = !!(localRunning || speekStatus?.local?.up || String(speekStatus?.local?.status || "") === "ready");
+  const localPrep = localPrepare || speekStatus?.local?.prepare || null;
+  const localPhase = String(localPrep?.phase || "");
+  const localPreparing = localBusy || (!!localPhase && !["ready", "failed", "idle-stop"].includes(localPhase));
+  const localStatusLabel = localPreparing
+    ? `准备中 ${localPhase}${typeof localPrep?.percent === "number" ? " " + localPrep.percent + "%" : ""}`.trim()
+    : localUp ? `运行中${speekStatus?.local?.provider ? " · " + speekStatus.local.provider : ""}` : "未运行";
+  const localHint = localPreparing
+    ? String(localPrep?.message || "正在准备环境/加载模型…")
+    : localUp
+      ? String(localPrep?.message || "本地服务已就绪，可直接试听或自动演示")
+      : "未运行：点击启动会自动准备环境并加载模型（首次需下载）";
+  const edgeAvailable = speekStatus ? !!speekStatus.edge?.available : true;
+  const edgeFeatureOn = speekStatus ? !!speekStatus.edge?.featureOn : true;
   const ns = (narration?.slides && narration.slides[current]) || {};
   const floatProps = embedded ? {} : {
     "data-ext-float": "1",
@@ -927,15 +1919,25 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     <>
     <div className={embedded ? "ppt-embedwrap" : "ppt-mask"} onClick={embedded ? undefined : onClose}>
       <div
-        className={embedded ? "ppt-panel embedded" : "ppt-panel"}
+        className={"ppt-panel" + (embedded ? " embedded" : "") + " ppt-m-" + mobileTab}
         {...floatProps}
         onClick={(e: any) => e.stopPropagation()}
         style={{ fontFamily: "inherit" }}
       >
-        <div className="ppt-head">
+        <div className="ppt-shell">
+        <div className="ppt-head" data-ext-float-drag="1">
           <span className="ppt-title">PPT 导出</span>
           <span className="ppt-sub">HTML ⇄ PPTX · 可编辑 / 高保真图片</span>
           {onClose ? <button className="ppt-x" aria-label="关闭" title="关闭" onClick={onClose}>✕</button> : null}
+        </div>
+
+        <div className="ppt-mobile-tabs" role="tablist" aria-label="PPT 面板">
+          {embedded ? null : (
+            <button type="button" role="tab" aria-selected={mobileTab === "lib"} className={"ppt-mtab" + (mobileTab === "lib" ? " on" : "")} onClick={() => setMobileTab("lib")}>演示库</button>
+          )}
+          <button type="button" role="tab" aria-selected={mobileTab === "edit"} className={"ppt-mtab" + (mobileTab === "edit" ? " on" : "")} onClick={() => setMobileTab("edit")}>编辑</button>
+          <button type="button" role="tab" aria-selected={mobileTab === "preview"} className={"ppt-mtab" + (mobileTab === "preview" ? " on" : "")} onClick={() => setMobileTab("preview")}>预览</button>
+          <button type="button" role="tab" aria-selected={mobileTab === "export"} className={"ppt-mtab" + (mobileTab === "export" ? " on" : "")} onClick={() => setMobileTab("export")}>导出</button>
         </div>
 
         <div className="ppt-body">
@@ -996,6 +1998,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
                   <button className="ppt-btn" title="刷新" onClick={() => refreshLibrary()}>⟳</button>
                 </div>
                 {libMsg ? <div className="ppt-msg err">{libMsg}</div> : null}
+                {error ? <div className="ppt-msg err ppt-lib-err">{error}</div> : null}
                 {batchMsg ? <div className="ppt-muted">{batchMsg}</div> : null}
               </div>
             </aside>
@@ -1064,12 +2067,12 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
               <button className="ppt-btn" disabled={current <= 0} onClick={() => setSlideIndex(current - 1)}>‹</button>
               <span className="ppt-count">{slideCount ? `${current + 1} / ${slideCount}` : "没有 .slide"}</span>
               <button className="ppt-btn" disabled={current >= slideCount - 1} onClick={() => setSlideIndex(current + 1)}>›</button>
-              <button className="ppt-btn" disabled={!slideCount} title="播放：方向键翻页，N 备注，Esc 退出" onClick={() => setPresenting(true)}>▶ 播放</button>
+              <button className="ppt-btn" disabled={!slideCount} title="播放：全屏演示，方向键/触屏翻页，Esc 退出" onClick={startPresent}>▶ 播放</button>
               <span className="ppt-muted" style={{ marginLeft: "auto" }}>16:9 预览 · 自动缩放</span>
             </div>
             <div className="ppt-framewrap" ref={wrapRef}>
               <iframe ref={iframeRef} className="ppt-frame" title="slide preview" sandbox="allow-same-origin"
-                style={{ height: frameHeight }} srcDoc={html + `<style id="__ppt_preview__">${PREVIEW_CSS}</style>`} onLoad={applyPreview} />
+                style={{ width: previewW ? previewW + "px" : "100%", height: frameHeight }} srcDoc={html + `<style id="__ppt_preview__">${PREVIEW_CSS}</style>`} onLoad={applyPreview} />
             </div>
           </div>
         </div>
@@ -1116,6 +2119,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
                   <div className="ppt-narr-actions">
                     <button className="ppt-btn" onClick={() => setNarration(normalizeNarration(autoNarration(html), slideCount))}>重新生成全部</button>
                     <button className="ppt-btn" onClick={() => setNarration(normalizeNarration(readNarrationBlock(html) || autoNarration(html), slideCount))}>重新读取</button>
+                    <button className="ppt-btn primary" disabled={narrAiBusy} title="用 AI 根据本页内容改写成自然口语演说词（表格会归纳结论，不逐格念）" onClick={() => aiOptimizeNarration("current")}>{narrAiBusy ? "AI 优化中…" : "✨ AI 优化本页"}</button>
+                    <button className="ppt-btn" disabled={narrAiBusy} title="用 AI 重写全部页的解说词" onClick={() => aiOptimizeNarration("all")}>AI 优化全部</button>
                     <button className="ppt-btn primary" onClick={saveNarration}>保存到 HTML</button>
                     <span className="ppt-muted">{narrMsg}</span>
                   </div>
@@ -1147,12 +2152,13 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
           {!error && !result ? (
             status ? (
               status.skill
-                ? <span className="ppt-muted">工具链：{status.skill.dir} · dom-to-pptx {status.versions?.domToPptx ?? "?"}</span>
+                ? <span className="ppt-muted ppt-foot-tool">工具链：{status.skill.dir} · dom-to-pptx {status.versions?.domToPptx ?? "?"}</span>
                 : <span className="ppt-msg warn">未找到 skills/ppt-deck（可设 AITI_PPT_SKILL_DIR 指向技能目录）</span>
-            ) : <span className="ppt-muted">正在检查工具链…</span>
+            ) : <span className="ppt-muted ppt-foot-tool">正在检查工具链…</span>
           ) : null}
         </div>
           </div>
+        </div>
         </div>
       </div>
     </div>
@@ -1183,32 +2189,136 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     ) : null}
 
     {presenting ? (
-      <div className="ppt-present">
+      <div ref={presentRootRef} tabIndex={-1} data-aiti-no-dialog-ai="1" className={"ppt-present" + (chromeHidden ? " chrome-hidden" : "")}>
         <div className="ppt-present-top">
           <span className="ppt-present-count">{slideCount ? `${current + 1} / ${slideCount}` : "没有 .slide"}</span>
-          <span className="ppt-present-hint">方向键翻页 · N 备注 · Esc 退出</span>
+          <span className="ppt-present-hint ppt-present-hint-desktop">← → / 空格翻页 · N 备注 · F 全屏 · Esc 退出</span>
+          <span className="ppt-present-hint ppt-present-hint-touch">左右滑动翻页 · 点按画面切换控制栏</span>
           <div className="ppt-present-actions">
-            <button className={"ppt-btn" + (autoPlay ? " on" : "")} onClick={toggleAuto}>{autoPlay ? "⏸ 自动演示" : "▶ 自动演示"}</button>
-            <button className="ppt-btn" onClick={() => setShowNotes((v) => !v)}>{showNotes ? "隐藏备注" : "备注"}</button>
-            <button className="ppt-btn" onClick={() => { const p = presentStageRef.current?.requestFullscreen?.(); (p as Promise<void> | undefined)?.catch?.(() => {}); }}>全屏</button>
-            <button className="ppt-btn" onClick={() => { stopAuto(); setPresenting(false); }}>退出 ✕</button>
+            <button className={"ppt-btn" + (autoPlay ? " on" : "")} title="自动演示：自动翻页并按解说词播放语音" onClick={toggleAuto}>{autoPlay ? "⏸" : "▶"} <span className="ppt-present-lbl-full">自动演示</span><span className="ppt-present-lbl-short">演示</span></button>
+            <button className={"ppt-btn" + (voiceSettings.enabled ? " on" : "")} title={voiceSettings.enabled ? "自动演示时自动播放语音（点击静音）" : "自动演示时静音（点击开启自动语音）"} onClick={() => patchVoiceSettings({ enabled: !voiceSettings.enabled })}>{voiceSettings.enabled ? "🔊" : "🔇"}<span className="ppt-present-lbl-full"> 自动语音</span></button>
+            {voiceSettings.enabled ? <button className="ppt-btn" title="语音设置：音色、语速、音量、字幕" onClick={openVoiceSettings}><span className="ppt-present-lbl-full">语音设置</span><span className="ppt-present-lbl-short">语音</span></button> : null}
+            <button className="ppt-btn" onClick={() => { setShowNotes((v) => !v); setChromeHidden(false); }}>{showNotes ? "隐藏备注" : "备注"}</button>
+            <button className="ppt-btn" title={presentFs ? "退出全屏 (F)" : "全屏 (F)"} onClick={togglePresentFullscreen}>{presentFs ? "退出全屏" : "全屏"}</button>
+            <button className="ppt-btn exit" onClick={closePresent}>退出 ✕</button>
           </div>
         </div>
         <div className="ppt-progress"><div style={{ width: slideCount ? `${((current + 1) / slideCount) * 100}%` : "0%" }} /></div>
+        {voiceSettingsOpen ? (
+          <div className="ppt-voice-mask" onClick={closeVoiceSettings}>
+            <div className="ppt-voice-pop" onClick={(e: any) => e.stopPropagation()}>
+              <div className="ppt-voice-head">
+                <b>语音播放设置</b>
+                <button className="ppt-voice-x" aria-label="关闭" title="关闭" onClick={closeVoiceSettings}>✕</button>
+              </div>
+              <label className="ppt-voice-row">
+                <span>自动演示时自动播放语音</span>
+                <input type="checkbox" checked={voiceSettings.enabled} onChange={(e: any) => patchVoiceSettings({ enabled: (e.target as HTMLInputElement).checked })} />
+              </label>
+              <label className="ppt-voice-row">
+                <span>显示字幕</span>
+                <input type="checkbox" checked={voiceSettings.subtitles} onChange={(e: any) => patchVoiceSettings({ subtitles: (e.target as HTMLInputElement).checked })} />
+              </label>
+              <label className="ppt-voice-field">
+                <span>引擎</span>
+                <select value={voiceSettings.engine} onChange={(e: any) => patchVoiceSettings({ engine: (e.target as HTMLSelectElement).value as VoiceEngine })}>
+                  <option value="auto">自动（edge-tts → 本地 TTS → 浏览器）</option>
+                  <option value="edge">edge-tts（微软神经语音）</option>
+                  <option value="local">本地 TTS（Hojo / Qwen3）</option>
+                  <option value="browser">浏览器 Web Speech</option>
+                </select>
+              </label>
+              {(voiceSettings.engine === "auto" || voiceSettings.engine === "edge") ? (
+                <>
+                  <label className="ppt-voice-field">
+                    <span>{voiceSettings.engine === "auto" ? "Edge 音色" : "音色"}</span>
+                    <select value={voiceSettings.edgeVoice} onChange={(e: any) => patchVoiceSettings({ edgeVoice: (e.target as HTMLSelectElement).value })}>
+                      {!voiceList.some((v) => v.id === voiceSettings.edgeVoice) ? <option value={voiceSettings.edgeVoice}>{voiceSettings.edgeVoice || "默认音色"}</option> : null}
+                      {voiceList.map((v) => <option key={v.id} value={v.id}>{v.label || v.id}</option>)}
+                    </select>
+                  </label>
+                  {speekStatus && (!edgeAvailable || !edgeFeatureOn) ? <div className="ppt-voice-mini warn">edge-tts {!edgeAvailable ? "未安装" : "已在跟读设置中关闭"}；自动模式会回退本地/浏览器</div> : null}
+                </>
+              ) : null}
+              {voiceSettings.engine === "browser" ? (
+                <>
+                  <label className="ppt-voice-field">
+                    <span>浏览器音色</span>
+                    <select value={voiceSettings.browserVoice} onChange={(e: any) => patchVoiceSettings({ browserVoice: (e.target as HTMLSelectElement).value })}>
+                      <option value="">浏览器默认</option>
+                      {browserVoices.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+                    </select>
+                  </label>
+                  {typeof speechSynthesis === "undefined" ? <div className="ppt-voice-mini warn">当前浏览器不支持 Web Speech（speechSynthesis 不可用）</div> : null}
+                </>
+              ) : null}
+              {(voiceSettings.engine === "auto" || voiceSettings.engine === "local") ? (
+                <div className="ppt-voice-box">
+                  <div className="ppt-voice-boxhd">
+                    <span>本地 TTS 引擎{voiceSettings.engine === "auto" ? "（Edge 不可用时回退）" : ""}</span>
+                    <span className={"ppt-voice-badge" + (localUp ? " ok" : localPreparing ? " warn" : "")}>{localStatusLabel}</span>
+                  </div>
+                  <label className="ppt-voice-field">
+                    <span>Provider</span>
+                    <select value={voiceSettings.localProvider} onChange={(e: any) => { void applyLocalProvider((e.target as HTMLSelectElement).value); }}>
+                      {LOCAL_PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                    </select>
+                  </label>
+                  <label className="ppt-voice-field">
+                    <span>本地音色</span>
+                    <select value={voiceSettings.localVoice} onChange={(e: any) => patchVoiceSettings({ localVoice: (e.target as HTMLSelectElement).value })}>
+                      <option value="">{localVoices.length ? "默认（第一个音色）" : localUp ? "该 Provider 无内置音色（需克隆）" : "本地服务未运行"}</option>
+                      {voiceSettings.localVoice && !localVoices.some((v) => v.id === voiceSettings.localVoice) ? <option value={voiceSettings.localVoice}>{voiceSettings.localVoice}</option> : null}
+                      {localVoices.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+                    </select>
+                  </label>
+                  <div className="ppt-voice-actions">
+                    <button className="ppt-btn" disabled={localPreparing} onClick={() => { void startLocalTts(localUp ? "restart" : "start"); }}>{localPreparing ? "准备中…" : localUp ? "重启本地服务" : "启动本地服务"}</button>
+                    <span className="ppt-muted">{localHint}</span>
+                  </div>
+                </div>
+              ) : null}
+              <label className="ppt-voice-field">
+                <span>语速</span>
+                <select value={voiceSettings.rate} onChange={(e: any) => patchVoiceSettings({ rate: (e.target as HTMLSelectElement).value })}>
+                  {VOICE_RATES.map((r) => <option key={r} value={r}>{r}</option>)}
+                </select>
+              </label>
+              <label className="ppt-voice-field">
+                <span>音量 {Math.round(voiceSettings.volume * 100)}%</span>
+                <input type="range" min="0" max="100" step="5" value={Math.round(voiceSettings.volume * 100)} onChange={(e: any) => patchVoiceSettings({ volume: Number((e.target as HTMLInputElement).value) / 100 })} />
+              </label>
+              <div className="ppt-voice-foot">
+                <button className="ppt-btn" disabled={voicePreviewBusy} onClick={previewVoice}>{voicePreviewBusy ? "试听中…" : "▶ 试听"}</button>
+                <span className="ppt-muted">{voiceListMsg || "设置立即生效并记住"}</span>
+                <button className="ppt-btn primary" onClick={closeVoiceSettings}>完成</button>
+              </div>
+            </div>
+          </div>
+        ) : null}
         <div className="ppt-present-stage" ref={presentStageRef}>
           <iframe
             ref={presentFrameRef}
             title="presentation"
             sandbox="allow-same-origin"
+            tabIndex={-1}
             srcDoc={html + `<style id="__ppt_present__">${PRESENT_CSS}</style>`}
             onLoad={() => {
               applyPresent();
-              presentFrameRef.current?.contentWindow?.addEventListener("keydown", presentKey);
-              presentFrameRef.current?.contentWindow?.addEventListener("wheel", presentWheel as EventListener, { passive: false });
+              const win = presentFrameRef.current?.contentWindow;
+              const doc = presentFrameRef.current?.contentDocument;
+              win?.addEventListener("keydown", presentKey);
+              win?.addEventListener("wheel", presentWheel as EventListener, { passive: false });
+              doc?.addEventListener("mousedown", presentFrameMouseDown as EventListener);
+              doc?.addEventListener("touchstart", presentTouchStart as EventListener, { passive: true });
+              doc?.addEventListener("touchmove", presentTouchMove as EventListener, { passive: false });
+              doc?.addEventListener("touchend", presentTouchEnd as EventListener, { passive: false });
+              doc?.addEventListener("touchcancel", presentTouchCancel as EventListener, { passive: true });
             }}
           />
-          <button className="ppt-nav left" title="上一页" onClick={() => { stopAuto(); setSlideIndex((i) => Math.max(0, i - 1)); }}>‹</button>
-          <button className="ppt-nav right" title="下一页" onClick={() => { stopAuto(); setSlideIndex((i) => Math.min(slideCount - 1, i + 1)); }}>›</button>
+          {presentSubtitle ? <div className="ppt-subtitle">{presentSubtitle}</div> : null}
+          <button className="ppt-nav left" title="上一页" onClick={() => presentNavigateRef.current(presentIndexRef.current - 1)}>‹</button>
+          <button className="ppt-nav right" title="下一页" onClick={() => presentNavigateRef.current(presentIndexRef.current + 1)}>›</button>
         </div>
         {showNotes ? <div className="ppt-notes">{presentNotes || "（本页无备注）"}</div> : null}
       </div>
