@@ -1,5 +1,6 @@
 ---
 name: media-transcribe
+description: "Use video_transcribe to turn any audio/video file (especially chat attachments under .pi-attachments/) into timestamped text plus srt/vtt/segments.json sidecar artifacts; when it is required (read cannot open audio/video), the engine chain and artifact layout."
 title: 转写外部音视频为字幕与文本
 title.en: "Transcribe external audio/video into subtitles and text"
 summary: 用 video_transcribe 把任意音频/视频（尤其 chat 附件 .pi-attachments/*.mp3|wav|mp4|mov）转写为带时间戳的文本与 srt/vtt/segments.json 旁车产物；何时必须用（read 读不了音视频）、引擎链与产物说明

@@ -1,7 +1,7 @@
 ---
 name: chinese-tts-spoken-text
 title: Convert Chinese text to TTS-friendly spoken text (polyphone disambiguation) / 中文文案转口播文本（多音字消歧）
-description: Convert Chinese text to TTS-friendly spoken text before speech synthesis or read-aloud: rewrite error-prone polyphones (行/重/长/率…) to same-sound stand-ins via the tts-polyphone CLI, so engines read 一行代码 as háng while the displayed text keeps 一行代码. 把中文文案转成 TTS/朗读友好的口播文本（多音字消歧）。Use when generating narration, captions-for-voice, read-aloud copy, or any text an AI/TTS voice will speak. 当你要生成会被语音合成/朗读念出来的中文文案时使用。
+description: "Convert Chinese text to TTS-friendly spoken text before speech synthesis or read-aloud: rewrite error-prone polyphones (行/重/长/率…) to same-sound stand-ins via the tts-polyphone CLI, so engines read 一行代码 as háng while the displayed text keeps 一行代码. 把中文文案转成 TTS/朗读友好的口播文本（多音字消歧）。Use when generating narration, captions-for-voice, read-aloud copy, or any text an AI/TTS voice will speak. 当你要生成会被语音合成/朗读念出来的中文文案时使用。"
 ---
 
 # chinese-tts-spoken-text · 文字 → 口播文字（多音字消歧）

@@ -1,5 +1,6 @@
 ---
 name: extension-ui
+description: "Operate the aiti-video-studio panel in the browser: projects/workspaces, scene steps, assets, export, artifacts and live demo controls; stable selectors, wait conditions and destructive-action guards, with scene/API authoring delegated to video-authoring. Use when a human must act in the panel or UI automation is required."
 title: 操作 Video Studio 扩展面板
 title.en: "Operate the Video Studio extension panel"
 summary: 用浏览器/UI 打开 aiti-video-studio 面板，完成工程/工作区、场景步骤、资产、导出、产物与实时演示控制；给出稳定 selector、等待条件、危险操作保护，并指向 video-authoring 负责 scene/API

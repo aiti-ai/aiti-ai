@@ -1,5 +1,6 @@
 ---
 name: video-authoring
+description: "Author scene.json demo scripts and record deterministic demo videos with aiti-video-studio: workflow, minimal scene, discipline and the per-feature reference index (schema / actions / presentation / authoring / desktop / subtitles & generation / interop / ops). Use when the user wants to record a demo video, author a scene, or drive the record/compose pipeline."
 title: 编写 scene.json 演示脚本并录制演示视频
 title.en: "Author scene.json demo scripts and record demo videos"
 summary: aiti-video-studio 入口：工作流、最小 scene、纪律与参考文档索引（schema / 动作 / 呈现 / 撰写 / 桌面 / 字幕与生成 / 互操作 / 运维分文件）
