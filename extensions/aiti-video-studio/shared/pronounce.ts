@@ -41,6 +41,20 @@ interface PronounceCarrier {
  * merged in that order. `sharedRules` is the cross-extension user mapping layer (e.g. the
  * aiti-ai-speek polyphone mappings file) — global user habits that apply to every project.
  */
+/**
+ * defaults (unless useDefaults===false) + shared user-rules file + scene rules + step rules,
+ * merged in that order. `sharedRules` is the cross-extension user mapping layer (e.g. the
+ * aiti-ai-speek polyphone mappings file) — global user habits that apply to every project.
+ *
+ * Override contract: an explicit (shared/scene/step) rule wins over a default reading of
+ * the same word. applyRules runs the array in order, so a baseline regex rule that matches
+ * an explicit literal rule's `from` would rewrite the word first and the explicit override
+ * could never fire (e.g. defaults shipping a boundary-regex for the brand name while a
+ * scene pins its own reading via the literal `aiti`). Drop such baseline rules at merge
+ * time — the explicit rule then provides the only rewrite for that word. Regex-vs-regex
+ * overlaps cannot be decided reliably and keep the baseline-first order; equal-source
+ * regexes dedupe through mergeRules with the explicit copy winning the slot.
+ */
 export function pronounceRulesFor(
   scene: PronounceCarrier,
   step?: { pronounce?: ScenePronounce },
@@ -48,13 +62,19 @@ export function pronounceRulesFor(
 ): PolyphoneRule[] {
   const cfg = scene && scene.pronounce;
   const useDefaults = !(cfg && cfg.useDefaults === false);
-  return mergeRules(
-    useDefaults ? DEFAULT_RULES : [],
-    sharedRules,
-    cfg && cfg.rules,
-    step && step.pronounce && step.pronounce.rules,
-    useDefaults ? BRAND_RULES : [],
-  );
+  const baseline = [...(useDefaults ? DEFAULT_RULES : []), ...(useDefaults ? BRAND_RULES : [])];
+  const explicit = [...(sharedRules ?? []), ...(cfg?.rules ?? []), ...(step?.pronounce?.rules ?? [])];
+  const literals = explicit.filter((r) => r && !r.regex && typeof r.from === "string").map((r) => r.from as string);
+  const effectiveBaseline = literals.length === 0 ? baseline : baseline.filter((rule) => {
+    if (!rule.regex || typeof rule.from !== "string") return true;
+    try {
+      const re = new RegExp(rule.from);
+      return !literals.some((word) => { try { return re.test(word); } catch { return false; } });
+    } catch {
+      return true; // malformed baseline regex: keep it, applyRules tolerates it too
+    }
+  });
+  return mergeRules(effectiveBaseline, explicit);
 }
 
 /** Rewrite narration text for synthesis input only. No-op on empty text. `sharedRules` is the
