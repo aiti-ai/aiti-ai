@@ -12,7 +12,7 @@
  *   - a plain-text toast (no detail/note/tone) auto-dismisses after 3s — the legacy default,
  *     kept so existing callers keep their timing;
  *   - a structured toast (any of detail/note/tone) renders two or three lines with a tone
- *     icon and a visible countdown bar, and stays longer: 15s, or 20s for errors;
+ *     icon and a visible countdown bar, and stays a little longer: 6s, or 10s for errors;
  *   - an explicit `ms` always wins; 0 means no auto-dismiss (close manually via ✕);
  *   - the queue supports multiple concurrent toasts (each with its own timer); the renderer
  *     can dismiss each individually via its ✕ and pause its countdown while hovered/focused
@@ -73,8 +73,8 @@ export interface HostToastService {
 
 /** Legacy plain-text toasts keep the old default; structured ones stay long enough to read. */
 const PLAIN_DEFAULT_MS = 3000;
-const STRUCTURED_DEFAULT_MS = 15_000;
-const STRUCTURED_ERROR_MS = 20_000;
+const STRUCTURED_DEFAULT_MS = 6_000;
+const STRUCTURED_ERROR_MS = 10_000;
 
 interface ToastTimer {
   /** Epoch ms when the toast will fire (moving while running, fixed while paused). */

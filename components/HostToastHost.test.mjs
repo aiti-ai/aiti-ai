@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createJiti } from "jiti";
 
@@ -99,6 +100,13 @@ test("actions alone make a toast structured; ms 0 drops the countdown", () => {
   assert.match(html, /host-toast-structured/);
   assert.doesNotMatch(html, /host-toast-progress/);
   drain();
+});
+
+test("the toast stack sits below the top bar", async () => {
+  const css = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  const rule = css.match(/(?:^|\n)\.host-toast-stack \{([^}]*)\}/)?.[1];
+  assert.ok(rule, ".host-toast-stack rule not found");
+  assert.match(rule, /top: calc\(env\(safe-area-inset-top, 0px\) \+ var\(--top-bar-height, 44px\) \+ 12px\);/);
 });
 
 test("concurrent toasts render top to bottom in queue order", () => {

@@ -3984,7 +3984,9 @@ span.token.table {
    every installed theme instead of being a fixed dark pill. */
 .host-toast-stack {
   position: fixed;
-  top: 14px;
+  /* Sit below the top bar (36px desktop / 44px touch) plus the top safe
+     area, so a toast never covers the top-bar buttons. */
+  top: calc(env(safe-area-inset-top, 0px) + var(--top-bar-height, 44px) + 12px);
   right: 14px;
   z-index: 120;
   display: flex;
