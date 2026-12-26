@@ -186,8 +186,8 @@ bundle、dist 产物与 `clientImmediately` / `prefetchOnIdle` 声明仍未定�
 UI 测试的绕过方式：
 
 ```bash
-docker exec piweb-sys sh -c '
-  PKG=/work/app/node_modules/@aiti-ai/pi-web
+docker exec <container> sh -c '
+  PKG=/work/app/node_modules/@aiti-ai/pi-web  # adjust to the installed package directory
   mkdir -p $HOME/.pi/web/extensions
   cp -a $PKG/extensions/<extension-id> $HOME/.pi/web/extensions/
   chown -R node:node $HOME/.pi/web/extensions/<extension-id>'
