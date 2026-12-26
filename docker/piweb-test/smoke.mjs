@@ -24,6 +24,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 // ---------------------------------------------------------------- argv ----
@@ -78,7 +79,7 @@ writeFileSync(manifestPath, JSON.stringify({ mode, spec, port, aitiRoot, started
 
 /** Mounted ~/.npmrc → sandbox HOME (an isolated HOME would otherwise lose private-registry auth). */
 function mirrorNpmrc() {
-  const candidates = ["/home/node/.npmrc", join(process.env.HOME || "", ".npmrc")];
+  const candidates = [join(homedir(), ".npmrc"), join(process.env.HOME || "", ".npmrc")];
   for (const src of candidates) {
     if (!src || !existsSync(src)) continue;
     try {
