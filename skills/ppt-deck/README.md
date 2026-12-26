@@ -61,8 +61,9 @@ node scripts/export.mjs deck.html -o deck.pptx --template corp.pptx --base-layou
 # full self test on demo/slides.html
 node scripts/smoke.mjs
 
-# MP4 through Video Studio
-node scripts/video.mjs deck.html --out deck.mp4 --vs-cli <video-studio>/cli/aiti-video-studio.mjs
+# MP4 through Video Studio (auto-detects the CLI via /cli-info)
+node scripts/video.mjs deck.html --out deck.mp4
+# direct CLI override: --vs-cli <extDir>/cli/aiti-video-studio.mjs (also `pi-web vs record ...`)
 
 # interactive static site + optional publish
 node scripts/publish.mjs deck.html --out publish-demo --target local

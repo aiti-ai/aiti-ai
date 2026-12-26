@@ -10,7 +10,8 @@
  *   1. preview.mjs renders every slide to PNG
  *   2. POST <vs-api>/projects creates a VS project
  *   3. scene.json = one `media` image step per slide (+ narration / recorded audio)
- *   4. `node <vs-cli> record <project-key> --auto --json`
+ *   4. `node <vs-cli> record <project-key> --auto --json` (direct CLI js execution;
+ *      the registered pi-web extension command is equivalent: `pi-web vs record ...`)
  *   5. the final.mp4 path from the CLI is copied to --out
  *
  * Usage:
@@ -18,7 +19,8 @@
  *        [--project-name N] [--voice zh-CN-XiaoxiaoNeural] [--json]
  *
  * --vs-api defaults to http://127.0.0.1:30142/dev/api/extensions/aiti-video-studio
- * --vs-cli is auto-detected from AITI_VIDEO_STUDIO_CLI or the running extension's /cli-info endpoint.
+ * --vs-cli is auto-detected from AITI_VIDEO_STUDIO_CLI or the running extension's /cli-info endpoint
+ * (which also reports the registered `pi-web vs` command and the direct node command).
  */
 import { spawn, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -57,7 +59,7 @@ async function resolveVsCli(vsApi) {
 }
 const vsCli = String(args["vs-cli"] || await resolveVsCli(vsApi) || "");
 if (!vsCli || !existsSync(vsCli)) {
-  console.error("Video Studio CLI not found. Start the aiti-video-studio extension (its /cli-info endpoint locates the CLI), or set AITI_VIDEO_STUDIO_CLI / --vs-cli <aiti-video-studio.mjs>.");
+  console.error("Video Studio CLI not found. Start the aiti-video-studio extension (its /cli-info endpoint locates the CLI), set AITI_VIDEO_STUDIO_CLI / --vs-cli <aiti-video-studio.mjs>, or run `pi-web vs record <project-key> --auto --json` directly.");
   process.exit(2);
 }
 

@@ -106,8 +106,10 @@ node scripts/export.mjs deck.html -o deck.pptx --template corp.pptx --base-layou
 # 6. full self-test on the bundled demo
 node scripts/smoke.mjs
 
-# 7. render an MP4 through Video Studio (the only video backend)
-node scripts/video.mjs deck.html --out deck.mp4 --vs-cli <video-studio>/cli/aiti-video-studio.mjs
+# 7. render an MP4 through Video Studio (the only video backend; auto-detects the CLI via /cli-info)
+node scripts/video.mjs deck.html --out deck.mp4
+#    direct CLI override: --vs-cli <extDir>/cli/aiti-video-studio.mjs (or AITI_VIDEO_STUDIO_CLI)
+#    Video Studio also registers the pi-web extension command `pi-web vs` (e.g. pi-web vs record <project-key> --auto --json)
 
 # 8. publish an interactive static site (GitHub Pages / EdgeOne adapters)
 node scripts/publish.mjs deck.html --out publish-demo --target local
