@@ -125,6 +125,19 @@ test("ipv6-addresses：候选列表 + public 数组（真实本机数据，形�
   }
 });
 
+test("local-ips：本机非回环 IPv4 候选（真实本机数据，形状断言）", async () => {
+  const dir = tmpCfg();
+  setSt({ dirs: { configDir: join(dir, "cfg"), cacheDir: join(dir, "cache") } });
+  const r = await handleApi(new Request("http://x/local-ips"), makeCtx(["local-ips"]));
+  assert.equal(r.status, 200);
+  const data = await getJson(r);
+  assert.ok(Array.isArray(data.ips));
+  for (const ip of data.ips) {
+    assert.ok(typeof ip.address === "string" && typeof ip.iface === "string");
+    assert.ok(!ip.address.startsWith("127."), "loopback must be excluded");
+  }
+});
+
 // ── doctor 域 ────────────────────────────────────────────────────────────────
 test("doctor：mock 关 → 404；ST_UI_DOCTOR_MOCK=1 → start 200/重复 409/SSE 帧流/stop 收口", async () => {
   const dir = tmpCfg();

@@ -31,6 +31,28 @@ export async function handleExtrasApi(req: Request, ctx: ExtApiContextLike): Pro
     }
   }
 
+  // ── GET /local-ips — local non-loopback IPv4 addresses for the upstream Host presets ──
+  if (p[0] === "local-ips" && req.method === "GET") {
+    try {
+      const { networkInterfaces } = await import("node:os");
+      const skip = /^(lo|docker|br-|veth|virbr|vmnet|vboxnet|tun|tap|utun)/i;
+      const ips: Array<{ address: string; iface: string }> = [];
+      const seen = new Set<string>();
+      for (const [iface, addrs] of Object.entries(networkInterfaces())) {
+        if (skip.test(iface)) continue;
+        for (const a of addrs ?? []) {
+          if (a.family !== "IPv4" || a.internal) continue;
+          if (seen.has(a.address)) continue;
+          seen.add(a.address);
+          ips.push({ address: a.address, iface });
+        }
+      }
+      return json({ ips });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : String(err) }, 500);
+    }
+  }
+
   // ── GET /ipv6-addresses — 候选地址（scope 标注）+ 公网出口探测（P3a 下拉）──
   if (p[0] === "ipv6-addresses" && req.method === "GET") {
     try {

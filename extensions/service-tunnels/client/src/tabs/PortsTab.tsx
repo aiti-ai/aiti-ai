@@ -12,6 +12,8 @@ import type { ExposeInfo, SelfState, ServicesResponse } from "../dialog/types";
 import type { ParamSpec } from "../types-shim";
 
 const formatAddrForUrl = (addr: string): string => (addr.includes(":") ? `[${addr}]` : addr);
+/** Default upstream Host for exposed services: loopback is accepted by local dev servers (Vite etc.). */
+const DEFAULT_UPSTREAM_HOST = "127.0.0.1";
 
 /** 端口 tab 体：props 与原壳层闭包一一对应（标识符不变，行为零差异）。 */
 export function PortsTab({
@@ -631,7 +633,11 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   const [loginInfoButton, setLoginInfoButton] = useState(false);
   // Upstream request override (Host / headers / path rewrite) — advanced section, http(s) only
   const [upOpen, setUpOpen] = useState(false);
-  const [upHost, setUpHost] = useState("");
+  const [upHost, setUpHost] = useState(DEFAULT_UPSTREAM_HOST);
+  const [hostMenuOpen, setHostMenuOpen] = useState(false);
+  const [localIps, setLocalIps] = useState<Array<{ address: string; iface: string }>>([]);
+  const [localIpsLoaded, setLocalIpsLoaded] = useState(false);
+  const hostMenuRef = useRef<HTMLDivElement | null>(null);
   const [upHeaders, setUpHeaders] = useState("");
   const [upStrip, setUpStrip] = useState("");
   const [upAdd, setUpAdd] = useState("");
@@ -678,6 +684,30 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   };
   const formatHeaderLines = (headers?: Record<string, string | null>): string =>
     Object.entries(headers ?? {}).map(([k, v]) => `${k}: ${v ?? ""}`).join("\n");
+  useEffect(() => {
+    if (!hostMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (hostMenuRef.current && !hostMenuRef.current.contains(e.target as Node)) setHostMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [hostMenuOpen]);
+
+  const toggleHostMenu = () => {
+    const next = !hostMenuOpen;
+    setHostMenuOpen(next);
+    if (!next || localIpsLoaded) return;
+    fetch(apiUrl("/api/extensions/service-tunnels/local-ips"))
+      .then((r) => r.json())
+      .then((d: { ips?: Array<{ address: string; iface: string }> }) => setLocalIps(Array.isArray(d.ips) ? d.ips : []))
+      .catch(() => setLocalIps([]))
+      .finally(() => setLocalIpsLoaded(true));
+  };
+  const pickHost = (value: string) => {
+    setUpHost(value);
+    setHostMenuOpen(false);
+  };
+
   /** Current form → upstream override (undefined when everything is empty or protocol is tcp). */
   const currentUpstream = (): Record<string, unknown> | undefined => {
     if (protocol === "tcp") return undefined;
@@ -713,7 +743,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
     setProvider(cfg.provider ?? "none");
     setInjectSel(Array.isArray(cfg.inject) ? cfg.inject.filter((s) => typeof s === "string") : []);
     setLoginInfoButton(cfg.loginInfoButton === true);
-    setUpHost(cfg.upstream?.host ?? "");
+    setUpHost(cfg.upstream?.host ?? DEFAULT_UPSTREAM_HOST);
     setUpHeaders(formatHeaderLines(cfg.upstream?.headers));
     setUpStrip(cfg.upstream?.rewrite?.stripPrefix ?? "");
     setUpAdd(cfg.upstream?.rewrite?.addPrefix ?? "");
@@ -1368,8 +1398,37 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
               <div style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.upstreamHint")}</div>
               <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                 <span style={{ fontSize: 10, color: "var(--text-dim)", minWidth: 68 }}>{t("services.upstreamHost")}</span>
-                <input value={upHost} onChange={(e) => setUpHost(e.target.value)} placeholder={t("services.upstreamHostPlaceholder")}
-                  style={{ ...select, flex: 1, minWidth: 180, fontFamily: "var(--font-mono)" }} />
+                <div ref={hostMenuRef} style={{ position: "relative", display: "flex", alignItems: "center", gap: 4, flex: 1, minWidth: 180 }}>
+                  <input value={upHost} onChange={(e) => setUpHost(e.target.value)} placeholder={t("services.upstreamHostPlaceholder")}
+                    style={{ ...select, flex: 1, minWidth: 0, fontFamily: "var(--font-mono)" }} />
+                  <button type="button" onClick={toggleHostMenu} title={t("services.upstreamHostPick")} aria-label={t("services.upstreamHostPick")}
+                    aria-expanded={hostMenuOpen}
+                    style={{ width: 28, height: 26, borderRadius: 5, border: "1px solid var(--border)", background: hostMenuOpen ? "var(--bg-hover)" : "var(--bg)", color: "var(--text)", cursor: "pointer", fontSize: 14, lineHeight: 1, flexShrink: 0 }}>
+                    +
+                  </button>
+                  {hostMenuOpen && (
+                    <div role="menu" style={{ position: "absolute", top: "100%", right: 0, marginTop: 4, zIndex: 30, minWidth: 230, maxHeight: 260, overflowY: "auto", padding: 4, borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg-panel)", boxShadow: "0 8px 24px rgba(0,0,0,0.22)", display: "flex", flexDirection: "column", gap: 2 }}>
+                      {["127.0.0.1", "localhost", "$host"].map((v) => (
+                        <button key={v} type="button" role="menuitem" onClick={() => pickHost(v)}
+                          style={{ textAlign: "left", padding: "4px 8px", borderRadius: 4, border: "none", background: "none", color: "var(--text)", cursor: "pointer", fontSize: 11, fontFamily: "var(--font-mono)" }}>
+                          {v}
+                        </button>
+                      ))}
+                      {localIps.length > 0 && (
+                        <div style={{ fontSize: 9, color: "var(--text-dim)", padding: "3px 8px 1px", borderTop: "1px solid var(--border)", marginTop: 2 }}>
+                          {t("services.upstreamHostLocalIp")}
+                        </div>
+                      )}
+                      {localIps.map((ip) => (
+                        <button key={ip.address} type="button" role="menuitem" onClick={() => pickHost(ip.address)} title={ip.iface}
+                          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, textAlign: "left", padding: "4px 8px", borderRadius: 4, border: "none", background: "none", color: "var(--text)", cursor: "pointer", fontSize: 11 }}>
+                          <span style={{ fontFamily: "var(--font-mono)" }}>{ip.address}</span>
+                          <span style={{ fontSize: 9, color: "var(--text-dim)" }}>{ip.iface}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
               <div style={{ display: "flex", alignItems: "flex-start", gap: 6 }}>
                 <span style={{ fontSize: 10, color: "var(--text-dim)", minWidth: 68, paddingTop: 4 }}>{t("services.upstreamHeaders")}</span>
