@@ -5855,10 +5855,10 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // is the original close action. Desktop (≥641px) does not participate: the browser
   // back semantics stay untouched. Declaration order equals effect order within the
   // same commit, so both close-old-then-open-new orders are safe (see plan §3.1).
-  useOverlayBack(isMobile && sidebarOpen, () => setSidebarOpen(false));
-  useOverlayBack(isMobile && rightPanelOpen, () => setRightPanelOpen(false));
-  useOverlayBack(isMobile && settingsSection !== null, () => setSettingsSection(null));
-  useOverlayBack(isMobile && projectTrustDialogOpen, () => setProjectTrustDialogOpen(false));
+  // States already wired through useBackToClose (sidebar, right panel, Settings,
+  // project trust) register only there: the two hooks join one stack
+  // (lib/overlay-back.ts → lib/back-entries.ts) and a second registration would
+  // close the whole overlay instead of following its own Back step.
   useOverlayBack(isMobile && exportDialogOpen, () => setExportDialogOpen(false));
   useOverlayBack(isMobile && moreOpen, () => {
     setMoreOpen(false);

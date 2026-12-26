@@ -6,8 +6,6 @@ import { useBackToClose } from "@/hooks/useBackToClose";
 import { useI18n } from "@/hooks/useI18n";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
-import { useIsMobile } from "@/hooks/useIsMobile";
-import { useOverlayBack } from "@/hooks/useOverlayBack";
 import { apiUrl } from "@/lib/base-path";
 
 
@@ -235,10 +233,8 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
   const canSelect = Boolean(typedPath) && !busy && !loading;
   const canCreate = Boolean(currentPath) && !hasUncommittedPath && !busy && !loading;
   const canNavigateUp = Boolean(parentDirectory) || isWindowsDriveRoot(currentPath);
-  const isMobile = useIsMobile();
   // Mobile system back = cancel selection (ignored while busy; when this layer sits above the
   // sidebar/settings, LIFO order closes this layer first)
-  useOverlayBack(isMobile, () => { if (!busy) onCancel(); });
 
   const handleSelect = async () => {
     const path = hasUncommittedPath ? await navigateTo(typedPath) : currentPath;

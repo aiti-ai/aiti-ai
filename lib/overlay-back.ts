@@ -1,5 +1,7 @@
 "use client";
 
+import { pageBackEntries } from "./back-entries.ts";
+
 /**
  * Unified back-stack handler (overlay back stack) that closes overlays on small-screen
  * "system back".
@@ -218,6 +220,16 @@ function currentEntryIsVacantSlot(): boolean {
 export function acquireOverlayBack(close: () => void): OverlayBackHandle {
   if (typeof window === "undefined" || typeof window.history?.pushState !== "function") {
     return { release() {} };
+  }
+  // Browsers where Android's Back is only a history traversal (non-Chrome
+  // Chromium; lib/back-entries.ts) already own one stack shared with
+  // useBackToClose. Join it so both hook families push and pop one history
+  // sequence: a second stack would close the whole overlay before
+  // useBackToClose can step up a phone Settings level.
+  const entries = pageBackEntries();
+  if (entries) {
+    const release = entries.hold(close);
+    return { release };
   }
   ensureInstalled();
   const token = ++seq;

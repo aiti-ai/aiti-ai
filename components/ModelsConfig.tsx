@@ -4,8 +4,6 @@ import type { MessageKey } from "@/lib/i18n/types";
 import { isEnvironmentVariableLabel, LLAMA_CPP_PROVIDER_ID } from "@/lib/provider-listing";
 import { useState, useEffect, useCallback, useId, useMemo, useRef, type ButtonHTMLAttributes, type DragEvent } from "react";
 import { useBackToClose } from "@/hooks/useBackToClose.ts";
-import { useIsMobile } from "@/hooks/useIsMobile.ts";
-import { useOverlayBack } from "@/hooks/useOverlayBack.ts";
 import { apiUrl } from "@/lib/base-path.ts";
 import { useI18n } from "@/hooks/useI18n";
 import type { ModelCatalogPreset, ModelCatalogRecommendation } from "@/lib/model-catalog";
@@ -2016,10 +2014,8 @@ function AddProviderPicker({
   const [search, setSearch] = useState("");
   const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement>(null);
-  const isMobile = useIsMobile();
   // Mobile system back = close the picker (the outer settings panel's back layer still sits
   // beneath; LIFO closes this layer first)
-  useOverlayBack(isMobile, onClose);
 
   useEffect(() => { setTimeout(() => inputRef.current?.focus(), 30); }, []);
   // Android's Back closes the picker, not Settings under it.

@@ -868,6 +868,7 @@ export function SettingsPanel({
         data-ext-float="1"
         data-ext-float-key="host:settings"
         data-ext-float-full="1"
+        data-ext-float-back="self"
         data-ext-float-min-w="480"
         data-ext-float-min-h="320"
         className="settings-dialog-surface motion-open-dialog"

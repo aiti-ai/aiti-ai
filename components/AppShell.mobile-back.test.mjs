@@ -19,10 +19,6 @@ test("exposes the overlay-back primitive to extension clients via pi-web.overlay
 test("wires every host overlay to the back stack on small screens only", () => {
   assert.match(hookSource, /export function useOverlayBack\(active: boolean, close: \(\) => void\): void/);
   const expected = [
-    /useOverlayBack\(isMobile && sidebarOpen, \(\) => setSidebarOpen\(false\)\);/,
-    /useOverlayBack\(isMobile && rightPanelOpen, \(\) => setRightPanelOpen\(false\)\);/,
-    /useOverlayBack\(isMobile && settingsSection !== null, \(\) => setSettingsSection\(null\)\);/,
-    /useOverlayBack\(isMobile && projectTrustDialogOpen, \(\) => setProjectTrustDialogOpen\(false\)\);/,
     /useOverlayBack\(isMobile && exportDialogOpen, \(\) => setExportDialogOpen\(false\)\);/,
     // (mobileToolbarMoreOpen overlay-back line retired 2026-11-15 with the horizontal-••• layer)
     // (customizeOpen co-close retired 2026-12-03 with the ⋯→app-center switch: ⋯ itself is now the
@@ -34,6 +30,19 @@ test("wires every host overlay to the back stack on small screens only", () => {
   for (const re of expected) {
     assert.match(appShell, re);
   }
+  // The other host layers own their Back through useBackToClose (which joins the
+  // same back-entries stack on non-Chrome Android); registering useOverlayBack too
+  // would push two entries and close Settings wholesale instead of its level step.
+  for (const re of [
+    /useBackToClose\(isMobile && sidebarOpen && !settingsSection, closeSidebar\);/,
+    /useBackToClose\(isMobile && rightPanelOpen && !settingsSection, closeRightPanel\);/,
+  ]) {
+    assert.match(appShell, re);
+  }
+  assert.doesNotMatch(appShell, /useOverlayBack\(isMobile && sidebarOpen/);
+  assert.doesNotMatch(appShell, /useOverlayBack\(isMobile && rightPanelOpen/);
+  assert.doesNotMatch(appShell, /useOverlayBack\(isMobile && settingsSection/);
+  assert.doesNotMatch(appShell, /useOverlayBack\(isMobile && projectTrustDialogOpen/);
 });
 
 test("session info dropdown has a sticky top-right close button wired to the panel state", () => {

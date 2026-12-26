@@ -184,10 +184,22 @@ function dismissPanel(panel: HTMLElement): void {
   if (button) (button as HTMLElement).click();
 }
 
-/** scan 自愈时补挂返回层：面板有 ✕ 才纳入（无 ✕ 的不可关闭，不注册避免死返回）。 */
+/**
+ * Re-attach a panel's Back layer on a scan self-heal: only panels with a close
+ * control qualify (one without cannot be dismissed, so a layer would swallow Back).
+ * data-ext-float-back="self": the host panel owns phone Back itself (Settings'
+ * level navigation); registering the whole-panel close layer too would let Back
+ * close the entire panel before its own step runs.
+ */
 function refreshBackLayer(panel: HTMLElement): void {
   const manager = backLayers;
-  if (!manager || manager.knows(panel)) return;
+  if (!manager) return;
+  const selfBack = (panel.getAttribute("data-ext-float-back") ?? "").trim().toLowerCase() === "self";
+  if (selfBack) {
+    if (manager.knows(panel)) manager.panelGone(panel);
+    return;
+  }
+  if (manager.knows(panel)) return;
   const handle = floatHandleOf(panel);
   if (handle && closeButtonOf(handle)) manager.panelReady(panel);
 }
