@@ -6,6 +6,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useI18n, useIsMobile, apiUrl, BASE_PATH } from "../host-shim";
 import { UrlRow, SchemaForm, ConfirmDialog, providerDisplayLabel, MiniQr } from "../dialog/shared";
+import { CliLogin } from "../CliLogin";
 import { identityView, modeOf, ddnsBadge, portmapProbeView } from "../lib-shared";
 import type { ExposeInfo, SelfState, ServicesResponse } from "../dialog/types";
 import type { ParamSpec } from "../types-shim";
@@ -593,6 +594,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   const [tcpTunnels, setTcpTunnels] = useState<string[]>([]);
   const [tunnelSchemas, setTunnelSchemas] = useState<Record<string, ParamSpec[]> | null>(null);
   const [tunnelMetas, setTunnelMetas] = useState<Record<string, { favorite?: boolean; dangerous?: boolean }> | null>(null);
+  const [loginTargets, setLoginTargets] = useState<string[]>([]);
   const [authSchemas, setAuthSchemas] = useState<Record<string, ParamSpec[]> | null>(null);
   // provider 页面元数据(label/已配置)来自库——picker 显示友好名称用
   const [authMetas, setAuthMetas] = useState<Record<string, { label?: string }> | null>(null);
@@ -821,6 +823,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
         setProvider((cur) => (cur === null ? (order.includes(preferred) ? preferred : (order[0] ?? "portal")) : cur));
         if (d.tunnelSchemas) setTunnelSchemas(d.tunnelSchemas);
         if (d.tunnelMetas) setTunnelMetas(d.tunnelMetas);
+        if (Array.isArray(d.loginTargets)) setLoginTargets(d.loginTargets);
         if (d.authProviderSchemas) setAuthSchemas(d.authProviderSchemas);
         if (d.authMetas) setAuthMetas(d.authMetas);
         // Skip dangerous tunnel types (TunnelMeta.dangerous — e.g. "command",
@@ -1252,6 +1255,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
           <SchemaForm specs={tunnelSchemas[tunnel]} values={tunnelParams} onChange={(k, v) => setTunnelParams((prev) => ({ ...prev, [k]: v }))} t={t} />
         </div>
       )}
+      {modeAllowsTunnel && loginTargets.includes(tunnel) && <CliLogin target={tunnel} />}
       {/* P3a: portmap 模式——路由器映射参数 + 探测路由器 */}
       {mode === "portmap" && (
         <div style={{ marginTop: 8, padding: "6px 8px", borderRadius: 6, background: "var(--bg)", border: "1px solid var(--border)" }}>

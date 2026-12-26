@@ -18,7 +18,7 @@ function isIpLikeHost(h: string): boolean {
 const TUNNEL_HOST_SUFFIXES = [
   ".bore.pub", ".loca.lt", ".localhost.run", ".ngrok.io", ".ngrok-free.app", ".ngrok.app",
   ".trycloudflare.com", ".serveo.net", ".tunnelmole.net", ".sharedwithexpose.com",
-  ".natappfree.cc", ".natapp.cc",
+  ".natappfree.cc", ".natapp.cc", ".devtunnels.ms",
 ];
 
 /** TOTP 标识的默认 host：浏览器当前域名；明显是 IP 或隧道随机域名时

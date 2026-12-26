@@ -66,6 +66,7 @@ function mockSt(overrides = {}) {
       authMetas: () => ({ basic: { label: "Basic" } }),
     },
     tools: { allowDownload: () => true, list: () => [{ name: "cloudflared", path: null, source: null }], setAllowDownload: (v) => { void v; } },
+    login: { targets: () => [{ id: "acme" }, { id: "devtunnel" }] },
     daemon: { status: () => ({ running: false }) },
     sites: { list: () => [{ name: "default" }, { name: "pi-web" }, { name: "services" }] },
     proxy: { status: () => ({ mode: "embedded" }), bindings: () => [], addBinding: () => {}, removeBinding: () => {} },
@@ -105,6 +106,7 @@ test("GET /status — 完整状态形状（providers/schemas/exposes/self/preset
   assert.equal(d.exposes[0].params.token, "••••oken");
   assert.deepEqual(d.providers, ["basic", "authelia"]);
   assert.ok(d.tunnelSchemas.cloudflared);
+  assert.deepEqual(d.loginTargets, ["acme", "devtunnel"]);
   assert.ok(d.authProviderSchemas.basic);
   assert.equal(d.self.port, 3000);
   assert.ok(d.exposePresets);

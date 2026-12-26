@@ -4,6 +4,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { useI18n, useIsMobile, apiUrl, copyText } from "../host-shim";
 import { ConfirmDialog, NoAuthBadge, UrlRow, SchemaForm, providerDisplayLabel, MiniQr } from "../dialog/shared";
+import { CliLogin } from "../CliLogin";
 import { SvcManagerCard } from "./SvcManagerCard";
 import { portmapProbeView } from "../lib-shared";
 import type { ExposeInfo, SelfState } from "../dialog/types";
@@ -72,6 +73,7 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
   // 类型都会出现,command 等 dangerous 类型隐藏——不再硬编码 4 项
   const [tunnelSchemas, setTunnelSchemas] = useState<Record<string, ParamSpec[]> | null>(null);
   const [tunnelMetas, setTunnelMetas] = useState<Record<string, { favorite?: boolean; dangerous?: boolean }> | null>(null);
+  const [loginTargets, setLoginTargets] = useState<string[]>([]);
   // 隧道/provider 参数(schema 驱动,与 Ports 页同款)——ngrok 等类型需要 token/domain
   const [tunnelParams, setTunnelParams] = useState<Record<string, string>>({});
   const [providerParams, setProviderParams] = useState<Record<string, string>>({});
@@ -136,7 +138,7 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
   useEffect(() => {
     fetch(`${apiUrl("/api/extensions/service-tunnels/status")}?lang=${encodeURIComponent(selfLocale)}`)
       .then((r) => r.json())
-      .then((d: { providerOrder?: string[]; defaultProvider?: string; tunnelSchemas?: Record<string, ParamSpec[]>; tunnelMetas?: Record<string, { favorite?: boolean; dangerous?: boolean }>; authProviderSchemas?: Record<string, ParamSpec[]>; authMetas?: Record<string, { label?: string }>; userManagers?: string[] }) => {
+      .then((d: { providerOrder?: string[]; defaultProvider?: string; tunnelSchemas?: Record<string, ParamSpec[]>; tunnelMetas?: Record<string, { favorite?: boolean; dangerous?: boolean }>; loginTargets?: string[]; authProviderSchemas?: Record<string, ParamSpec[]>; authMetas?: Record<string, { label?: string }>; userManagers?: string[] }) => {
         // provider 顺序/默认值由库下发(authelia 可用性、Windows 回退等都在
         // service-tunnels 内决定)——oauth2-proxy 等在此出现,无硬编码
         const order = d.providerOrder ?? ["portal", "basic"];
@@ -145,6 +147,7 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
         if (self?.auth && order.includes(self.auth)) setAuth(self.auth);
         if (d.tunnelSchemas) setTunnelSchemas(d.tunnelSchemas);
         if (d.tunnelMetas) setTunnelMetas(d.tunnelMetas);
+        if (Array.isArray(d.loginTargets)) setLoginTargets(d.loginTargets);
         if (d.authProviderSchemas) setAuthSchemas(d.authProviderSchemas);
         if (d.authMetas) setAuthMetas(d.authMetas);
         if (d.userManagers) setUserManagers(d.userManagers);
@@ -623,6 +626,7 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
             <SchemaForm specs={tunnelSchemas[tunnel]} values={tunnelParams} onChange={(k, v) => setTunnelParams((prev) => ({ ...prev, [k]: v }))} t={t} />
           </div>
         )}
+        {(mode === "tunnel" || mode === "both") && loginTargets.includes(tunnel) && <CliLogin target={tunnel} />}
         {/* auth provider 参数(schema 驱动) */}
         {auth && auth !== "none" && authSchemas?.[auth] && authSchemas[auth].length > 0 && (
           <div style={{ marginTop: 8, padding: "6px 8px", borderRadius: 6, background: "var(--bg)", border: "1px solid var(--border)" }}>

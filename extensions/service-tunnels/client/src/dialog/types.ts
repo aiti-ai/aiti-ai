@@ -77,6 +77,8 @@ export interface ServicesResponse {
   platform: string;
   allowToolDownload?: boolean;
   toolStatus?: Array<{ name: string; path: string | null; source: "toolPaths" | "path" | "cache" | null }>;
+  /** Tunnel types that declare a CLI sign-in spec (generic sign-in panel). */
+  loginTargets?: string[];
 }
 
 /** 站点（认证域）—— GET /status 的 sites 列表项（库 SiteInfo 形状）。 */

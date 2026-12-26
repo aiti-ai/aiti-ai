@@ -87,6 +87,7 @@ import { detectProtocol, type TunnelConfig, type ParamSpec } from "service-tunne
 import { getInjectRegistry } from "./inject-registry.ts";
 // M3 分域：新功能域（先于遗留 if 链尝试；null = 非本域 → 继续遗留路由）
 import { handleExtrasApi } from "./api/extras.ts";
+import { handleLoginApi } from "./api/login.ts";
 import { handleDdnsApi } from "./api/ddns.ts";
 import { handleDoctorApi, doctorMockEnabled } from "./api/doctor.ts";
 import { handleSelfRecoApi } from "./api/self-reco.ts";
@@ -236,7 +237,7 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
   // self-reco 依赖 tools 探测缓存（同源 cachedToolStatus，5min TTL）——经 helpers 传入避免环导
   const selfReco = await handleSelfRecoApi(req, ctx, { toolStatus: () => cachedToolStatus(getServiceTunnels()).toolStatus });
   if (selfReco) return selfReco;
-  for (const domain of [handleExtrasApi, handleDdnsApi, handleDoctorApi]) {
+  for (const domain of [handleLoginApi, handleExtrasApi, handleDdnsApi, handleDoctorApi]) {
     const viaDomain = await domain(req, ctx);
     if (viaDomain) return viaDomain;
   }
@@ -505,6 +506,16 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
         defaultProvider: st.auth.defaultProvider(),
         tunnelSchemas: st.schemas.tunnels(lang),
         tunnelMetas: st.schemas.metas(),
+        // Tunnel types that declare a CLI sign-in spec (st.login.targets()); the
+        // client shows a generic sign-in panel when one of these is selected.
+        loginTargets: (() => {
+          try {
+            const api = (st as unknown as { login?: { targets?: () => Array<{ id: string }> } }).login;
+            return api?.targets?.().map((t) => t.id) ?? [];
+          } catch {
+            return [];
+          }
+        })(),
       };
       const p4 = {
         totpProviders: st.auth.totpProviders(),
