@@ -5,14 +5,14 @@
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
   },
-  "description": "OpenAI Codex CLI driver \u2014 exec --json + resume integrated into All Sessions; dual-track auth (auth.json OAuth / openrouter env), live streaming and cold replay render identically-shaped native tool cards",
+  "description": "OpenAI Codex CLI driver — exec --json + resume integrated into All Sessions; dual-track auth (auth.json OAuth / openrouter env), live streaming and cold replay render identically-shaped native tool cards",
   "displayNameI18n": {
     "en": "Codex Session Backend"
   },
   "descriptionI18n": {
-    "zh-CN": "OpenAI Codex CLI driver \u2014\u2014 exec --json + resume \u63a5\u5165 All Sessions\uff1b\u8ba4\u8bc1\u53cc\u8f68\uff08auth.json OAuth / openrouter env\uff09\uff0c\u76f4\u64ad\u4e0e\u51b7\u56de\u653e\u540c\u5f62\u539f\u751f\u5de5\u5177\u5361"
+    "zh-CN": "OpenAI Codex CLI driver —— exec --json + resume 接入 All Sessions；认证双轨（auth.json OAuth / openrouter env），直播与冷回放同形原生工具卡"
   },
-  "soul": "Codex \u5728\u54ea\u513f\u8dd1\uff0c\u9762\u677f\u5c31\u5728\u54ea\u513f\u770b\u3002",
+  "soul": "Codex 在哪儿跑，面板就在哪儿看。",
   "soulI18n": {
     "en": "Wherever Codex runs, the panel watches."
   },
