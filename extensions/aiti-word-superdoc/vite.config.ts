@@ -8,8 +8,8 @@
  * SuperDoc's dist keeps vue/yjs as bare specifiers, so they have to be inlined
  * here. node_modules is grouped **by package** rather than into one catch-all
  * chunk: after superdoc 2.34 grew its DOCX engine, a single chunk reached
- * 26.6MB, which (a) breaks hosts with a per-file upload cap (EdgeOne Makers
- * free plan rejects anything over 25MB) and (b) dragged optional surfaces such
+ * 26.6MB, which (a) breaks hosts with a per-file upload cap (uploads over
+ * 25MB are rejected) and (b) dragged optional surfaces such
  * as pdfjs into the same file. Per-package grouping keeps every module in
  * exactly one chunk (still one instance per module) while the largest file
  * stays around 21.9MB (@superdoc/docx-engine).

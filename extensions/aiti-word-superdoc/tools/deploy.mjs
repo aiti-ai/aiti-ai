@@ -41,8 +41,8 @@ const viteJs = resolve(root, "node_modules", "vite", "bin", "vite.js");
 const viteBin = existsSync(viteJs) ? viteJs : resolve(createRequire(import.meta.url).resolve("vite/package.json"), "..", "bin", "vite.js");
 execFileSync(process.execPath, [viteBin, "build", "--config", resolve(root, "vite.config.ts")], { cwd: root, stdio: "inherit" });
 
-// Per-file size report: hosts with an upload cap (EdgeOne Makers free plan:
-// 25MB per file) reject the whole deploy, so surface the largest chunk here
+// Per-file size report: hosts with an upload cap (25MB per file) reject the
+// whole deploy, so surface the largest chunk here
 // instead of discovering it at upload time.
 {
   const distDir = resolve(root, "dist");
@@ -57,7 +57,7 @@ execFileSync(process.execPath, [viteBin, "build", "--config", resolve(root, "vit
   if (existsSync(distDir)) walk(distDir);
   const mb = largest.size / 1048576;
   console.log(`[deploy] largest client file: ${mb.toFixed(1)}MB (${largest.file.slice(distDir.length + 1)})`);
-  if (mb > 24) console.log(`[deploy][warn] ${mb.toFixed(1)}MB exceeds the 25MB per-file cap of upload-only hosts (EdgeOne Makers) — split chunks in vite.config.ts`);
+  if (mb > 24) console.log(`[deploy][warn] ${mb.toFixed(1)}MB exceeds the 25MB per-file cap of upload-only hosts — split chunks in vite.config.ts`);
 }
 
 const targets = [
