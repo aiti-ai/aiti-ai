@@ -61,6 +61,6 @@
   },
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.39",
-    "service-tunnels": "^0.7.1"
+    "service-tunnels": "^0.8.0"
   }
 }
