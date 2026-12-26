@@ -1,5 +1,7 @@
 # piweb-test — pi-web cold-install / release-archive test container
 
+English | [中文](README.zh-CN.md)
+
 A thin, version-agnostic container base for testing pi-web cold installs and release
 archives. The image does **not** bake any pi-web version: the artifact under test (a
 release archive or an npm package) is supplied at `docker run` time, mounted or named
