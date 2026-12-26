@@ -191,6 +191,7 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
       sandbox="allow-scripts"
       // A web-plugin card may copy (e.g. an error report); grant it explicitly.
       allow="clipboard-write"
+      allowFullScreen
       onLoad={() => setFrameLoaded(true)}
       data-web-card={title}
       style={{

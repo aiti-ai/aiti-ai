@@ -56,6 +56,9 @@ interface ConnEntry {
 }
 const conns = new Map<string, ConnEntry>();
 
+/** Whether any live SSE connection's whitelist covers this topic (used by core terminal leases). */
+let subscriberProbe: ((type: string) => boolean) | null = null;
+
 // 僵尸连接扫描：managed 且 6min 无心跳 → cleanup（断连、退订、从 conns 删除）。
 // 客户端 broker 每 90s 心跳一次（开页方案 §8：45→90s 减半空闲请求），4 次容忍。
 // 这是连接管理（回收死连接），
@@ -120,6 +123,13 @@ export default {
           bus.publish(type, data ?? {});
         },
       });
+      subscriberProbe = (type: string) => {
+        for (const c of conns.values()) {
+          if (frameMatches({ type }, c.types)) return true;
+        }
+        return false;
+      };
+      (globalThis as Record<string, unknown>).__aitiEventBusHasSubscriber = subscriberProbe;
       console.log("[aiti-event-bus] 就绪 · 访问器接管 __piPageEvents（SSE sink=" + bus.sinkCount + "）");
 
       // 连接保活扫描（unref 不阻退出；reload = 新模块实例，旧实例 shutdown 停表）
@@ -142,6 +152,11 @@ export default {
         try { cleanup(); } catch { /* noop */ }
       }
       if (connSweeper) { clearInterval(connSweeper); connSweeper = null; }
+      const probeHost = globalThis as Record<string, unknown>;
+      if (subscriberProbe && probeHost.__aitiEventBusHasSubscriber === subscriberProbe) {
+        delete probeHost.__aitiEventBusHasSubscriber;
+      }
+      subscriberProbe = null;
       // 清跨 reload 登记（仅当还是自己登记的——防 reload 堆叠时误删新实例的注册表）
       const gSd = globalThis as Record<string, unknown>;
       if (gSd[STREAMS_SLOT] === streams) gSd[STREAMS_SLOT] = null;

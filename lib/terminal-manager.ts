@@ -39,6 +39,8 @@ interface TerminalRecord {
 
 declare global {
   var __piWebTerminals: Map<string, TerminalRecord> | undefined;
+  /** Written by extensions/aiti-event-bus: whether any live bus connection subscribes to a topic. */
+  var __aitiEventBusHasSubscriber: ((type: string) => boolean) | undefined;
 }
 
 // ponytail: bounded replay; use terminal serialization if full-screen snapshots become necessary.
@@ -122,6 +124,15 @@ function publishTerminalBusEvent(id: string, event: TerminalEvent): void {
   publishPageEventToBus(`terminal-${id}`, { evt: type, ...payload });
 }
 
+/** A bus-only terminal subscription never calls subscribeTerminal(), so it has no local listener. */
+function busWatchesTerminal(id: string): boolean {
+  try {
+    return globalThis.__aitiEventBusHasSubscriber?.(`terminal-${id}`) === true;
+  } catch {
+    return false;
+  }
+}
+
 function scheduleCleanup(id: string, record: TerminalRecord): void {
   if (record.cleanupTimer || record.listeners.size || registry().get(id) !== record) return;
   record.cleanupAt = Date.now() + TERMINAL_RECONNECT_MS;
@@ -139,7 +150,10 @@ async function expire(id: string, record: TerminalRecord): Promise<void> {
   const busy = !record.exited && await terminalChecks.runsForegroundProgram(record.pty.pid);
   // A stream may have come back, or the terminal been closed, while the check ran.
   if (record.listeners.size || record.cleanupTimer || registry().get(id) !== record) return;
-  if (busy) scheduleCleanup(id, record);
+  // Bus-only browser streams keep an idle terminal alive just like an SSE listener, and are
+  // re-checked after the foreground probe so a watcher arriving or leaving during it is seen.
+  const watched = !record.exited && busWatchesTerminal(id);
+  if (busy || watched) scheduleCleanup(id, record);
   else killTerminal(id);
 }
 

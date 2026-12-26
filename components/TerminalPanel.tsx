@@ -1,6 +1,5 @@
 "use client";
 
-import { apiUrl } from "@/lib/base-path";
 import { copyText } from "@/lib/clipboard";
 import { findTerminalMatches, nextTerminalMatch, type TerminalFindMatch } from "@/lib/terminal-find";
 import { useContextMenu, useContextMenuTrigger, type ContextMenuTriggerTarget } from "./ContextMenu.tsx";
@@ -15,11 +14,8 @@ import { subscribeFontPreferences } from "@/hooks/useFontPreferences";
 import { shortenPath } from "@/lib/display-path";
 import { readFontWeight } from "@/lib/font-preferences";
 import { createTerminalWriter, terminalRequest } from "@/lib/terminal-client";
-import { onConnStarvation } from "@/lib/conn-guard";
-import { getEventBus, type BusEventSource } from "@/lib/event-bus-client";
-import { pageId, trackEventSource } from "@/lib/page-debug";
+import { terminalStream } from "@/lib/terminal-stream.ts";
 import { applyTerminalModifiers, terminalExtraKeySequence, type TerminalExtraKey } from "@/lib/terminal-extra-keys";
-import type { TerminalEvent } from "@/lib/terminal-manager";
 import { TERMINAL_XTERM_THEMES } from "@/lib/terminal-theme";
 import { attachTouchPaste, canReadClipboard, keepPasteOutOfTextarea } from "@/lib/terminal-touch-paste.ts";
 import { TerminalExtraKeys, useTerminalExtraKeysVisible, useTerminalModifiers } from "./TerminalExtraKeys.tsx";
@@ -54,6 +50,7 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
   const terminalRef = useRef<Terminal | null>(null);
   const startRef = useRef<Promise<void>>(Promise.resolve());
   const writerRef = useRef<ReturnType<typeof createTerminalWriter> | null>(null);
+  const detachRef = useRef(() => {});
   const callbacksRef = useRef({ onClosed, onCloseError });
   callbacksRef.current = { onClosed, onCloseError };
   const [status, setStatus] = useState<"connecting" | "ready" | "exited" | "error">("connecting");
@@ -162,7 +159,7 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
     const container = containerRef.current;
     if (!container) return;
     let disposed = false;
-    let events: EventSource | BusEventSource | null = null;
+    let detach = () => {};
     let offset: number | undefined;
     let connected = false;
     let exited = false;
@@ -250,105 +247,55 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
     const unsubscribeFonts = subscribeFontPreferences(updateFont);
 
     const connect = () => {
-      if (disposed || exited || !navigator.onLine) return;
-      events?.close();
-      // Event handler (shared by the bus and the legacy SSE channel): output
-      // frames are deduplicated by offset (this also covers the race where the
-      // buffered snapshot fills the gap after the bus subscription becomes
-      // ready: stale snapshots with an older offset are dropped outright, and
-      // reset only applies when the snapshot is not behind)
-      const handleEvent = (event: TerminalEvent) => {
-        if (event.type === "output") {
-          const history = awaitingHistory;
-          awaitingHistory = false;
-          if (event.reset) terminal.reset();
-          else if (offset !== undefined && event.offset <= offset) return;
-          if (history && event.data) {
-            drawingHistory += 1;
-            terminal.write(event.data, () => { drawingHistory -= 1; });
+      if (disposed || exited) return;
+      detach();
+      detach = terminalStream.subscribe(id, {
+        offset: () => offset,
+        event: (event) => {
+          if (event.type === "output") {
+            const history = awaitingHistory;
+            awaitingHistory = false;
+            if (event.reset) terminal.reset();
+            else if (offset !== undefined && event.offset <= offset) return;
+            if (history && event.data) {
+              drawingHistory += 1;
+              terminal.write(event.data, () => { drawingHistory -= 1; });
+            } else {
+              terminal.write(event.data);
+            }
+            offset = event.offset;
           } else {
-            terminal.write(event.data);
+            connected = false;
+            terminal.options.disableStdin = true;
+            detach();
+            if (event.type === "missing") {
+              setStatus("error");
+              return;
+            }
+            exited = true;
+            setExitCode(event.type === "exit" ? event.exitCode : null);
+            setStatus("exited");
           }
-          offset = event.offset;
-        } else {
-          exited = true;
-          connected = false;
-          terminal.options.disableStdin = true;
-          events?.close();
-          setExitCode(event.type === "exit" ? event.exitCode : null);
-          setStatus("exited");
-        }
-      };
-      // Single SSE convergence point for page events: if the bus is available,
-      // subscribe to terminal-<id> (the command extension's pattern: after
-      // ready, fetch the /buffered snapshot to fill the gap and dedupe by
-      // seq(offset)); if not, fall back to a plain EventSource.
-      const bus = getEventBus(`/api/terminal/${encodeURIComponent(id)}/events`, {
-        topic: `terminal-${id}`,
-      });
-      if (bus) {
-        events = bus;
-        bus.onmessage = (message) => handleEvent(JSON.parse(message.data) as TerminalEvent);
-        bus.onopen = () => {
+        },
+        open: () => {
+          // Also runs when the stream comes back after it dropped.
+          awaitingHistory = restored || reconnectKey > 0 || offset !== undefined;
           connected = true;
-          if (!inputFailed) {
-            terminal.options.disableStdin = false;
-            setStatus("ready");
-            fitAndResize();
-            writer.resize(terminal.cols, terminal.rows);
-            if (container.offsetWidth && container.offsetHeight) terminal.focus();
-          }
-          // Subscribe first, then snapshot: fetch on both reconnect and first
-          // connect (snapshot ⊇ the ready moment; live frames and the snapshot
-          // are deduplicated by offset and join seamlessly; snapshots that are
-          // behind are dropped to prevent regressions)
-          const snapCursor = offset;
-          fetch(apiUrl(`/api/terminal/${encodeURIComponent(id)}/buffered${snapCursor === undefined ? "" : `?after=${snapCursor}`}`))
-            .then((r) => (r.ok ? r.json() : null))
-            .then((snap: { output?: TerminalEvent & { type: "output" }; exited?: boolean; exitCode?: number | null } | null) => {
-              if (disposed || exited || !snap?.output) return;
-              if (snapCursor !== undefined && snap.output.offset <= (offset ?? snapCursor)) return;
-              handleEvent(snap.output);
-              if (snap.exited) handleEvent({ type: "exit", exitCode: snap.exitCode ?? 0 });
-            })
-            .catch(() => { /* Snapshot failure is not fatal: the next live frame or a reconnect fills the gap */ });
-        };
-        bus.onerror = () => {
+          if (inputFailed) return;
+          terminal.options.disableStdin = false;
+          setStatus("ready");
+          fitAndResize();
+          writer.resize(Math.max(2, terminal.cols), Math.max(2, terminal.rows));
+          if (shouldAutofocusTerminal() && container.offsetWidth && container.offsetHeight) terminal.focus();
+        },
+        down: () => {
           if (disposed || exited) return;
           connected = false;
           terminal.options.disableStdin = true;
-          if (events && events.readyState === 2 /* CLOSED: bus absence is final (one-shot onerror) */) {
-            connect(); // Re-run the decision: getEventBus returns null from now on → falls through to the plain EventSource below
-            return;
-          }
-          setStatus("connecting");
-        };
-        return;
-      }
-      // `holder`: the page, for the Debug panel's connected pages.
-      const query = new URLSearchParams({ holder: pageId() });
-      if (offset !== undefined) query.set("after", String(offset));
-      events = trackEventSource("terminal", new EventSource(apiUrl(`/api/terminal/${encodeURIComponent(id)}/events?${query}`)), cwd);
-      events.onmessage = (message) => {
-        handleEvent(JSON.parse(message.data) as TerminalEvent);
-      };
-      events.onopen = () => {
-        // Also runs when the browser reconnects the stream by itself.
-        awaitingHistory = restored || reconnectKey > 0 || offset !== undefined;
-        connected = true;
-        if (inputFailed) return;
-        terminal.options.disableStdin = false;
-        setStatus("ready");
-        fitAndResize();
-        writer.resize(Math.max(2, terminal.cols), Math.max(2, terminal.rows));
-        if (shouldAutofocusTerminal() && container.offsetWidth && container.offsetHeight) terminal.focus();
-      };
-      events.onerror = () => {
-        if (disposed || exited) return;
-        connected = false;
-        terminal.options.disableStdin = true;
-        setStatus(events?.readyState === EventSource.CLOSED ? "error" : "connecting");
-      };
+          if (!inputFailed) setStatus("connecting");
+        },
+      });
+      detachRef.current = () => detach();
     };
 
     startRef.current = (async () => {
@@ -370,35 +317,14 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
       setStatus("error");
     });
 
-    const pageHide = () => {
-      connected = false;
-      terminal.options.disableStdin = true;
-      events?.close();
-      if (!exited && !inputFailed) setStatus("connecting");
-    };
-    const pageShow = (event: PageTransitionEvent) => { if (event.persisted) connect(); };
-    window.addEventListener("pagehide", pageHide);
-    window.addEventListener("pageshow", pageShow);
-    window.addEventListener("offline", pageHide);
-    window.addEventListener("online", connect);
-    // Connection-pool starvation yield (anti-deadlock, lib/conn-guard): when
-    // starved, the terminal SSE and other long-lived connections together fill
-    // up the same-host socket pool, so yield proactively; pageHide/connect
-    // already implement the yield/recover semantics, so reuse them directly.
-    const unstarve = onConnStarvation((starved) => { if (starved) pageHide(); else connect(); });
     return () => {
       disposed = true;
-      unstarve();
-      events?.close();
+      detach();
       void writer.stop();
       resizeObserver.disconnect();
       unsubscribeFonts();
       onData.dispose();
       onResize.dispose();
-      window.removeEventListener("pagehide", pageHide);
-      window.removeEventListener("pageshow", pageShow);
-      window.removeEventListener("offline", pageHide);
-      window.removeEventListener("online", connect);
       detachTouchPaste();
       detachPasteGuard();
       terminal.dispose();
@@ -429,6 +355,8 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
     if (terminalRef.current) terminalRef.current.options.disableStdin = true;
     void (async () => {
       await startRef.current;
+      // Off the page's stream first, so the shell's end is not shown as an exit.
+      detachRef.current();
       await writerRef.current?.stop();
       await terminalRequest(`/api/terminal/${encodeURIComponent(id)}`, { method: "DELETE", keepalive: true });
       if (!cancelled) callbacksRef.current.onClosed();
