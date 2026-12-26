@@ -93,15 +93,16 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             platform: linux-arm64
-          - os: macos-15-intel
+          # mac builds run on the org-level self-hosted runner (label mac-23): GitHub's
+          # hosted macOS pool (arm and Intel) had a multi-day capacity outage — jobs
+          # queued 15 minutes and were cancelled with zero steps (community discussions
+          # #212075/#211885). x86_64 builds natively; aarch64 is cross-compiled on the
+          # same Intel box (Apple clang cross-links the arm64 slice; dtolnay/rust-toolchain
+          # installs the target via `targets:`).
+          - os: mac-23
             target: aarch64-apple-darwin
             platform: macos-arm64
-          # arm64 is cross-compiled from an Intel runner: the GitHub arm64 hosted pool
-          # had multi-day capacity outages (jobs queued then cancelled with zero steps;
-          # community discussions #212075/#211885). Apple's clang cross-links -arch arm64
-          # from Intel macOS (SDK ships the arm64 slice), and dtolnay/rust-toolchain
-          # installs the aarch64-apple-darwin target via `targets:` above.
-          - os: macos-15-intel
+          - os: mac-23
             target: x86_64-apple-darwin
             platform: macos-x64
           - os: windows-latest
