@@ -12,6 +12,9 @@ HTML deck ⇄ PowerPoint, inside pi-web.
   together with the toolkit docs.
 - Deck library per workspace, video export through Video Studio, and static
   publishing (GitHub Pages / EdgeOne).
+- Lazy multi-page loading: a streaming index splits `*.ppt.html` into byte-range
+  slide chunks (image CSS vars resolved per chunk); preview/presentation fetch
+  only the current page window and the raw source editor loads on demand.
 
 ## Requirements
 

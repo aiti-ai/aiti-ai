@@ -373,6 +373,9 @@ const SAMPLE = `<!DOCTYPE html>
 
 type Status = { skill: { dir: string; source: string } | null; versions: Record<string, string> | null };
 type ExportResult = { id: string; name: string; size: number; summary: { slides?: number; textRuns?: number; pictures?: number; tables?: number; mediaBytes?: number; durationMs?: number; mode?: string } | null };
+type DeckManifestLite = { path: string; bytes: number; mtimeMs: number; slideCount: number; notes?: string[]; textBriefs?: string[]; narration?: any };
+type LazyPage = { html: string; notes?: string };
+type LazyDeckState = { path: string; manifest: DeckManifestLite; prefix: string; suffix: string; pages: Map<number, LazyPage> };
 
 function fmtBytes(n?: number): string {
   if (!n) return "0 B";
@@ -533,6 +536,10 @@ function segmentText(text: string): Array<{ text?: string; pause?: number }> {
 export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () => void; cwd?: string; filePath?: string; embedded?: boolean }) {
   ensureStyles();
   const [html, setHtml] = useState(SAMPLE);
+  const [lazy, setLazy] = useState<LazyDeckState | null>(null);
+  const [lazyVer, setLazyVer] = useState(0);
+  const lazyRef = useRef<LazyDeckState | null>(null);
+  const lazyFetchingRef = useRef<Set<number>>(new Set());
   const [mode, setMode] = useState<"editable" | "image">("editable");
   const [slideIndex, setSlideIndex] = useState(0);
   const [status, setStatus] = useState<Status | null>(null);
@@ -620,10 +627,88 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
-  const slideCount = useMemo(() => countSlides(html), [html]);
+  const slideIndexRef = useRef(0);
+  const slideCount = useMemo(() => (lazy ? lazy.manifest.slideCount : countSlides(html)), [lazy, html]);
   const current = Math.min(slideIndex, Math.max(0, slideCount - 1));
   presentIndexRef.current = current;
+  slideIndexRef.current = current;
   useEffect(() => { slideCountRef.current = slideCount; }, [slideCount]);
+
+  /** Build a self-contained iframe document for one lazy slide (prefix + slide + suffix + css). */
+  const lazyDocFor = (index: number, extraCss: string): string | null => {
+    const lz = lazyRef.current;
+    if (!lz) return null;
+    const page = lz.pages.get(index);
+    if (!page) return null;
+    return `${lz.prefix}${page.html}${lz.suffix}${extraCss}`;
+  };
+
+  async function ensureSlides(from: number, count = 3) {
+    const lz = lazyRef.current;
+    if (!lz) return;
+    const total = lz.manifest.slideCount;
+    const start = Math.max(0, Math.min(total, Math.floor(from)));
+    const want = Math.max(0, Math.min(8, count, total - start));
+    if (want <= 0) return;
+    let need = false;
+    for (let i = start; i < start + want; i++) if (!lz.pages.has(i) && !lazyFetchingRef.current.has(i)) { need = true; break; }
+    if (!need) return;
+    for (let i = start; i < start + want; i++) lazyFetchingRef.current.add(i);
+    try {
+      const r = await fetch(apiUrl(API + "/deck/slides"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: lz.path, from: start, count: want }) });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) return;
+      const cur = lazyRef.current;
+      if (!cur || cur.path !== lz.path) return;
+      if (typeof d.prefix === "string") cur.prefix = d.prefix;
+      if (typeof d.suffix === "string") cur.suffix = d.suffix;
+      for (const sl of d.slides || []) cur.pages.set(Number(sl.i), { html: String(sl.html || ""), notes: String(sl.notes || "") });
+      const center = slideIndexRef.current;
+      for (const k of [...cur.pages.keys()]) if (k < center - 2 || k > center + 3) cur.pages.delete(k);
+      setLazyVer((v) => v + 1);
+    } finally {
+      for (let i = start; i < start + want; i++) lazyFetchingRef.current.delete(i);
+    }
+  }
+
+  useEffect(() => {
+    if (!lazy) return;
+    void ensureSlides(current, 3);
+    if (current > 0) void ensureSlides(current - 1, 1);
+  }, [lazy, current]);
+
+  function lazyAutoNarration(m: DeckManifestLite): any {
+    return { version: 1, voice: "", rate: 1, slides: (m.textBriefs || []).map((t) => ({ text: String(t || ""), durationMs: 0 })) };
+  }
+
+  async function readFullHtmlFromServer(path: string): Promise<string> {
+    const r = await fetch(apiUrl(API + "/deck/read"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path }) });
+    const d = await r.json().catch(() => null);
+    if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+    return String(d.html || "");
+  }
+
+  async function ensureFullHtml(): Promise<string> {
+    if (!lazyRef.current) return html;
+    return await readFullHtmlFromServer(lazyRef.current.path);
+  }
+
+  async function editFullHtml() {
+    const lz = lazyRef.current;
+    if (!lz) return;
+    setError("");
+    try {
+      const full = await readFullHtmlFromServer(lz.path);
+      lazyRef.current = null;
+      lazyFetchingRef.current.clear();
+      setLazy(null);
+      setHtml(full);
+      setDirty(false);
+      setSlideIndex(0);
+    } catch (e) {
+      setError("加载完整源码失败：" + ((e as Error).message || e));
+    }
+  }
 
   useEffect(() => {
     fetch(apiUrl(API + "/status")).then((r) => r.json()).then(setStatus).catch(() => setStatus(null));
@@ -686,7 +771,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     const scale = previewW > 0 ? previewW / baseW : 1;
     slides.forEach((node, i) => {
       const el = node as HTMLElement;
-      const on = i === current;
+      const on = slides.length === 1 ? true : i === current;
       el.classList.toggle("__ppt_sel__", on);
       el.style.transform = on ? `scale(${scale})` : "";
     });
@@ -934,7 +1019,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     const top = Math.max(0, Math.round((availH - baseH * scale) / 2));
     slides.forEach((node, i) => {
       const el = node as HTMLElement;
-      const on = i === current;
+      const on = slides.length === 1 ? true : i === current;
       el.classList.toggle("__ppt_sel__", on);
       if (on) {
         el.style.transform = `scale(${scale})`;
@@ -976,6 +1061,10 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     try {
       const d = await fetch(apiUrl(API + "/demo")).then((r) => r.json());
       if (!d.ok) throw new Error(d.error || "demo unavailable");
+      lazyRef.current = null;
+      lazyFetchingRef.current.clear();
+      setLazy(null);
+      setNarration(null);
       setHtml(d.html);
       setSlideIndex(0);
       setMobileTab("preview");
@@ -994,18 +1083,22 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       const r = await fetch(apiUrl(API + "/import"), {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ base64, name: file.name }),
+        body: JSON.stringify({ base64, name: file.name, cwd: wsDir || cwd || "" }),
       });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `import failed (HTTP ${r.status})`);
-      setHtml(d.html);
-      setSlideIndex(0);
-      setMobileTab("preview");
-      let createdPath = "";
-      if (wsDir || cwd) {
-        try { createdPath = (await createDeckFromHtml(d.html, file.name.replace(/\.pptx$/i, "") + ".ppt.html")) || ""; } catch { /* keep the editor content */ }
+      if (d.path) {
+        await loadDeck(String(d.path));
+        setMobileTab("preview");
+        if (wsDir || cwd) { try { await refreshLibrary(); } catch { /* ignore */ } }
+        setFixDialog({ kind: "import", sourceBase64: base64, sourceName: file.name, outputPath: String(d.path), useAi: false });
+      } else {
+        lazyRef.current = null;
+        setLazy(null);
+        setHtml(String(d.html || ""));
+        setSlideIndex(0);
+        setMobileTab("preview");
       }
-      if (createdPath) setFixDialog({ kind: "import", sourceBase64: base64, sourceName: file.name, outputPath: createdPath, useAi: false });
     } catch (e) {
       setError("导入失败：" + ((e as Error).message || e));
     } finally {
@@ -1015,6 +1108,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
 
   /** Persist the deck to its project file, creating a visible *.ppt.html in CWD when needed. */
   async function persistDeck(): Promise<string | null> {
+    if (lazyRef.current && !dirty) return lazyRef.current.path;
     if (deckPath) {
       const r = await fetch(apiUrl(API + "/deck"), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: deckPath, html }) });
       const d = await r.json().catch(() => null);
@@ -1067,9 +1161,45 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       es.onmessage = (ev: MessageEvent) => {
         try {
           const d = JSON.parse(ev.data);
-          if (!d || !d.html) return;
+          if (!d || !d.ok) return;
           // Never clobber unsaved edits or text being typed right now.
           if (document.activeElement === taRef.current || dirtyRef.current) { setStale(true); return; }
+          const lz = lazyRef.current;
+          if (lz) {
+            // initial SSE frame repeats the state we just loaded: skip the duplicate reload
+            if (Number(d.mtimeMs) === Number(lz.manifest.mtimeMs) && Number(d.bytes) === Number(lz.manifest.bytes)) return;
+            // meta-only frame: refresh manifest + current page window (no full HTML push)
+            void (async () => {
+              try {
+                const mr = await fetch(apiUrl(API + "/deck/manifest"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: lz.path }) });
+                const md = await mr.json().catch(() => null);
+                const cur = lazyRef.current;
+                if (!md || !md.ok || !cur || cur.path !== lz.path) return;
+                cur.manifest = md;
+                cur.prefix = "";
+                cur.suffix = "";
+                cur.pages.clear();
+                lazyFetchingRef.current.clear();
+                setLazy({ ...cur, manifest: md });
+                setNarration(normalizeNarration(md.narration || lazyAutoNarration(md), md.slideCount));
+                setLazyVer((v) => v + 1);
+                void ensureSlides(slideIndexRef.current, 3);
+                setStale(false);
+              } catch { /* keep stale */ }
+            })();
+            return;
+          }
+          if (!d.html) {
+            // legacy full mode still accepts new meta frames by refetching the full html
+            void (async () => {
+              try {
+                const full = await readFullHtmlFromServer(p);
+                setHtml(full);
+                setStale(false);
+              } catch { /* ignore */ }
+            })();
+            return;
+          }
           setHtml(String(d.html));
           setStale(false);
         } catch { /* ignore malformed frame */ }
@@ -1084,9 +1214,35 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   async function loadDeck(p: string) {
     setError("");
     try {
+      // Lazy path: fetch a lightweight manifest, then only the current page window.
+      const mr = await fetch(apiUrl(API + "/deck/manifest"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: p }) });
+      const md = await mr.json().catch(() => null);
+      if (md && md.ok && Number(md.slideCount) > 0) {
+        const lz: LazyDeckState = { path: String(md.path || p), manifest: md, prefix: "", suffix: "", pages: new Map() };
+        lazyFetchingRef.current.clear();
+        lazyRef.current = lz;
+        setLazy(lz);
+        setLazyVer((v) => v + 1);
+        setHtml("");
+        setDeckPath(lz.path);
+        setSlideIndex(0);
+        slideIndexRef.current = 0;
+        setDirty(false);
+        setStale(false);
+        setNarration(normalizeNarration(md.narration || lazyAutoNarration(md), md.slideCount));
+        setMobileTab("preview");
+        await ensureSlides(0, 3);
+        void watchDeck(lz.path);
+        return;
+      }
+      // Fallback: small/legacy deck (no .slide manifest) - read full HTML as before.
+      lazyRef.current = null;
+      lazyFetchingRef.current.clear();
+      setLazy(null);
       const r = await fetch(apiUrl(API + "/deck/read"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: p }) });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      setNarration(null);
       setHtml(d.html);
       setDeckPath(d.path);
       setSlideIndex(0);
@@ -1197,7 +1353,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
 
   // ---------- narration editor ----------
   function openNarration() {
-    setNarration((n: any) => n || normalizeNarration(readNarrationBlock(html) || autoNarration(html), slideCount));
+    setNarration((n: any) => n || (lazyRef.current
+      ? normalizeNarration(lazyRef.current.manifest.narration || lazyAutoNarration(lazyRef.current.manifest), slideCount)
+      : normalizeNarration(readNarrationBlock(html) || autoNarration(html), slideCount)));
     setDockTab("narration");
     setNarrMsg("");
   }
@@ -1206,18 +1364,44 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     setNarration((n: any) => (n ? { ...n, slides: n.slides.map((s: any, j: number) => (j === i ? { ...s, ...patch } : s)) } : n));
   }
 
-  function saveNarration() {
+  async function saveNarration() {
     if (!narration) return;
-    setHtml(writeNarrationBlock(html, normalizeNarration(narration, slideCount)));
+    const norm = normalizeNarration(narration, slideCount);
+    if (lazyRef.current) {
+      try {
+        const r = await fetch(apiUrl(API + "/deck/narration"), {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ path: lazyRef.current.path, narration: norm }),
+        });
+        const d = await r.json().catch(() => null);
+        if (!d || !d.ok) throw new Error((d && d.error) || `保存失败 (HTTP ${r.status})`);
+        lazyRef.current.manifest.narration = d.narration || norm;
+        setNarrMsg("已写入文件（分页模式）");
+      } catch (e) {
+        setNarrMsg("保存失败：" + ((e as Error).message || e));
+      }
+      return;
+    }
+    setHtml(writeNarrationBlock(html, norm));
     setDirty(true);
     setNarrMsg("已写入 HTML · 点底部「保存」写回文件");
   }
 
   async function aiOptimizeNarration(scope: "current" | "all") {
     if (narrAiBusy) return;
-    const base = narration || normalizeNarration(readNarrationBlock(html) || autoNarration(html), slideCount);
+    let sourceHtml = html;
+    if (lazyRef.current) {
+      try { sourceHtml = await ensureFullHtml(); }
+      catch (e) { setNarrMsg("AI 优化失败：" + ((e as Error).message || e)); return; }
+    }
+    const base = narration || normalizeNarration(
+      lazyRef.current
+        ? (lazyRef.current.manifest.narration || lazyAutoNarration(lazyRef.current.manifest))
+        : (readNarrationBlock(sourceHtml) || autoNarration(sourceHtml)),
+      slideCount,
+    );
     const indices = scope === "current" ? [current] : base.slides.map((_: unknown, i: number) => i);
-    const slides = narrationBriefsForAi(html, indices, base);
+    const slides = narrationBriefsForAi(sourceHtml, indices, base);
     if (!slides.length) { setNarrMsg("没有可优化的页面"); return; }
     setNarrAiBusy(true);
     setNarrMsg(scope === "current" ? `AI 正在优化第 ${current + 1} 页解说词…` : `AI 正在优化全部 ${slides.length} 页解说词…`);
@@ -1519,7 +1703,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         // (TTS request / audio / browser TTS) and restart this slide in the new mode.
         const idx = presentIndexRef.current;
         stopSpeech();
-        const n = narration || readNarrationBlock(html) || normalizeNarration(autoNarration(html), slideCount);
+        const n = narration || (lazyRef.current ? (lazyRef.current.manifest.narration || normalizeNarration(lazyAutoNarration(lazyRef.current.manifest), slideCount)) : (readNarrationBlock(html) || normalizeNarration(autoNarration(html), slideCount)));
         setNarration(n);
         const token = ++autoTokenRef.current;
         setAutoPlay(true);
@@ -1779,7 +1963,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     presentIndexRef.current = t;
     setSlideIndex(t);
     if (!wasAuto) { autoPlayingRef.current = false; setAutoPlay(false); return; }
-    const n = narration || readNarrationBlock(html) || normalizeNarration(autoNarration(html), slideCount);
+    const n = narration || (lazyRef.current ? (lazyRef.current.manifest.narration || normalizeNarration(lazyAutoNarration(lazyRef.current.manifest), slideCount)) : (readNarrationBlock(html) || normalizeNarration(autoNarration(html), slideCount)));
     setNarration(n);
     const token = ++autoTokenRef.current;
     setAutoPlay(true);
@@ -1792,7 +1976,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     if (autoPlay) { stopAuto(); return; }
     // Pass the freshly computed narration into autoRun: state updates are async, and a deck
     // without an embedded narration block relies on this auto-generated draft for voice/subs.
-    const n = narration || readNarrationBlock(html) || normalizeNarration(autoNarration(html), slideCount);
+    const n = narration || (lazyRef.current ? (lazyRef.current.manifest.narration || normalizeNarration(lazyAutoNarration(lazyRef.current.manifest), slideCount)) : (readNarrationBlock(html) || normalizeNarration(autoNarration(html), slideCount)));
     setNarration(n);
     const token = ++autoTokenRef.current;
     setAutoPlay(true);
@@ -1842,10 +2026,11 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     setError("");
     setResult(null);
     try {
+      const sourceHtml = await ensureFullHtml();
       const r = await fetch(apiUrl(API + "/export"), {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ html, mode, deckPath: deckPath || undefined, template: template ? { name: template.name, base64: template.base64 } : undefined }),
+        body: JSON.stringify({ html: sourceHtml, mode, deckPath: deckPath || undefined, template: template ? { name: template.name, base64: template.base64 } : undefined }),
       });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `export failed (HTTP ${r.status})`);
@@ -1890,6 +2075,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   }
 
   const frameHeight = previewW > 0 ? Math.round(previewW * 9 / 16) : 360;
+  void lazyVer; // subscribed for lazy page cache updates
+  const lazyPreviewDoc = lazy ? lazyDocFor(current, `<style id="__ppt_preview__">${PREVIEW_CSS}</style>`) : null;
+  const lazyPresentDoc = lazy ? lazyDocFor(current, `<style id="__ppt_present__">${PRESENT_CSS}</style>`) : null;
   const localUp = !!(localRunning || speekStatus?.local?.up || String(speekStatus?.local?.status || "") === "ready");
   const localPrep = localPrepare || speekStatus?.local?.prepare || null;
   const localPhase = String(localPrep?.phase || "");
@@ -2022,6 +2210,10 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
               onChange={async (e: any) => {
                 const f = (e.target as HTMLInputElement).files?.[0];
                 if (!f) return;
+                lazyRef.current = null;
+                lazyFetchingRef.current.clear();
+                setLazy(null);
+                setNarration(null);
                 setHtml(await readFile(f, "text"));
                 setSlideIndex(0);
               }} />
@@ -2044,7 +2236,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
           {template ? (
             <span className="ppt-chip">模板 <b>{template.name}</b><button title="移除模板" onClick={() => setTemplate(null)}>✕</button></span>
           ) : null}
-          <button className="ppt-btn primary" disabled={exporting || !html.trim()} onClick={exportDeck}>
+          <button className="ppt-btn primary" disabled={exporting || (!lazy && !html.trim())} onClick={exportDeck}>
             {exporting ? <><span className="ppt-spin" /> 导出中…</> : "导出 PPTX"}
           </button>
           <button className="ppt-btn" disabled={videoBusy} onClick={exportVideo}>{videoBusy ? "导出视频中…" : "导出视频"}</button>
@@ -2060,7 +2252,19 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
 
         <div className="ppt-main">
           <div className="ppt-left">
-            <textarea ref={taRef} className="ppt-ta" spellCheck={false} value={html} onChange={(e: any) => { setHtml((e.target as HTMLTextAreaElement).value); setSlideIndex(0); setDirty(true); }} />
+            {lazy ? (
+              <div className="ppt-ta" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10, overflow: "auto" }}>
+                <div className="ppt-muted">
+                  分页懒加载模式：共 {lazy.manifest.slideCount} 页 · {fmtBytes(lazy.manifest.bytes)}（未整文读入内存）
+                </div>
+                <div className="ppt-muted">预览/播放按当前页分页加载；需要改源码时再整文载入。</div>
+                <div>
+                  <button className="ppt-btn" onClick={editFullHtml}>加载完整 HTML 源码编辑</button>
+                </div>
+              </div>
+            ) : (
+              <textarea ref={taRef} className="ppt-ta" spellCheck={false} value={html} onChange={(e: any) => { setHtml((e.target as HTMLTextAreaElement).value); setSlideIndex(0); setDirty(true); }} />
+            )}
           </div>
           <div className="ppt-right">
             <div className="ppt-pvhead">
@@ -2072,7 +2276,11 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
             </div>
             <div className="ppt-framewrap" ref={wrapRef}>
               <iframe ref={iframeRef} className="ppt-frame" title="slide preview" sandbox="allow-same-origin"
-                style={{ width: previewW ? previewW + "px" : "100%", height: frameHeight }} srcDoc={html + `<style id="__ppt_preview__">${PREVIEW_CSS}</style>`} onLoad={applyPreview} />
+                style={{ width: previewW ? previewW + "px" : "100%", height: frameHeight }}
+                srcDoc={lazy
+                  ? (lazyPreviewDoc || `<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;font:14px sans-serif;color:#8a94a8;background:#fff}</style></head><body>加载第 ${current + 1} 页…</body></html>`)
+                  : html + `<style id="__ppt_preview__">${PREVIEW_CSS}</style>`}
+                onLoad={applyPreview} />
             </div>
           </div>
         </div>
@@ -2117,8 +2325,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
                     </div>
                   ) : null}
                   <div className="ppt-narr-actions">
-                    <button className="ppt-btn" onClick={() => setNarration(normalizeNarration(autoNarration(html), slideCount))}>重新生成全部</button>
-                    <button className="ppt-btn" onClick={() => setNarration(normalizeNarration(readNarrationBlock(html) || autoNarration(html), slideCount))}>重新读取</button>
+                    <button className="ppt-btn" onClick={() => setNarration(normalizeNarration(lazyRef.current ? lazyAutoNarration(lazyRef.current.manifest) : autoNarration(html), slideCount))}>重新生成全部</button>
+                    <button className="ppt-btn" onClick={() => setNarration(normalizeNarration(lazyRef.current ? (lazyRef.current.manifest.narration || lazyAutoNarration(lazyRef.current.manifest)) : (readNarrationBlock(html) || autoNarration(html)), slideCount))}>重新读取</button>
                     <button className="ppt-btn primary" disabled={narrAiBusy} title="用 AI 根据本页内容改写成自然口语演说词（表格会归纳结论，不逐格念）" onClick={() => aiOptimizeNarration("current")}>{narrAiBusy ? "AI 优化中…" : "✨ AI 优化本页"}</button>
                     <button className="ppt-btn" disabled={narrAiBusy} title="用 AI 重写全部页的解说词" onClick={() => aiOptimizeNarration("all")}>AI 优化全部</button>
                     <button className="ppt-btn primary" onClick={saveNarration}>保存到 HTML</button>
@@ -2302,7 +2510,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
             title="presentation"
             sandbox="allow-same-origin"
             tabIndex={-1}
-            srcDoc={html + `<style id="__ppt_present__">${PRESENT_CSS}</style>`}
+            srcDoc={lazy
+              ? (lazyPresentDoc || `<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;font:14px sans-serif;color:#8a94a8;background:#0b0d12}</style></head><body>加载第 ${current + 1} 页…</body></html>`)
+              : html + `<style id="__ppt_present__">${PRESENT_CSS}</style>`}
             onLoad={() => {
               applyPresent();
               const win = presentFrameRef.current?.contentWindow;

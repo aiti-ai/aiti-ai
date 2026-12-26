@@ -20,6 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
+import { indexDeckFile, readDeckRange, readDeckRegion, resolveSlideVars, patchDeckNarration } from "./deck-index.ts";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -96,11 +97,17 @@ const DECK_SCAN_SKIP_DIRS = new Set(["node_modules", "__pycache__", "target", "v
 const DECK_SCAN_MAX_DEPTH = 5; // subdirectory levels below the workspace root
 const DECK_SCAN_MAX_DIRS = 4000; // hard budget so a deep tree cannot stall the API
 
-/** Every *.ppt.html under a workspace (depth-limited), newest first. */
-function listDecks(dir: string): Array<Record<string, unknown>> {
+/** Cache dir for deck indexes (regenerable; lives under the extension's own cache/state dir). */
+function deckIndexDir(ctx: any): string {
+  const base = String(ctx?.cacheDir || ctx?.stateDir || ctx?.configDir || os.tmpdir());
+  return path.join(base, "deck-index");
+}
+
+/** Every *.ppt.html under a workspace (depth-limited), newest first; slide counts come from the streaming index. */
+async function listDecks(dir: string, cacheDir: string): Promise<Array<Record<string, unknown>>> {
   const out: Array<Record<string, unknown>> = [];
   let visitedDirs = 0;
-  const walk = (d: string, depth: number) => {
+  const walk = async (d: string, depth: number): Promise<void> => {
     if (depth > DECK_SCAN_MAX_DEPTH || out.length >= 500) return;
     if (visitedDirs >= DECK_SCAN_MAX_DIRS) return;
     visitedDirs++;
@@ -110,48 +117,50 @@ function listDecks(dir: string): Array<Record<string, unknown>> {
       if (out.length >= 500) return;
       if (e.name.startsWith(".") || DECK_SCAN_SKIP_DIRS.has(e.name)) continue;
       const full = path.join(d, e.name);
-      if (e.isDirectory()) { walk(full, depth + 1); continue; }
+      if (e.isDirectory()) { await walk(full, depth + 1); continue; }
       if (!/\.ppt\.html$/i.test(e.name)) continue;
       try {
         const st = statSync(full);
-        const content = readFileSync(full, "utf8");
+        const manifest = await indexDeckFile(full, cacheDir);
         out.push({
           path: full,
           name: e.name,
           dir: d,
           size: st.size,
           mtime: st.mtimeMs,
-          slides: (content.match(/class="slide(?:\s|["'])/g) || []).length,
-          narration: /id="aiti-ppt-narration"/.test(content),
-          audio: /\.ppt\.assets\//.test(content),
+          slides: manifest.slideCount,
+          narration: !!manifest.narration,
+          audio: manifest.hasAudio,
         });
       } catch { /* unreadable file: skip */ }
     }
   };
-  walk(dir, 0);
+  await walk(dir, 0);
   return out.sort((a, b) => Number(b.mtime) - Number(a.mtime));
 }
 
-/** SSE stream that pushes a file whenever it changes on disk (fs.watch; no polling). */
-function fileWatchResponse(file: string): Response {
+/** SSE stream that pushes small deck metadata whenever the file changes (fs.watch; no polling). */
+function fileWatchResponse(file: string, cacheDir: string): Response {
   const encoder = new TextEncoder();
   let watcher: ReturnType<typeof watch> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const stream = new ReadableStream({
     start(controller) {
-      const push = () => {
+      const push = async () => {
         try {
-          const html = readFileSync(file, "utf8");
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ ok: true, html, mtime: statSync(file).mtimeMs })}\n\n`));
+          const st = statSync(file);
+          let slideCount = 0;
+          try { slideCount = (await indexDeckFile(file, cacheDir)).slideCount; } catch { /* index best-effort */ }
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ ok: true, mtimeMs: st.mtimeMs, bytes: st.size, slideCount })}\n\n`));
         } catch { /* file temporarily absent during an atomic write */ }
       };
-      push();
+      void push();
       try {
         // Watch the directory: editors often write a temp file and rename it over the target.
         watcher = watch(path.dirname(file), (_event, name) => {
           if (name && name !== path.basename(file)) return;
           if (timer) clearTimeout(timer);
-          timer = setTimeout(() => { timer = null; push(); }, 120);
+          timer = setTimeout(() => { timer = null; void push(); }, 120);
         });
       } catch { /* watch unsupported: the client keeps the manual reload button */ }
     },
@@ -342,11 +351,11 @@ export default {
         return json({ ok: true, path: target });
       }
 
-      // POST /import { base64, name? } -> PPTX -> editable HTML deck
+      // POST /import { base64, name?, cwd? } -> PPTX -> editable HTML deck file (returns path + manifest)
       if (p[0] === "import" && p.length === 1 && req.method === "POST") {
         const lenHeader = Number(req.headers.get("content-length") || 0);
         if (lenHeader > 60 * 1024 * 1024) return json({ ok: false, error: "request too large (60MB limit)" }, 413);
-        const body = (await req.json().catch(() => null)) as null | { base64?: unknown; name?: unknown };
+        const body = (await req.json().catch(() => null)) as null | { base64?: unknown; name?: unknown; cwd?: unknown; returnHtml?: unknown };
         const base64 = typeof body?.base64 === "string" ? body.base64 : "";
         const buf = base64 ? Buffer.from(base64, "base64") : Buffer.alloc(0);
         if (!buf.length) return json({ ok: false, error: "base64 PPTX is required" }, 400);
@@ -355,19 +364,44 @@ export default {
         if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found (set AITI_PPT_SKILL_DIR or install skills/ppt-deck)" }, 503);
         const workDir = mkdtempSync(path.join(os.tmpdir(), "aiti-ppt-import-"));
         const pptxPath = path.join(workDir, "source.pptx");
-        const htmlPath = path.join(workDir, "deck.html");
         writeFileSync(pptxPath, buf);
+        const rawName = typeof body?.name === "string" && body.name ? body.name : "deck.pptx";
+        const bare = rawName.replace(/\.pptx$/i, "").replace(/\.ppt\.html$/i, "").replace(/\.html?$/i, "");
+        const stem = bare.replace(/[^\w.\u4e00-\u9fff-]+/g, "-").replace(/^-+|-+$/g, "") || "deck";
+        const cwd = typeof body?.cwd === "string" ? body.cwd : "";
+        let cwdOk = false;
+        if (cwd && path.isAbsolute(cwd)) { try { cwdOk = statSync(cwd).isDirectory(); } catch { cwdOk = false; } }
+        let target: string;
+        if (cwdOk) {
+          target = path.join(cwd, stem + ".ppt.html");
+          if (existsSync(target)) target = path.join(cwd, `${stem}-${Date.now()}.ppt.html`);
+        } else {
+          const dir = path.join(deckIndexDir(ctx), "..", "imports");
+          mkdirSync(dir, { recursive: true });
+          target = path.join(dir, `${stem}-${randomUUID().slice(0, 8)}.ppt.html`);
+        }
         let run: ExportRun;
         try {
-          run = await runScript(skill.dir, "import.mjs", [pptxPath, "-o", htmlPath, "--json"]);
+          run = await runScript(skill.dir, "import.mjs", [pptxPath, "-o", target, "--json"]);
         } catch (e) {
           return json({ ok: false, error: "failed to start import: " + ((e as Error)?.message || e) }, 500);
         }
         const summary = parseSummary(run.stdout);
+        try { rmSync(workDir, { recursive: true, force: true }); } catch { /* ignore */ }
         if (run.code !== 0) {
           return json({ ok: false, error: (run.stderr || run.stdout || `import exited ${run.code}`).slice(-4000) }, 500);
         }
-        return json({ ok: true, html: readFileSync(htmlPath, "utf8"), name: typeof body?.name === "string" ? body.name : "deck.pptx", summary });
+        const manifest = await indexDeckFile(target, deckIndexDir(ctx));
+        const out: Record<string, unknown> = {
+          ok: true, path: target, name: rawName, summary,
+          manifest: {
+            path: manifest.path, bytes: manifest.bytes, mtimeMs: manifest.mtimeMs, slideCount: manifest.slideCount,
+            notes: manifest.slides.map((s) => s.notes || ""), textBriefs: manifest.slides.map((s) => s.text || ""),
+            narration: manifest.narration || null,
+          },
+        };
+        if (body?.returnHtml === true) out.html = readFileSync(target, "utf8");
+        return json(out);
       }
 
       // GET /download/<id>
@@ -414,6 +448,67 @@ export default {
         return json({ ok: true, path: file, html: readFileSync(file, "utf8"), mtime: statSync(file).mtimeMs });
       }
 
+      // POST /deck/manifest { path } -> lightweight metadata (no HTML payload)
+      if (p[0] === "deck" && p[1] === "manifest" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { path?: unknown };
+        const file = typeof body?.path === "string" ? body.path : "";
+        if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
+        if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
+        const m = await indexDeckFile(file, deckIndexDir(ctx));
+        return json({
+          ok: true,
+          path: m.path,
+          bytes: m.bytes,
+          mtimeMs: m.mtimeMs,
+          slideCount: m.slideCount,
+          notes: m.slides.map((s) => s.notes || ""),
+          textBriefs: m.slides.map((s) => s.text || ""),
+          narration: m.narration || null,
+          hasVars: m.hasVars,
+          indexMs: m.indexMs,
+        });
+      }
+
+      // POST /deck/slides { path, from?, count? } -> a window of slide HTML chunks (byte ranges only)
+      if (p[0] === "deck" && p[1] === "slides" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { path?: unknown; from?: unknown; count?: unknown; withChrome?: unknown };
+        const file = typeof body?.path === "string" ? body.path : "";
+        if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
+        if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
+        const m = await indexDeckFile(file, deckIndexDir(ctx));
+        const from = Math.max(0, Math.min(m.slideCount, Number.isFinite(Number(body?.from)) ? Math.floor(Number(body?.from)) : 0));
+        const count = Math.max(1, Math.min(8, Number.isFinite(Number(body?.count)) ? Math.floor(Number(body?.count)) : 3));
+        const varsCache = new Map<string, string>();
+        const slides: Array<{ i: number; html: string; notes: string }> = [];
+        for (let i = from; i < Math.min(m.slideCount, from + count); i++) {
+          const sp = m.slides[i];
+          let html = readDeckRange(file, sp.start, sp.end).toString("utf8");
+          html = resolveSlideVars(html, m, varsCache);
+          slides.push({ i, html, notes: sp.notes || "" });
+        }
+        const withChrome = body?.withChrome !== false;
+        const prefix = withChrome ? readDeckRegion(file, 0, m.prefixEnd, m.varSpans).toString("utf8") : undefined;
+        const suffix = withChrome ? readDeckRegion(file, m.suffixStart, m.bytes, m.varSpans).toString("utf8") : undefined;
+        return json({
+          ok: true, path: file, bytes: m.bytes, mtimeMs: m.mtimeMs, slideCount: m.slideCount,
+          from, slides, ...(withChrome ? { prefix, suffix } : {}),
+        });
+      }
+
+      // POST /deck/narration { path, narration } -> patch only the narration JSON block
+      if (p[0] === "deck" && p[1] === "narration" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { path?: unknown; narration?: unknown };
+        const file = typeof body?.path === "string" ? body.path : "";
+        if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
+        if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
+        if (!body?.narration || typeof body.narration !== "object") return json({ ok: false, error: "narration object is required" }, 400);
+        const idxDir = deckIndexDir(ctx);
+        const m = await indexDeckFile(file, idxDir);
+        patchDeckNarration(file, m, body.narration);
+        const m2 = await indexDeckFile(file, idxDir);
+        return json({ ok: true, path: file, mtimeMs: m2.mtimeMs, narration: m2.narration || null });
+      }
+
       // PUT /deck { path, html } -> save a project file
       if (p[0] === "deck" && p.length === 1 && req.method === "PUT") {
         const body = (await req.json().catch(() => null)) as null | { path?: unknown; html?: unknown };
@@ -441,7 +536,7 @@ export default {
       if (p[0] === "deck" && p[1] === "events" && p.length === 2 && req.method === "GET") {
         const entry = watchTokens.get(String(ctx.searchParams.get("token") || ""));
         if (!entry || !existsSync(entry.path)) return json({ ok: false, error: "watch token expired" }, 404);
-        return fileWatchResponse(entry.path);
+        return fileWatchResponse(entry.path, deckIndexDir(ctx));
       }
 
       // ---- narration media + rendering helpers ----
@@ -796,7 +891,7 @@ export default {
         const dir = typeof body?.dir === "string" ? body.dir : "";
         if (!dir || !path.isAbsolute(dir)) return json({ ok: false, error: "absolute dir required" }, 400);
         try { if (!statSync(dir).isDirectory()) return json({ ok: false, error: "not a directory" }, 400); } catch { return json({ ok: false, error: "dir does not exist" }, 400); }
-        return json({ ok: true, dir, decks: listDecks(dir) });
+        return json({ ok: true, dir, decks: await listDecks(dir, deckIndexDir(ctx)) });
       }
 
       // GET /capabilities -> what this machine can actually do right now
