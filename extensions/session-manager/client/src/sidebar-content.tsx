@@ -253,8 +253,10 @@ export function SidebarContentDock(props: Record<string, any>) {
     // （用户点击的 workspace 切换被立刻回退，左侧切换失效）。宿主原版 SessionSidebar
     // 同款语义：selectedCwdProp 有值才同步，null 不动本地值。
     if (!cwdProp) return;
-    cwdRef.current = cwdProp;
-    setCwdState(cwdProp);
+    if (cwdRef.current !== cwdProp) {
+      cwdRef.current = cwdProp;
+      setCwdState(cwdProp);
+    }
     const same = selectedSession && selectedSession.cwd === cwdProp ? selectedSession : null;
     const key = same ? (same.projectKey ?? same.projectRoot ?? same.cwd) : null;
     const previous = lastNotifiedProjectRef.current;

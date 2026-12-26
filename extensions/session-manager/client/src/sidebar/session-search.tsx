@@ -2,7 +2,7 @@
  * sidebar/session-search —— 会话全文搜索面板（宿主 components/SessionSearch.tsx 完整复制）。
  * open && 有 query 时替换 children 渲染搜索结果；否则原样渲染 children（会话列表）。
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { apiUrl, t, getLocale } from "../host-shim";
 import { formatRelativeTime, type SessionInfo } from "./pure";
 import { agentBadge } from "../helpers";
@@ -104,10 +104,14 @@ export function SessionSearchDock({ open, query, refreshKey, children, selectedS
 
   // ── 文档条件（P1 关联视图）：勾选文档后结果=doc_sessions 反查，替换常规搜索列表 ──
   const [docState, setDocState] = useState<{ docId: number; sessions: Array<{ sessionId: string; opCount: number }> | null; available?: boolean; failed?: boolean; matched?: boolean; snippet?: string } | null>(null);
+  const docStateRef = useRef(docState);
+  docStateRef.current = docState;
   const docId = docCondition?.docId ?? 0;
   useEffect(() => {
     if (!open || !docId) {
-      setDocState(null);
+      // Avoid an unconditional setState(null) in an effect whose dependency array
+      // can be re-created every render (React max-update-depth loop when closed).
+      if (docStateRef.current !== null) setDocState(null);
       return;
     }
     const controller = new AbortController();
