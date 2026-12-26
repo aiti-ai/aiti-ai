@@ -384,6 +384,248 @@ function renderTableElement(el) {
   return html;
 }
 
+
+// ---------------------------------------------------------------------------
+// Charts (barChart / lineChart / scatterChart) - compact SVG renderer
+// ---------------------------------------------------------------------------
+const CHART_PALETTE = ["#4472C4", "#ED7D31", "#A5A5A5", "#FFC000", "#5B9BD5", "#70AD47"];
+const SUPPORTED_CHARTS = new Set(["barChart", "lineChart", "scatterChart"]);
+
+function escXml(v) {
+  return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function fmtTick(v) {
+  if (!Number.isFinite(v)) return "";
+  const abs = Math.abs(v);
+  if (abs >= 1000) return Math.round(v).toLocaleString("en-US");
+  if (Number.isInteger(v)) return String(v);
+  if (abs >= 1) return String(Math.round(v * 100) / 100);
+  return String(Math.round(v * 1000) / 1000);
+}
+
+function niceNum(range, round) {
+  const exponent = Math.floor(Math.log10(range || 1e-9));
+  const fraction = range / Math.pow(10, exponent);
+  let nice;
+  if (round) nice = fraction < 1.5 ? 1 : fraction < 3 ? 2 : fraction < 7 ? 5 : 10;
+  else nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10;
+  return nice * Math.pow(10, exponent);
+}
+
+function chartTicks(min, max, count = 5) {
+  const span = max - min;
+  if (!(span > 0)) return [min, max];
+  const step = niceNum(span / count, true);
+  const ticks = [];
+  const start = Math.ceil(min / step - 1e-9) * step;
+  for (let v = start; v <= max + step * 0.001; v += step) {
+    ticks.push(Number(v.toPrecision(12)));
+  }
+  return ticks;
+}
+
+function chartSeries(el) {
+  const data = Array.isArray(el.data) ? el.data : [];
+  return data.map((s, i) => {
+    const color = (Array.isArray(el.colors) && el.colors[i]) || CHART_PALETTE[i % CHART_PALETTE.length];
+    const values = Array.isArray(s.values) ? s.values : [];
+    return {
+      name: s.key || `Series ${i + 1}`,
+      color,
+      values: values.map((v) => ({ x: v.x, y: Number(v.y) })).filter((v) => Number.isFinite(v.y)),
+      xlabels: s.xlabels || {},
+    };
+  });
+}
+
+function chartLegend(series, x, y) {
+  if (series.length < 2) return "";
+  const parts = [];
+  let cx = x;
+  for (let i = 0; i < series.length; i++) {
+    const s = series[i];
+    parts.push(`<rect x="${cx.toFixed(2)}" y="${(y - 7).toFixed(2)}" width="7" height="7" fill="${s.color}"/>`);
+    parts.push(`<text x="${(cx + 10).toFixed(2)}" y="${(y - 0.8).toFixed(2)}" font-size="9" fill="#404040">${escXml(s.name)}</text>`);
+    cx += 10 + String(s.name).length * 5.2 + 10;
+  }
+  return parts.join("");
+}
+
+function renderChartSvg(el) {
+  const w = Number(el.width) || 0;
+  const h = Number(el.height) || 0;
+  if (w <= 1 || h <= 1) return "";
+  const series = chartSeries(el);
+  if (!series.length) return "";
+  const type = el.chartType;
+  const multi = series.length > 1;
+  const padL = 38, padR = 14, padT = multi ? 28 : 14, padB = 26;
+  const x0 = padL, y0 = padT, x1 = w - padR, y1 = h - padB;
+  const plotW = Math.max(1, x1 - x0), plotH = Math.max(1, y1 - y0);
+  const parts = [];
+  const axis = 'stroke="#8c8c8c" stroke-width="0.75"';
+  const grid = 'stroke="#e0e0e0" stroke-width="0.5"';
+  const font = 'font-family="Arial, sans-serif" fill="#595959"';
+
+  if (type === "barChart" || type === "lineChart") {
+    const cats = [];
+    const first = series[0];
+    const xl = first.xlabels || {};
+    const keys = Object.keys(xl).filter((k) => /^\d+$/.test(k)).sort((a, b) => Number(a) - Number(b));
+    if (keys.length) for (const k of keys) cats.push(xl[k]);
+    else for (let i = 0; i < first.values.length; i++) cats.push(String(first.values[i].x ?? i));
+    const nCats = Math.max(1, ...series.map((s) => s.values.length), cats.length);
+    const yVals = series.flatMap((s) => s.values.map((v) => v.y));
+    const stacked = (el.grouping || "").toLowerCase().includes("stack");
+    const percent = (el.grouping || "").toLowerCase().includes("percent");
+    let min = 0, max = 0;
+    if (type === "barChart") {
+      min = Math.min(0, ...yVals); max = Math.max(0, ...yVals);
+    } else {
+      min = Math.min(...yVals); max = Math.max(...yVals);
+      if (min === max) { min -= 1; max += 1; }
+    }
+    if (type === "barChart" && percent) { min = 0; max = 1; }
+    if (type === "barChart" && stacked && !percent) {
+      let mx = 0, mn = 0;
+      for (let c = 0; c < nCats; c++) {
+        let pos = 0, neg = 0;
+        for (const s of series) { const v = s.values[c]?.y ?? 0; if (v >= 0) pos += v; else neg += v; }
+        mx = Math.max(mx, pos); mn = Math.min(mn, neg);
+      }
+      min = mn; max = mx;
+    }
+    const ticks = chartTicks(min, max, 5);
+    const tMin = Math.min(min, ticks[0] ?? min), tMax = Math.max(max, ticks[ticks.length - 1] ?? max);
+    const range = Math.max(1e-9, tMax - tMin);
+    const yOf = (v) => y1 - ((v - tMin) / range) * plotH;
+    // grid + y axis labels
+    for (const t of ticks) {
+      const yy = yOf(t);
+      if (yy < y0 - 0.5 || yy > y1 + 0.5) continue;
+      parts.push(`<line x1="${x0}" y1="${yy.toFixed(2)}" x2="${x1}" y2="${yy.toFixed(2)}" ${grid}/>`);
+      parts.push(`<text x="${(x0 - 4).toFixed(2)}" y="${(yy + 3).toFixed(2)}" text-anchor="end" font-size="9" ${font}>${escXml(fmtTick(t))}</text>`);
+    }
+    parts.push(`<line x1="${x0}" y1="${y0}" x2="${x0}" y2="${y1}" ${axis}/>`);
+    parts.push(`<line x1="${x0}" y1="${y1}" x2="${x1}" y2="${y1}" ${axis}/>`);
+    const catBand = plotW / nCats;
+    const labelSize = Math.max(7, Math.min(10, catBand / 5));
+    for (let c = 0; c < cats.length; c++) {
+      const cx = x0 + catBand * (c + 0.5);
+      parts.push(`<text x="${cx.toFixed(2)}" y="${(y1 + 13).toFixed(2)}" text-anchor="middle" font-size="${labelSize.toFixed(1)}" ${font}>${escXml(cats[c])}</text>`);
+    }
+    if (type === "barChart") {
+      const barW = Math.max(1, (catBand * 0.72) / (stacked ? 1 : series.length));
+      const zero = yOf(0);
+      series.forEach((s, si) => {
+        if (stacked) {
+          const totals = new Array(nCats).fill(0).map((_, c) => series.reduce((a, sr) => a + Math.abs(sr.values[c]?.y ?? 0), 0) || 1);
+          let posBase = new Array(nCats).fill(0);
+          let negBase = new Array(nCats).fill(0);
+          // stacked cumulative in series order
+          for (let sj = 0; sj <= si; sj++) {
+            // computed incrementally below
+          }
+          parts.push("");
+        }
+      });
+      // Compute per-category stacks (works for stacked & clustered)
+      for (let si = 0; si < series.length; si++) {
+        const s = series[si];
+        for (let c = 0; c < nCats; c++) {
+          const v = s.values[c]?.y;
+          if (!Number.isFinite(v)) continue;
+          let dv = v;
+          let base = 0;
+          if (stacked) {
+            let prevSum = 0;
+            const total = series.reduce((a, sr) => a + Math.abs(sr.values[c]?.y ?? 0), 0) || 1;
+            for (let sj = 0; sj < si; sj++) prevSum += Math.abs(series[sj].values[c]?.y ?? 0);
+            if (percent) { dv = Math.abs(v) / total; base = prevSum / total; }
+            else { if (v < 0) { let negPrev = 0; for (let sj = 0; sj < si; sj++) negPrev += Math.min(0, series[sj].values[c]?.y ?? 0); base = negPrev; } else { let posPrev = 0; for (let sj = 0; sj < si; sj++) posPrev += Math.max(0, series[sj].values[c]?.y ?? 0); base = posPrev; } }
+          }
+          const bx = x0 + catBand * c + (catBand - (stacked ? barW : series.length * barW)) / 2 + (stacked ? 0 : si * barW);
+          const yTop = stacked ? yOf(base + dv) : yOf(v);
+          const yBot = stacked ? yOf(base) : zero;
+          const top = Math.min(yTop, yBot), bh = Math.max(0.5, Math.abs(yBot - yTop));
+          parts.push(`<rect x="${bx.toFixed(2)}" y="${top.toFixed(2)}" width="${barW.toFixed(2)}" height="${bh.toFixed(2)}" fill="${s.color}"/>`);
+        }
+      }
+    } else {
+      const xStep = nCats > 1 ? plotW / (nCats - 1) : 0;
+      for (const s of series) {
+        let d = "";
+        let prev = -2;
+        for (let i = 0; i < s.values.length; i++) {
+          const v = s.values[i]?.y;
+          if (!Number.isFinite(v)) continue;
+          const px = series.length && nCats > 1 ? x0 + i * xStep : x0 + catBand * (i + 0.5);
+          const py = yOf(v);
+          d += i === prev + 1 ? ` L ${px.toFixed(2)} ${py.toFixed(2)}` : ` M ${px.toFixed(2)} ${py.toFixed(2)}`;
+          prev = i;
+        }
+        parts.push(`<path d="${d.trim()}" fill="none" stroke="${s.color}" stroke-width="1.75"/>`);
+        if (el.marker) {
+          for (let i = 0; i < s.values.length; i++) {
+            const v = s.values[i]?.y;
+            if (!Number.isFinite(v)) continue;
+            const px = nCats > 1 ? x0 + i * xStep : x0 + catBand * (i + 0.5);
+            parts.push(`<circle cx="${px.toFixed(2)}" cy="${yOf(v).toFixed(2)}" r="2" fill="${s.color}"/>`);
+          }
+        }
+      }
+    }
+    parts.push(chartLegend(series, x0, 16));
+  } else if (type === "scatterChart") {
+    const xs = [], ys = [];
+    for (const s of series) for (const v of s.values) { const px = Number(v.x); if (Number.isFinite(px)) xs.push(px); ys.push(v.y); }
+    let minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    if (!Number.isFinite(minX)) { minX = 0; maxX = 1; }
+    if (minX === maxX) { minX -= 0.5; maxX += 0.5; }
+    if (minY === maxY) { minY -= 0.5; maxY += 0.5; }
+    const xTicks = chartTicks(minX, maxX, 5), yTicks = chartTicks(minY, maxY, 5);
+    const xMin = Math.min(minX, xTicks[0] ?? minX), xMax = Math.max(maxX, xTicks[xTicks.length - 1] ?? maxX);
+    const yMin = Math.min(minY, yTicks[0] ?? minY), yMax = Math.max(maxY, yTicks[yTicks.length - 1] ?? maxY);
+    const xOf = (v) => x0 + ((v - xMin) / Math.max(1e-9, xMax - xMin)) * plotW;
+    const yOf = (v) => y1 - ((v - yMin) / Math.max(1e-9, yMax - yMin)) * plotH;
+    for (const t of yTicks) {
+      const yy = yOf(t);
+      if (yy < y0 - 0.5 || yy > y1 + 0.5) continue;
+      parts.push(`<line x1="${x0}" y1="${yy.toFixed(2)}" x2="${x1}" y2="${yy.toFixed(2)}" ${grid}/>`);
+      parts.push(`<text x="${(x0 - 4).toFixed(2)}" y="${(yy + 3).toFixed(2)}" text-anchor="end" font-size="9" ${font}>${escXml(fmtTick(t))}</text>`);
+    }
+    for (const t of xTicks) {
+      const xx = xOf(t);
+      if (xx < x0 - 0.5 || xx > x1 + 0.5) continue;
+      parts.push(`<line x1="${xx.toFixed(2)}" y1="${y0}" x2="${xx.toFixed(2)}" y2="${y1}" ${grid}/>`);
+      parts.push(`<text x="${xx.toFixed(2)}" y="${(y1 + 12).toFixed(2)}" text-anchor="middle" font-size="9" ${font}>${escXml(fmtTick(t))}</text>`);
+    }
+    parts.push(`<line x1="${x0}" y1="${y0}" x2="${x0}" y2="${y1}" ${axis}/>`);
+    parts.push(`<line x1="${x0}" y1="${y1}" x2="${x1}" y2="${y1}" ${axis}/>`);
+    const connect = String(el.style || "").toLowerCase().includes("line");
+    for (const s of series) {
+      let d = "";
+      for (const v of s.values) {
+        const px = Number(v.x);
+        if (!Number.isFinite(px)) continue;
+        const sx = xOf(px), sy = yOf(v.y);
+        parts.push(`<circle cx="${sx.toFixed(2)}" cy="${sy.toFixed(2)}" r="2" fill="${s.color}"/>`);
+        d += (d ? " L " : "M ") + `${sx.toFixed(2)} ${sy.toFixed(2)}`;
+      }
+      if (connect && d) parts.push(`<path d="${d}" fill="none" stroke="${s.color}" stroke-width="1.25"/>`);
+    }
+    parts.push(chartLegend(series, x0, 16));
+  }
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" preserveAspectRatio="none" style="position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;font-family:Arial,sans-serif;">${parts.join("")}</svg>`;
+}
+
+function renderChartElement(el) {
+  const svg = renderChartSvg(el);
+  if (!svg) return "";
+  return `<div class="ppt-el ppt-chart" style="${geometryStyle(el)}">${svg}</div>`;
+}
+
 function renderGroupElement(el) {
   const kids = [...(el.elements || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const inner = kids.map((k) => renderElement(k)).join("");
@@ -402,7 +644,10 @@ function renderElement(el) {
     case "math":
       return el.picBase64 ? renderImageElement({ ...el, base64: el.picBase64, rect: null }) : "";
     case "group":
+    case "diagram":
       return renderGroupElement(el);
+    case "chart":
+      return SUPPORTED_CHARTS.has(el.chartType) ? renderChartElement(el) : "";
     case "table":
       return renderTableElement(el);
     default:
@@ -437,7 +682,7 @@ export function collectImageBoxes(pptxJson) {
     if (el.type === "image") track(el.base64, el.width, el.height, el.rect);
     if (el.type === "math" && el.picBase64) track(el.picBase64, el.width, el.height);
     if (el.fill?.type === "image" && el.fill.value?.base64) track(el.fill.value.base64, el.width, el.height);
-    if (el.type === "group") for (const k of el.elements || []) visit(k);
+    if (el.type === "group" || el.type === "diagram") for (const k of el.elements || []) visit(k);
   };
   const size = pptxJson?.size || { width: 720, height: 540 };
   for (const s of pptxJson?.slides || []) {
@@ -447,13 +692,15 @@ export function collectImageBoxes(pptxJson) {
   return map;
 }
 
-const UNSUPPORTED_TYPES = new Set(["chart", "diagram", "math", "video", "audio", "unknown"]);
+const UNSUPPORTED_TYPES = new Set(["video", "audio", "unknown"]);
 
-function walkCheck(elements, bad) {
+function walkCheck(elements) {
   for (const el of elements || []) {
     if (!el) continue;
     if (UNSUPPORTED_TYPES.has(el.type)) return true;
-    if (el.type === "group" && walkCheck(el.elements, bad)) return true;
+    if (el.type === "math" && !el.picBase64) return true;
+    if (el.type === "chart" && !SUPPORTED_CHARTS.has(el.chartType)) return true;
+    if ((el.type === "group" || el.type === "diagram") && walkCheck(el.elements)) return true;
   }
   return false;
 }
@@ -466,24 +713,45 @@ export function slideSupported(slide) {
 }
 
 /** Render one slide to the deck's `.slide` HTML contract. Returns null if unsupported. */
-export function renderSlide(slide, size) {
-  if (!slideSupported(slide)) return null;
+export function renderSlide(slide, size, hiddenTexts, force = false, hidden = false) {
+  if (!force && !slideSupported(slide)) return null;
   const width = Number(size?.width) || 720;
   const height = Number(size?.height) || 540;
   const bg = cssProps(fillToCss(slide.fill, { width, height }));
   const paint = [...(slide.layoutElements || []), ...(slide.elements || [])]
     .filter(Boolean)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const inner = paint.map((el) => renderElement(el)).join("");
+  let inner = paint.map((el) => renderElement(el)).join("");
+  if (Array.isArray(hiddenTexts) && hiddenTexts.length) {
+    // Transparent text keeps source text (e.g. equation paragraphs) in the PPTX
+    // when the visual comes from a cached math picture.
+    const paras = hiddenTexts
+      .filter((t) => t && t.trim())
+      .map((t) => `<p style="margin:0;text-align:left;"><span style="color:transparent;font-size:10pt;font-family:Arial, sans-serif;">${escXml(t)}</span></p>`)
+      .join("");
+    inner +=
+      `<div class="ppt-el ppt-hidden-text" style="position:absolute;left:0;top:0;width:${PT(width)};height:${PT(height)};">` +
+      `<div class="ppt-text" style="position:absolute;left:0;top:0;width:100%;height:100%;padding:0;box-sizing:border-box;display:flex;flex-direction:column;justify-content:flex-start;">${paras}</div></div>`;
+  }
   return (
-    `<div class="slide" style="position:relative;width:${PT(width)};height:${PT(height)};` +
+    `<div class="slide"${hidden ? ' data-pptx-hidden="1"' : ""} style="position:relative;width:${PT(width)};height:${PT(height)};` +
     `overflow:hidden;background-color:#fff;${bg}">${inner}</div>`
   );
 }
 
 /** Render every supported slide; unsupported entries are null. */
-export function renderDeck(pptxJson) {
+export function renderDeck(pptxJson, opts = {}) {
   if (!pptxJson || !Array.isArray(pptxJson.slides)) return null;
   const size = pptxJson.size || { width: 720, height: 540 };
-  return pptxJson.slides.map((s) => renderSlide(s, size));
+  const hiddenTexts = opts.hiddenTexts || null;
+  const hiddenFlags = opts.hiddenFlags || null;
+  const force = Boolean(opts.force);
+  return pptxJson.slides.map((s, i) =>
+    renderSlide(s, size, hiddenTexts ? hiddenTexts[i] : null, force, Boolean(hiddenFlags?.[i]))
+  );
+}
+
+/** True when the slide has a fill that renders as a CSS background. */
+export function slideHasFill(slide) {
+  return Object.keys(fillToCss(slide?.fill)).length > 0;
 }

@@ -22,8 +22,11 @@ import { pptxToHtml } from "@jvmr/pptx-to-html";
 // pptxtojson has no usable CJS/ESM root export (UMD exports nothing); its ESM build is the entry.
 import { parse as parsePptxJson } from "pptxtojson/dist/index.js";
 import { parseArgs, withExt, pptxFillToCss } from "./lib.mjs";
-import { renderDeck, collectImageBoxes } from "./render-slides.mjs";
+import { renderDeck, collectImageBoxes, slideHasFill } from "./render-slides.mjs";
 import sharp from "sharp";
+
+const __t0 = Date.now();
+const __dbg = (label) => { if (process.env.PPT_DECK_DEBUG) console.error(`[ppt-deck] ${label}: ${Date.now() - __t0}ms`); };
 
 const args = parseArgs(process.argv.slice(2), { booleans: ["json"], aliases: { o: "output" } });
 const input = args._[0];
@@ -32,24 +35,18 @@ if (!input) {
   process.exit(2);
 }
 
-let slides;
+let slides = null;
 let pptxJson = null;
 let ab = null;
 try {
   const buf = readFileSync(input);
   ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-  slides = await pptxToHtml(ab, { domParserFactory: () => new (new JSDOM()).window.DOMParser() });
   try { pptxJson = await parsePptxJson(ab); } catch { pptxJson = null; }
+  __dbg("parsePptxJson");
 } catch (e) {
   console.error(`import failed: ${(e && e.message) || e}`);
   process.exit(1);
 }
-if (!slides || !slides.length) {
-  console.error("import failed: no slides in output");
-  process.exit(1);
-}
-
-const body = slides.join("\n");
 
 /**
  * @jvmr/pptx-to-html drops table cell fills/borders/margins (header text ends up
@@ -138,37 +135,78 @@ function repairLineHeights(fragment, pptx) {
   return doc.body.innerHTML;
 }
 
-/** Hidden slides live in `<p:sld show="0">`; @jvmr/pptx-to-html ignores that bit. Read the flags in presentation order. */
-async function readHiddenSlides(buffer) {
+const A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main";
+
+/**
+ * Read per-slide metadata in presentation order: hidden flags (`<p:sld show="0">`)
+ * and the `<a:t>` text runs (used to keep equation paragraph text when the visual
+ * comes from a cached math picture).
+ */
+async function readSlideMeta(buffer, needTexts = null) {
+  const meta = { hidden: [], texts: [] };
   try {
     const zip = await JSZip.loadAsync(buffer);
     const presFile = zip.file("ppt/presentation.xml");
     const relsFile = zip.file("ppt/_rels/presentation.xml.rels");
-    if (!presFile || !relsFile) return [];
-    const parser = new (new JSDOM()).window.DOMParser();
-    const pres = parser.parseFromString(await presFile.async("string"), "application/xml");
-    const rels = parser.parseFromString(await relsFile.async("string"), "application/xml");
+    if (!presFile || !relsFile) return meta;
+    const presXml = await presFile.async("string");
+    const relsXml = await relsFile.async("string");
     const relMap = new Map();
-    for (const rel of [...rels.getElementsByTagName("*")]) {
-      const id = rel.getAttribute("Id");
-      const target = rel.getAttribute("Target");
+    for (const m of relsXml.matchAll(/<Relationship\b[^>]*>/g)) {
+      const id = /\bId="([^"]+)"/.exec(m[0])?.[1];
+      const target = /\bTarget="([^"]+)"/.exec(m[0])?.[1];
       if (id && target) relMap.set(id, target);
     }
-    const flags = [];
-    for (const sldId of [...pres.getElementsByTagNameNS("*", "sldId")]) {
-      const rid = sldId.getAttribute("r:id") || sldId.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id");
+    const decoder = (t) => String(t || "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+    let idx = 0;
+    for (const m of presXml.matchAll(/<p:sldId\b[^>]*>/g)) {
+      const rid = /\br:id="([^"]+)"/.exec(m[0])?.[1];
       const target = (relMap.get(rid) || "").replace(/\\/g, "/");
       let part = target.startsWith("/") ? target.slice(1) : "ppt/" + target;
       let xmlStr = await zip.file(part)?.async("string");
       if (!xmlStr) xmlStr = await zip.file(part.replace(/^ppt\/ppt\//, "ppt/"))?.async("string");
-      if (!xmlStr) { flags.push(false); continue; }
-      const doc = parser.parseFromString(xmlStr, "application/xml");
-      flags.push(doc.documentElement?.getAttribute("show") === "0");
+      if (!xmlStr) { meta.hidden.push(false); meta.texts.push([]); idx++; continue; }
+      const rootTag = /<p:sld\b[^>]*>/.exec(xmlStr)?.[0] || "";
+      meta.hidden.push(/\bshow\s*=\s*"0"/.test(rootTag));
+      if (!needTexts || needTexts.has(idx)) {
+        const texts = [];
+        for (const t of xmlStr.matchAll(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g)) texts.push(decoder(t[1]));
+        meta.texts.push(texts);
+      } else {
+        meta.texts.push([]);
+      }
+      idx++;
     }
-    return flags;
-  } catch {
-    return [];
-  }
+  } catch { /* keep what we have */ }
+  return meta;
+}
+
+function normalizeText(s) {
+  return String(s || "")
+    .replace(/&nbsp;/gi, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&")
+    .replace(/\s+/g, "");
+}
+
+/** Missing `<a:t>` text per slide for slides whose equations render from a picture. */
+function buildHiddenTexts(pptxJson, slideTexts) {
+  const out = new Array(pptxJson.slides.length).fill(null);
+  pptxJson.slides.forEach((slide, i) => {
+    const poolParts = [];
+    let hasMath = false;
+    const visit = (el) => {
+      if (!el) return;
+      if (el.type === "math") hasMath = true;
+      if (typeof el.content === "string" && el.content) poolParts.push(normalizeText(el.content.replace(/<[^>]+>/g, "")));
+      if (Array.isArray(el.elements)) el.elements.forEach(visit);
+    };
+    for (const el of [...(slide.layoutElements || []), ...(slide.elements || [])]) visit(el);
+    if (!hasMath) return;
+    const pool = poolParts.join("");
+    const missing = (slideTexts?.[i] || []).filter((t) => t && t.trim() && !pool.includes(normalizeText(t)));
+    if (missing.length) out[i] = missing;
+  });
+  return out;
 }
 
 function isRendererBgDiv(el) {
@@ -311,29 +349,88 @@ function convertInlineImagesToDivs(html) {
 }
 
 // Prefer our pptxtojson-based renderer (clrMap, custom geometry, gradients,
-// inherited text styles); fall back to @jvmr slide HTML when a slide contains
-// elements only it can draw (charts, SmartArt, video).
-const rendered = pptxJson && Array.isArray(pptxJson.slides) && pptxJson.slides.length === slides.length
-  ? renderDeck(pptxJson)
-  : null;
-const finalSlides = slides.map((slideHtml, i) => {
-  if (rendered && rendered[i]) return rendered[i];
+// inherited text styles, charts/SmartArt); only load the @jvmr renderer when a
+// slide still needs the fallback (video/audio/math without a cached picture).
+function hasMath(slide) {
+  let found = false;
+  const visit = (el) => {
+    if (!el || found) return;
+    if (el.type === "math") { found = true; return; }
+    if (Array.isArray(el.elements)) el.elements.forEach(visit);
+  };
+  for (const el of [...(slide?.layoutElements || []), ...(slide?.elements || [])]) visit(el);
+  return found;
+}
+const mathSlideIdx = new Set();
+if (pptxJson?.slides) pptxJson.slides.forEach((s, i) => { if (hasMath(s)) mathSlideIdx.add(i); });
+const meta = await readSlideMeta(ab, mathSlideIdx);
+__dbg("readSlideMeta");
+let rendered = null;
+let hiddenTexts = null;
+if (pptxJson && Array.isArray(pptxJson.slides)) {
+  hiddenTexts = buildHiddenTexts(pptxJson, meta.texts);
+  rendered = renderDeck(pptxJson, { hiddenTexts, hiddenFlags: meta.hidden });
+}
+__dbg("renderDeck");
+const needsFallback = !rendered || rendered.some((x) => !x);
+if (needsFallback) {
+  try {
+    slides = await pptxToHtml(ab, { domParserFactory: () => new (new JSDOM()).window.DOMParser() });
+    if (rendered && slides.length !== rendered.length) rendered = null; // length mismatch: trust @jvmr
+  } catch (e) {
+    if (!rendered) {
+      console.error(`import failed: ${(e && e.message) || e}`);
+      process.exit(1);
+    }
+    rendered = renderDeck(pptxJson, { hiddenTexts: buildHiddenTexts(pptxJson, meta.texts), force: true });
+    slides = null;
+  }
+}
+if (!rendered && (!slides || !slides.length)) {
+  console.error("import failed: no slides in output");
+  process.exit(1);
+}
+const slideCount = rendered ? rendered.length : slides.length;
+const finalSlides = [];
+for (let i = 0; i < slideCount; i++) {
+  if (rendered?.[i]) { finalSlides.push(rendered[i]); continue; }
+  const fallbackHtml = slides?.[i] || "";
   const slideJson = pptxJson?.slides?.[i] ?? null;
-  if (!slideJson) return slideHtml;
+  if (!slideJson) { finalSlides.push(fallbackHtml); continue; }
   const mini = { ...pptxJson, slides: [slideJson] };
-  return repairLineHeights(repairTables(slideHtml, mini), mini);
-});
+  finalSlides.push(repairLineHeights(repairTables(fallbackHtml, mini), mini));
+}
+const hiddenFlags = meta.hidden;
+let backgrounds = 0;
+// Fallback slides still need the old background/hidden DOM pass (per slide, so a
+// fully-rendered deck skips JSDOM entirely - huge speedup for image-heavy decks).
+let fallbackCount = 0;
+for (let i = 0; i < finalSlides.length; i++) {
+  if (rendered?.[i]) {
+    if (pptxJson?.slides?.[i] && slideHasFill(pptxJson.slides[i])) backgrounds++;
+    continue;
+  }
+  fallbackCount++;
+  const slideJson = pptxJson?.slides?.[i] ?? null;
+  if (!slideJson) continue;
+  const mini = { ...pptxJson, slides: [slideJson] };
+  const dec = decorateSlides(finalSlides[i], mini, [hiddenFlags[i]]);
+  finalSlides[i] = dec.html;
+  backgrounds += dec.backgrounds;
+}
+__dbg("decorateFallback");
 const finalBody = finalSlides.join("\n");
+__dbg("finalSlides");
 // Downscale oversized bitmaps to 2x their on-slide display box before the DOM pass.
 const imageBoxes = pptxJson ? collectImageBoxes(pptxJson) : new Map();
-for (let i = 0; i < slides.length; i++) if (!rendered?.[i]) collectHtmlImageBoxes(slides[i], imageBoxes);
+if (slides) for (let i = 0; i < slides.length; i++) if (!rendered?.[i]) collectHtmlImageBoxes(slides[i], imageBoxes);
 const downscaled = await downscaleEmbeddedImages(finalBody, imageBoxes);
+__dbg("downscale");
 const divImages = convertInlineImagesToDivs(downscaled.html);
+__dbg("imgToDiv");
 const dedupedFirst = dedupeDataUrls(divImages, "ppt-img");
-const hiddenFlags = await readHiddenSlides(ab);
-const decorated = decorateSlides(dedupedFirst.html, pptxJson, hiddenFlags);
-const deduped = dedupeDataUrls(decorated.html, "ppt-img2");
-deduped.style = dedupedFirst.style + deduped.style;
+__dbg("dedupe1");
+const deduped = dedupedFirst;
 const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -363,16 +460,17 @@ const summary = {
   ok: true,
   input: path.resolve(input),
   output: out,
-  slides: slides.length,
+  slides: slideCount,
   slideWidth: sizeFromPptx ? sizeFromPptx.w : sizeMatch ? Number(sizeMatch[1]) : null,
   slideHeight: sizeFromPptx ? sizeFromPptx.h : sizeMatch ? Number(sizeMatch[2]) : null,
   characters: finalBody.replace(/<[^>]+>/g, "").replace(/</g, "").replace(/\s+/g, " ").trim().length,
   images: (finalBody.match(/<img\b/g) || []).length,
   bytes: Buffer.byteLength(html),
   tableRepair: !!pptxJson,
-  hiddenSlides: decorated.hidden,
-  backgrounds: decorated.backgrounds,
+  hiddenSlides: hiddenFlags.filter(Boolean).length,
+  backgrounds,
   pptxJsonSlides: rendered ? rendered.filter(Boolean).length : 0,
+  fallbackSlides: rendered ? rendered.filter((x) => !x).length : slideCount,
   imagesDownscaled: downscaled.imagesDownscaled,
   imageBytesBefore: downscaled.imageBytesBefore,
   imageBytesAfter: downscaled.imageBytesAfter,

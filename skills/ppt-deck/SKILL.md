@@ -120,10 +120,12 @@ node scripts/publish.mjs deck.html --target edgeone --deploy        # needs edge
 
 `import.mjs` renders slides from `pptxtojson` data (`scripts/render-slides.mjs`:
 text/shape geometry, custom & preset paths, gradients, clrMap colors, inherited
-placeholder text styles, tables, groups, images) and falls back to the
-`@jvmr/pptx-to-html` slide HTML for slides it cannot draw (charts, SmartArt,
-equations, video/audio) or when parsing fails. It writes a deck at the PPTX
-native size (usually 960x540). `export.mjs` and `validate.mjs` measure the first
+placeholder text styles, tables, groups, images, bar/line/scatter charts,
+SmartArt and equation pictures with transparent text for the source phrase).
+The `@jvmr/pptx-to-html` fallback is only loaded when a slide still needs it
+(video/audio, unsupported chart types, equations without a cached picture) - a
+fully rendered deck skips it entirely. It writes a deck at the PPTX native size
+(usually 960x540). `export.mjs` and `validate.mjs` measure the first
 `.slide`, so they adapt to that size automatically and a PPTX -> HTML -> PPTX
 round trip keeps the original slide size.
 
@@ -133,7 +135,9 @@ display box (using `sharp`) so huge source images stay practical. Repeated
 inline `url(data:...)` values are shared via CSS custom properties. `export.mjs`
 turns hidden markers back into `<p:sld show="0">` (image mode skips hidden
 slides and reports `hiddenSkipped`), embeds original images instead of its
-default 2x PNG raster, and reports `hiddenSlides`.
+default 2x PNG raster (injects a patched copy of the dom-to-pptx bundle via
+`patchDomToPptxBundleSource()` in `lib.mjs`; the installed package is untouched),
+and reports `hiddenSlides`.
 
 `export.mjs` prints a summary (`slides / text runs / pictures / tables / hidden /
 media size / duration`) and exits non-zero when the output is empty or has no editable
@@ -151,8 +155,8 @@ Editable mode is a best-effort reconstruction: complex full-slide gradients may
 be rasterized, local fonts are not embedded, and one list usually becomes one
 text box. Run `preview.mjs` and compare before delivering. Round-tripped decks
 keep slide backgrounds and hidden-slide flags; image mode omits hidden slides.
-Slides with charts/SmartArt/equations use the `@jvmr/pptx-to-html` fallback
-rendering (no equation image / chart reconstruction there either).
+Slides with video/audio (or exotic chart types) still use the `@jvmr/pptx-to-html`
+fallback rendering. Run import/export with `PPT_DECK_DEBUG=1` for stage timings.
 
 ## Narration (embedded, invisible while presenting)
 

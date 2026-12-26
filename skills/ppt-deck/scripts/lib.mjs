@@ -87,6 +87,89 @@ export function pptxFillToCss(fill) {
   return null;
 }
 
+
+/** Find the end index (exclusive) of a JS function body starting at `{` index, skipping strings/comments. */
+function findMatchingBrace(src, openIdx) {
+  let depth = 0;
+  let i = openIdx;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const q = ch;
+      i++;
+      while (i < n) {
+        if (src[i] === "\\") { i += 2; continue; }
+        if (src[i] === q) break;
+        i++;
+      }
+      i++;
+      continue;
+    }
+    if (ch === "/" && src[i + 1] === "/") { while (i < n && src[i] !== "\n") i++; continue; }
+    if (ch === "/" && src[i + 1] === "*") { i += 2; while (i < n && !(src[i] === "*" && src[i + 1] === "/")) i++; i += 2; continue; }
+    if (ch === "{") depth++;
+    else if (ch === "}") { depth--; if (depth === 0) return i + 1; }
+    i++;
+  }
+  return -1;
+}
+
+/**
+ * Patch the dom-to-pptx browser bundle source (a copy injected per export; the
+ * installed package is never modified):
+ *  - reuse the original image data URL when no mask/filter/opacity/crop is needed
+ *    (its canvas path always re-encodes at 2x as PNG, turning a 100 KB photo into
+ *    a 4 MB raster per slide),
+ *  - otherwise rasterize at 1x instead of 2x.
+ * Structural (function-body based) so small upstream formatting changes survive.
+ * Returns { source, patched, scalePatched, fastPathPatched }.
+ */
+export function patchDomToPptxBundleSource(src) {
+  const result = { source: src, patched: false, scalePatched: false, fastPathPatched: false };
+  if (typeof src !== "string" || !src) return result;
+  if (src.includes("/* ppt-deck: reuse original image")) {
+    return { source: src, patched: true, scalePatched: true, fastPathPatched: true };
+  }
+  const m = /(?:async\s+)?function\s+getProcessedImage\s*\([^)]*\)\s*\{/.exec(src);
+  if (!m) return result;
+  const openIdx = m.index + m[0].length - 1;
+  const endIdx = findMatchingBrace(src, openIdx);
+  if (endIdx < 0) return result;
+  let body = src.slice(openIdx, endIdx);
+  let scalePatched = false;
+  let fastPathPatched = false;
+  if (/const\s+scale\s*=\s*2\s*;/.test(body)) {
+    body = body.replace(/const\s+scale\s*=\s*2\s*;(\s*\/\/[^\n]*)?/, "const scale = 1; /* ppt-deck: 1x raster */");
+    scalePatched = true;
+  } else if (/const\s+scale\s*=\s*1\s*;/.test(body)) {
+    scalePatched = true;
+  }
+  const onload = /img\.onload\s*=\s*\(\)\s*=>\s*\{/.exec(body);
+  if (onload) {
+    const insertAt = onload.index + onload[0].length;
+    const fastPath = `
+        /* ppt-deck: reuse original image when no mask/filter/opacity/crop is needed */
+        try {
+          const __pdZeroRadius = typeof radius === 'number' ? radius <= 0 : (!radius || ((radius.tl || 0) <= 0 && (radius.tr || 0) <= 0 && (radius.br || 0) <= 0 && (radius.bl || 0) <= 0));
+          const __pdFillExact = objectFit === '100% 100%';
+          const __pdFitOk = objectFit === 'fill' || __pdFillExact;
+          const __pdPosOk = __pdFillExact || !objectPosition || objectPosition === '50% 50%' || objectPosition === 'center' || objectPosition === 'center center';
+          if (__pdZeroRadius && filter === 'none' && opacity === 1 && __pdFitOk && __pdPosOk && typeof img.src === 'string' && img.src.startsWith('data:')) {
+            const __pdSw = img.naturalWidth || img.width, __pdSh = img.naturalHeight || img.height;
+            if (__pdSw > 0 && __pdSh > 0 && Math.abs((__pdSw / __pdSh) - (targetW / targetH)) < 0.02) { resolve(img.src); return; }
+          }
+        } catch (__pdErr) {}`;
+    body = body.slice(0, insertAt) + fastPath + body.slice(insertAt);
+    fastPathPatched = true;
+  }
+  result.source = src.slice(0, openIdx) + body + src.slice(endIdx);
+  result.scalePatched = scalePatched;
+  result.fastPathPatched = fastPathPatched;
+  result.patched = scalePatched && fastPathPatched;
+  return result;
+}
+
 export function fmtBytes(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;

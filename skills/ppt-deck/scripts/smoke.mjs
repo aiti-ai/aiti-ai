@@ -13,7 +13,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { pptxFillToCss } from "./lib.mjs";
+import { pptxFillToCss, patchDomToPptxBundleSource } from "./lib.mjs";
+import JSZip from "jszip";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DEMO = path.join(ROOT, "demo", "slides.html");
@@ -86,6 +87,29 @@ try {
   const image = run("export.mjs", [DEMO, "--image", "--json", "-o", path.join(dir, "image.pptx")]);
   check("export image: slide count", image.slides === 4, String(image.slides));
   check("export image: full-slide pictures", image.pictures === 4, `${image.pictures} picture(s)`);
+
+  // dom-to-pptx bundle patch: keep an unmodified data-URL image at its source size
+  const bundlePath = path.join(ROOT, "node_modules", "dom-to-pptx", "dist", "dom-to-pptx.bundle.js");
+  const patched = patchDomToPptxBundleSource(readFileSync(bundlePath, "utf8"));
+  check("bundle patch applies", patched.patched, `scale=${patched.scalePatched} fastPath=${patched.fastPathPatched}`);
+
+  const PNG_40x20 = "iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAIAAABwJOjsAAAAJ0lEQVR4nGPUCDjBMBCAaUBsHbV41OJRi0ctHrV41OJRi0ctHhAAAJUYAWiONc+2AAAAAElFTkSuQmCC";
+  const imgHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>.slide p{margin:0}</style></head><body>
+<div class="slide" style="position:relative;width:960px;height:540px;overflow:hidden;background-color:#fff;">
+  <div style="position:absolute;left:50px;top:50px;width:200px;height:100px;background-image:url('data:image/png;base64,${PNG_40x20}');background-size:100% 100%;"></div>
+  <div style="position:absolute;left:300px;top:50px;font-family:Arial;font-size:14px;color:#000;">label</div>
+</div></body></html>`;
+  const imgHtmlFile = path.join(dir, "img-passthrough.html");
+  writeFileSync(imgHtmlFile, imgHtml);
+  const ip = run("export.mjs", [imgHtmlFile, "--json", "-o", path.join(dir, "img-passthrough.pptx")]);
+  const zip = await JSZip.loadAsync(readFileSync(ip.output));
+  const media = Object.keys(zip.files).filter((n) => n.startsWith("ppt/media/") && !zip.files[n].dir);
+  let dims = null;
+  for (const m of media) {
+    const b = await zip.file(m).async("nodebuffer");
+    if (b[0] === 0x89 && b[1] === 0x50) dims = [b.readUInt32BE(16), b.readUInt32BE(20)];
+  }
+  check("export: image stays original (no 2x raster)", dims && dims[0] === 40 && dims[1] === 20, dims ? `${dims[0]}x${dims[1]}` : "no png");
 } catch (e) {
   console.error(e.stdout || e.message);
   failed = true;

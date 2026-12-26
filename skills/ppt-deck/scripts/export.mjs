@@ -24,7 +24,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import puppeteer from "puppeteer";
 import JSZip from "jszip";
 import PptxGenJS from "pptxgenjs";
-import { openDeck, parseArgs, num, fmtBytes, withExt } from "./lib.mjs";
+import { openDeck, parseArgs, num, fmtBytes, withExt, patchDomToPptxBundleSource } from "./lib.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -80,41 +80,14 @@ const heightIn = num(args.height, (widthIn * box.h) / box.w);
 
 const D2P_BUNDLE = path.join(ROOT, "node_modules", "dom-to-pptx", "dist", "dom-to-pptx.bundle.js");
 
-/**
- * Patch the injected dom-to-pptx bundle copy (never the installed package):
- *  - keep the original image data URL when no mask/filter/opacity/crop is needed
- *    (its canvas path always re-encodes at 2x as PNG, turning a 100 KB background
- *    photo into a 4 MB raster per slide),
- *  - otherwise rasterize at 1x instead of 2x.
- */
+/** Inject a patched copy of the dom-to-pptx bundle (never modifies the package). */
 function patchedDomToPptxBundle() {
   if (!existsSync(D2P_BUNDLE)) throw new Error(`dom-to-pptx is not installed (${D2P_BUNDLE}); run npm install in ${ROOT}`);
-  let src = readFileSync(D2P_BUNDLE, "utf8");
-  const needle = "      img.onload = () => {\n        const canvas = document.createElement('canvas');\n        const scale = 2; // Double resolution";
-  if (!src.includes(needle)) {
-    // Upstream bundle changed shape: fall back to the naive 2x scale patch if possible.
-    if (src.includes("const scale = 2; // Double resolution")) {
-      src = src.replace("const scale = 2; // Double resolution", "const scale = 1; // ppt-deck: 1x raster");
-      return src;
-    }
-    return src;
+  const r = patchDomToPptxBundleSource(readFileSync(D2P_BUNDLE, "utf8"));
+  if (!r.patched) {
+    console.error(`warning: dom-to-pptx bundle patch did not fully apply (scale=${r.scalePatched}, fastPath=${r.fastPathPatched}); export may use 2x PNG rasters`);
   }
-  const fastPath = `      img.onload = () => {
-        // ppt-deck: reuse the original image when no mask/filter/opacity/crop is needed.
-        try {
-          const zeroRadius = typeof radius === 'number' ? radius <= 0 : (!radius || ((radius.tl || 0) <= 0 && (radius.tr || 0) <= 0 && (radius.br || 0) <= 0 && (radius.bl || 0) <= 0));
-          const fitOk = objectFit === 'fill' || objectFit === '100% 100%';
-          const fillExact = objectFit === '100% 100%';
-          const posOk = fillExact || !objectPosition || objectPosition === '50% 50%' || objectPosition === 'center' || objectPosition === 'center center';
-          if (zeroRadius && filter === 'none' && opacity === 1 && fitOk && posOk && typeof img.src === 'string' && img.src.startsWith('data:')) {
-            const sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height;
-            if (sw > 0 && sh > 0 && Math.abs((sw / sh) - (targetW / targetH)) < 0.02) { resolve(img.src); return; }
-          }
-        } catch (e) {}
-        const canvas = document.createElement('canvas');
-        const scale = 1; // ppt-deck: 1x raster`;
-  src = src.replace(needle, fastPath);
-  return src;
+  return r.source;
 }
 
 /** Export the deck in-process with dom-to-pptx so we control the bundle patch and blob transfer. */

@@ -103,9 +103,10 @@ demo/screenshots/              HTML vs exported PPTX comparison sheets
   as CSS color/gradient/image; hidden slides survive as `data-pptx-hidden` ->
   `<p:sld show="0">`; image mode skips hidden slides).
 - Import renders from pptxtojson (shapes, custom paths, gradients, inherited text
-  styles, tables, groups) and falls back to `@jvmr/pptx-to-html` for slides with
-  charts, SmartArt, equations or video. Oversized images are downscaled to 2x
-  their display box; export embeds original images instead of 2x PNG rasters.
+  styles, tables, groups, bar/line/scatter charts, SmartArt, equation pictures
+  with transparent text) and only falls back to `@jvmr/pptx-to-html` for slides
+  with video/audio or unsupported chart types. Oversized images are downscaled to
+  2x their display box; export embeds original images instead of 2x PNG rasters.
 - Local fonts are not embedded; use fonts available on the target machine or a
   CORS web font.
 - A list usually becomes one text box (editable, but not one box per bullet).
