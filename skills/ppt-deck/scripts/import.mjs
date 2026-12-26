@@ -14,7 +14,9 @@
  * Usage:
  *   node scripts/import.mjs deck.pptx [-o deck.html] [--json]
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, writeSync } from "node:fs";
+import { createHash } from "node:crypto";
+import os from "node:os";
 import path from "node:path";
 import { JSDOM } from "jsdom";
 import JSZip from "jszip";
@@ -22,7 +24,7 @@ import { pptxToHtml } from "@jvmr/pptx-to-html";
 // pptxtojson has no usable CJS/ESM root export (UMD exports nothing); its ESM build is the entry.
 import { parse as parsePptxJson } from "pptxtojson/dist/index.js";
 import { parseArgs, withExt, pptxFillToCss } from "./lib.mjs";
-import { renderDeck, collectImageBoxes, slideHasFill } from "./render-slides.mjs";
+import { renderSlide, slideSupported, collectImageRefBoxes, slideHasFill } from "./render-slides.mjs";
 import sharp from "sharp";
 
 const __t0 = Date.now();
@@ -35,13 +37,16 @@ if (!input) {
   process.exit(2);
 }
 
-let slides = null;
 let pptxJson = null;
 let ab = null;
+let zip = null;
 try {
   const buf = readFileSync(input);
   ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-  try { pptxJson = await parsePptxJson(ab); } catch { pptxJson = null; }
+  // imageMode none keeps only media refs (no base64), so parsing a multi-page
+  // deck no longer materializes every image in memory.
+  try { pptxJson = await parsePptxJson(ab, { imageMode: "none" }); } catch { pptxJson = null; }
+  try { zip = await JSZip.loadAsync(ab); } catch { zip = null; }
   __dbg("parsePptxJson");
 } catch (e) {
   console.error(`import failed: ${(e && e.message) || e}`);
@@ -249,11 +254,11 @@ const A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main";
  * and the `<a:t>` text runs (used to keep equation paragraph text when the visual
  * comes from a cached math picture).
  */
-async function readSlideMeta(buffer, needTexts = null) {
+async function readSlideMeta(zip, needTexts = null) {
   const meta = { hidden: [], texts: [], themes: [], posters: [] };
   const themeCache = new Map();
   try {
-    const zip = await JSZip.loadAsync(buffer);
+    if (!zip) return meta;
     const presFile = zip.file("ppt/presentation.xml");
     const relsFile = zip.file("ppt/_rels/presentation.xml.rels");
     if (!presFile || !relsFile) return meta;
@@ -458,9 +463,147 @@ function convertInlineImagesToDivs(html) {
   });
 }
 
-// Prefer our pptxtojson-based renderer (clrMap, custom geometry, gradients,
-// inherited text styles, charts/SmartArt); only load the @jvmr renderer when a
-// slide still needs the fallback (unsupported chart type, math without a cached picture).
+// ---------------------------------------------------------------------------
+// Streaming import: pptxtojson (imageMode none) + lazy image store (zip refs,
+// on-demand downscale, CSS var declarations -> temp file) + per-slide output.
+// ---------------------------------------------------------------------------
+
+/** Split a RGB(A) PNG/JPEG buffer into a downscaled version (2x display box, >150KB only). */
+async function downscaleBuffer(buf, box, mimeIn) {
+  if (!box || !(box.w > 0) || !(box.h > 0) || buf.length < 150 * 1024) return { buf, mime: mimeIn, downscaled: false };
+  try {
+    const meta = await sharp(buf, { failOn: "none" }).metadata();
+    if (!meta.width || !meta.height) return { buf, mime: mimeIn, downscaled: false };
+    const tw = Math.max(1, Math.ceil(box.w * 2));
+    const th = Math.max(1, Math.ceil(box.h * 2));
+    if (meta.width <= tw * 1.05 && meta.height <= th * 1.05) return { buf, mime: mimeIn, downscaled: false };
+    const pipe = sharp(buf, { failOn: "none" }).rotate().resize({ width: tw, height: th, fit: "inside", withoutEnlargement: true });
+    let outBuf;
+    let mime;
+    if (meta.hasAlpha) {
+      outBuf = await pipe.png({ compressionLevel: 9, adaptiveFiltering: true }).toBuffer();
+      mime = "image/png";
+    } else {
+      outBuf = await pipe.jpeg({ quality: 85 }).toBuffer();
+      mime = "image/jpeg";
+    }
+    if (outBuf.length >= buf.length) return { buf, mime: mimeIn, downscaled: false };
+    return { buf: outBuf, mime, downscaled: true };
+  } catch {
+    return { buf, mime: mimeIn, downscaled: false };
+  }
+}
+
+// Chrome drops CSS custom-property values above ~2 MB; keep larger images inline.
+const CSS_VAR_MAX_URL = 1_500_000;
+
+function mimeForRef(ref) {
+  const ext = String(ref || "").toLowerCase().split(".").pop();
+  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+  if (ext === "gif") return "image/gif";
+  if (ext === "svg") return "image/svg+xml";
+  if (ext === "webp") return "image/webp";
+  if (ext === "bmp") return "image/bmp";
+  return "image/png";
+}
+
+/** Lazy image store: one image at a time from the source zip, var decls streamed to a temp file. */
+class ImageStore {
+  constructor(zip, boxes) {
+    this.zip = zip;
+    this.boxes = boxes || new Map();
+    this.refInfo = new Map(); // ref -> { name, cssUrl, dataUrl? }
+    this.hashVar = new Map(); // sha1(dataUrl) -> var name
+    this.count = 0;
+    this.stats = { imagesDownscaled: 0, imageBytesBefore: 0, imageBytesAfter: 0 };
+    this.tmpDir = mkdtempSync(path.join(os.tmpdir(), "ppt-deck-import-"));
+    this.varsPath = path.join(this.tmpDir, "vars.css");
+    this.varsFd = openSync(this.varsPath, "w");
+  }
+  _writeDecl(name, dataUrl) {
+    writeSync(this.varsFd, `--${name}:url("${dataUrl}");`);
+  }
+  _registerDataUrl(dataUrl) {
+    const hash = createHash("sha1").update(dataUrl).digest("hex");
+    let name = this.hashVar.get(hash);
+    if (!name) {
+      name = `ppt-img-${++this.count}`;
+      this.hashVar.set(hash, name);
+      this._writeDecl(name, dataUrl);
+    }
+    return name;
+  }
+  /** Register an already encoded data URL (posters, fallback slide images). */
+  registerRaw(dataUrl) {
+    if (!dataUrl || !dataUrl.startsWith("data:image")) return null;
+    if (dataUrl.length > CSS_VAR_MAX_URL) return { name: null, cssUrl: `url('${dataUrl}')`, dataUrl, inline: true };
+    const name = this._registerDataUrl(dataUrl);
+    return { name, cssUrl: `var(--${name})`, dataUrl };
+  }
+  async _computeDataUrl(ref) {
+    let buf;
+    try { buf = await this.zip?.file(ref)?.async("nodebuffer"); } catch { buf = null; }
+    if (!buf) return null;
+    const mimeIn = mimeForRef(ref);
+    const box = this.boxes.get(ref);
+    const r = await downscaleBuffer(buf, box, mimeIn);
+    const dataUrl = `data:${r.mime};base64,${r.buf.toString("base64")}`;
+    if (r.downscaled) {
+      this.stats.imagesDownscaled++;
+      this.stats.imageBytesBefore += `data:${mimeIn};base64,`.length + Math.ceil(buf.length / 3) * 4;
+      this.stats.imageBytesAfter += dataUrl.length;
+    }
+    return dataUrl;
+  }
+  async ensureRef(ref, opts = {}) {
+    if (!ref || !this.zip) return null;
+    const wantDataUrl = Boolean(opts.dataUrl);
+    const wantCss = Boolean(opts.cssUrl);
+    let info = this.refInfo.get(ref);
+    if (info && (!wantDataUrl || info.dataUrl) && (!wantCss || info.cssUrl)) return info;
+    let dataUrl = info?.dataUrl || null;
+    if (!dataUrl) {
+      dataUrl = await this._computeDataUrl(ref);
+      if (!dataUrl) return null;
+    }
+    if (!info) info = { name: null, cssUrl: null, dataUrl: null };
+    if (wantCss && !info.cssUrl) {
+      if (dataUrl.length > CSS_VAR_MAX_URL) {
+        info.cssUrl = `url('${dataUrl}')`;
+      } else {
+        const name = this._registerDataUrl(dataUrl);
+        info.name = name;
+        info.cssUrl = `var(--${name})`;
+      }
+    }
+    if (wantDataUrl) info.dataUrl = dataUrl;
+    this.refInfo.set(ref, info);
+    return info;
+  }
+  /** Downscale an inline data URL (fallback slides); returns the new URL or the input. */
+  async shrinkDataUrl(url, box) {
+    const comma = url.indexOf(",");
+    if (comma < 0 || !box) return url;
+    let buf;
+    try { buf = Buffer.from(url.slice(comma + 1), "base64"); } catch { return url; }
+    if (buf.length < 150 * 1024) return url;
+    const mimeIn = url.slice(5, url.indexOf(";")) || "image/png";
+    const r = await downscaleBuffer(buf, box, mimeIn);
+    if (!r.downscaled) return url;
+    const newUrl = `data:${r.mime};base64,${r.buf.toString("base64")}`;
+    this.stats.imagesDownscaled++;
+    this.stats.imageBytesBefore += url.length;
+    this.stats.imageBytesAfter += newUrl.length;
+    return newUrl;
+  }
+  closeVars() {
+    try { closeSync(this.varsFd); } catch { /* ignore */ }
+  }
+  cleanup() {
+    try { rmSync(this.tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
 function hasMath(slide) {
   let found = false;
   const visit = (el) => {
@@ -471,78 +614,128 @@ function hasMath(slide) {
   for (const el of [...(slide?.layoutElements || []), ...(slide?.elements || [])]) visit(el);
   return found;
 }
-const mathSlideIdx = new Set();
-if (pptxJson?.slides) pptxJson.slides.forEach((s, i) => { if (hasMath(s)) mathSlideIdx.add(i); });
-const meta = await readSlideMeta(ab, mathSlideIdx);
-__dbg("readSlideMeta");
-if (pptxJson?.slides) attachPosters(pptxJson, meta.posters);
-let rendered = null;
-let hiddenTexts = null;
-if (pptxJson && Array.isArray(pptxJson.slides)) {
-  hiddenTexts = buildHiddenTexts(pptxJson, meta.texts);
-  rendered = renderDeck(pptxJson, { hiddenTexts, hiddenFlags: meta.hidden, themes: meta.themes });
+
+/** Collect media refs needed by one slide (refs for CSS vars, cropped ones need the raw data URL). */
+function collectSlideRefs(slide) {
+  const cssRefs = new Set(); // refs rendered through a CSS variable (non-cropped images, math, fills)
+  const croppedRefs = new Set(); // refs needing the raw data URL (<img> crop)
+  const rawPosters = new Set();
+  let imageEls = 0;
+  const addFill = (fill) => {
+    if (fill?.type === "image" && fill.value?.ref) cssRefs.add(fill.value.ref);
+  };
+  const visit = (el) => {
+    if (!el) return;
+    if (el.type === "image") {
+      if (el.ref) {
+        imageEls++;
+        const r = el.rect || {};
+        if ((Number(r.l) || 0) || (Number(r.t) || 0) || (Number(r.r) || 0) || (Number(r.b) || 0)) croppedRefs.add(el.ref);
+        else cssRefs.add(el.ref);
+      }
+    } else if (el.type === "math") {
+      if (el.picRef) { imageEls++; cssRefs.add(el.picRef); }
+    } else if (el.type === "video" || el.type === "audio") {
+      if (el.poster) { imageEls++; rawPosters.add(el.poster); }
+    } else if (el.fill) {
+      addFill(el.fill);
+    }
+    if (Array.isArray(el.elements)) el.elements.forEach(visit);
+  };
+  for (const el of [...(slide.layoutElements || []), ...(slide.elements || [])]) visit(el);
+  addFill(slide.fill);
+  return { cssRefs, croppedRefs, rawPosters, imageEls };
 }
-__dbg("renderDeck");
-const needsFallback = !rendered || rendered.some((x) => !x);
-if (needsFallback) {
+
+/** Render one fallback (@jvmr) slide HTML through the same image store (downscale + var-ise). */
+async function processFallbackSlide(rawHtml, slideJson, pptxJson, hiddenFlag, imgStore) {
+  let html = rawHtml || "";
+  if (slideJson) {
+    const mini = { ...pptxJson, slides: [slideJson] };
+    html = repairLineHeights(repairTables(html, mini), mini);
+    const dec = decorateSlides(html, mini, [hiddenFlag]);
+    html = dec.html;
+  }
+  const boxes = new Map();
+  collectHtmlImageBoxes(html, boxes);
+  html = convertInlineImagesToDivs(html);
+  const urlRe = /url\((?:&quot;|&apos;|['"]?)(data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)(?:&quot;|&apos;|['"]?)\)/g;
+  const replacements = new Map();
+  for (const m of html.matchAll(urlRe)) {
+    const url = m[1];
+    if (replacements.has(url)) continue;
+    const shrunk = await imgStore.shrinkDataUrl(url, boxes.get(url));
+    const reg = imgStore.registerRaw(shrunk);
+    replacements.set(url, reg ? reg.cssUrl : `url('${shrunk}')`);
+  }
+  if (replacements.size) html = html.replace(urlRe, (all, url) => replacements.get(url) || all);
+  // Cropped <img src="data:..."> cannot use var(); downscale in place.
+  const srcRe = /\bsrc="(data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)"/g;
+  const srcMap = new Map();
+  for (const m of html.matchAll(srcRe)) {
+    const url = m[1];
+    if (srcMap.has(url)) continue;
+    srcMap.set(url, await imgStore.shrinkDataUrl(url, boxes.get(url)));
+  }
+  if (srcMap.size) html = html.replace(srcRe, (all, url) => `src="${srcMap.get(url) || url}"`);
+  return html;
+}
+
+function stripTextLength(html) {
+  return html.replace(/<[^>]+>/g, "").replace(/</g, "").replace(/\s+/g, " ").trim().length;
+}
+
+// Determine which slides our renderer supports; only load @jvmr when needed.
+const supported = pptxJson && Array.isArray(pptxJson.slides) ? pptxJson.slides.map((sl) => slideSupported(sl)) : null;
+const needJvmr = !pptxJson || !supported || supported.some((v) => !v);
+let jvmrSlides = null;
+if (needJvmr) {
   try {
-    slides = await pptxToHtml(ab, { domParserFactory: () => new (new JSDOM()).window.DOMParser() });
-    if (rendered && slides.length !== rendered.length) rendered = null; // length mismatch: trust @jvmr
+    jvmrSlides = await pptxToHtml(ab, { domParserFactory: () => new (new JSDOM()).window.DOMParser() });
+    __dbg("pptxToHtml");
+    if (supported && jvmrSlides.length !== supported.length) {
+      // length mismatch: trust @jvmr for the whole deck
+      supported.length = 0;
+    }
   } catch (e) {
-    if (!rendered) {
+    if (!supported) {
       console.error(`import failed: ${(e && e.message) || e}`);
       process.exit(1);
     }
-    rendered = renderDeck(pptxJson, { hiddenTexts: buildHiddenTexts(pptxJson, meta.texts), force: true, themes: meta.themes });
-    slides = null;
+    // our renderer exists: force-render unsupported slides as a best effort
+    for (let i = 0; i < supported.length; i++) supported[i] = true;
+    jvmrSlides = null;
   }
 }
-if (!rendered && (!slides || !slides.length)) {
+const slideCount = supported && supported.length ? supported.length : (jvmrSlides ? jvmrSlides.length : 0);
+if (!slideCount) {
   console.error("import failed: no slides in output");
   process.exit(1);
 }
-const slideCount = rendered ? rendered.length : slides.length;
-const finalSlides = [];
-for (let i = 0; i < slideCount; i++) {
-  if (rendered?.[i]) { finalSlides.push(rendered[i]); continue; }
-  const fallbackHtml = slides?.[i] || "";
-  const slideJson = pptxJson?.slides?.[i] ?? null;
-  if (!slideJson) { finalSlides.push(fallbackHtml); continue; }
-  const mini = { ...pptxJson, slides: [slideJson] };
-  finalSlides.push(repairLineHeights(repairTables(fallbackHtml, mini), mini));
-}
-const hiddenFlags = meta.hidden;
-let backgrounds = 0;
-// Fallback slides still need the old background/hidden DOM pass (per slide, so a
-// fully-rendered deck skips JSDOM entirely - huge speedup for image-heavy decks).
-let fallbackCount = 0;
-for (let i = 0; i < finalSlides.length; i++) {
-  if (rendered?.[i]) {
-    if (pptxJson?.slides?.[i] && slideHasFill(pptxJson.slides[i])) backgrounds++;
-    continue;
-  }
-  fallbackCount++;
-  const slideJson = pptxJson?.slides?.[i] ?? null;
-  if (!slideJson) continue;
-  const mini = { ...pptxJson, slides: [slideJson] };
-  const dec = decorateSlides(finalSlides[i], mini, [hiddenFlags[i]]);
-  finalSlides[i] = dec.html;
-  backgrounds += dec.backgrounds;
-}
-__dbg("decorateFallback");
-const finalBody = finalSlides.join("\n");
-__dbg("finalSlides");
-// Downscale oversized bitmaps to 2x their on-slide display box before the DOM pass.
-const imageBoxes = pptxJson ? collectImageBoxes(pptxJson) : new Map();
-if (slides) for (let i = 0; i < slides.length; i++) if (!rendered?.[i]) collectHtmlImageBoxes(slides[i], imageBoxes);
-const downscaled = await downscaleEmbeddedImages(finalBody, imageBoxes);
-__dbg("downscale");
-const divImages = convertInlineImagesToDivs(downscaled.html);
-__dbg("imgToDiv");
-const dedupedFirst = dedupeDataUrls(divImages, "ppt-img");
-__dbg("dedupe1");
-const deduped = dedupedFirst;
-const html = `<!DOCTYPE html>
+
+const useOwn = Boolean(supported && supported.length);
+const mathSlideIdx = new Set();
+if (pptxJson?.slides) pptxJson.slides.forEach((s, i) => { if (hasMath(s)) mathSlideIdx.add(i); });
+const meta = await readSlideMeta(zip, mathSlideIdx);
+__dbg("readSlideMeta");
+if (pptxJson?.slides) attachPosters(pptxJson, meta.posters);
+const hiddenFlags = meta.hidden.length === slideCount ? meta.hidden : [];
+const hiddenTexts = pptxJson?.slides ? buildHiddenTexts(pptxJson, meta.texts) : null;
+
+const imgStore = new ImageStore(zip, pptxJson ? collectImageRefBoxes(pptxJson) : new Map());
+const outPath = withExt(path.resolve(args.output || input.replace(/\.[^.]+$/, "") + ".html"), ".html");
+const tmpOut = `${outPath}.tmp-${process.pid}`;
+const outFd = openSync(tmpOut, "w");
+let outBytes = 0;
+const writeStr = (str) => {
+  if (!str) return;
+  const b = Buffer.from(str);
+  let off = 0;
+  while (off < b.length) off += writeSync(outFd, b, off, b.length - off);
+  outBytes += b.length;
+};
+
+writeStr(`<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -552,45 +745,112 @@ const html = `<!DOCTYPE html>
   html, body { margin: 0; padding: 0; background: #eef1f7; }
   .slide p { margin: 0; }
 </style>
-${deduped.style}
 </head>
 <body>
-${deduped.html}
+`);
+
+let characters = 0;
+let imageCount = 0;
+let backgrounds = 0;
+let ownRendered = 0;
+let fallbackCount = 0;
+let sizeMatch = null;
+for (let i = 0; i < slideCount; i++) {
+  let slideHtml = "";
+  if (useOwn && supported[i] && pptxJson?.slides?.[i]) {
+    const slide = pptxJson.slides[i];
+    const { cssRefs, croppedRefs, rawPosters, imageEls } = collectSlideRefs(slide);
+    const allRefs = new Set([...cssRefs, ...croppedRefs]);
+    for (const ref of allRefs) await imgStore.ensureRef(ref, { cssUrl: cssRefs.has(ref), dataUrl: croppedRefs.has(ref) });
+    const posterInfo = new Map();
+    for (const p of rawPosters) posterInfo.set(p, imgStore.registerRaw(p));
+    const ctx = {
+      resolveImage: (el) => {
+        if (el.type === "video" || el.type === "audio") return el.poster ? posterInfo.get(el.poster) || null : null;
+        const ref = el.type === "math" ? el.picRef : el.ref;
+        if (ref) {
+          const info = imgStore.refInfo.get(ref);
+          return info ? { cssUrl: info.cssUrl, dataUrl: info.dataUrl || undefined } : null;
+        }
+        const du = el.base64 || el.picBase64;
+        return du ? imgStore.registerRaw(du) : null;
+      },
+      fillUrl: (v) => {
+        if (!v) return null;
+        if (v.ref) return imgStore.refInfo.get(v.ref)?.cssUrl || null;
+        const du = v.base64 || v.blob;
+        return du ? imgStore.registerRaw(du)?.cssUrl || null : null;
+      },
+    };
+    slideHtml = renderSlide(slide, pptxJson.size, hiddenTexts ? hiddenTexts[i] : null, false, Boolean(hiddenFlags[i]), meta.themes?.[i] || null, ctx) || "";
+    ownRendered++;
+    imageCount += imageEls;
+    if (slideHasFill(slide)) backgrounds++;
+  } else {
+    const raw = jvmrSlides?.[i] || "";
+    const slideJson = pptxJson?.slides?.[i] ?? null;
+    slideHtml = await processFallbackSlide(raw, slideJson, pptxJson, Boolean(hiddenFlags[i]), imgStore);
+    fallbackCount++;
+    imageCount += (raw.match(/<img\b/g) || []).length;
+  }
+  if (i === 0 && !sizeMatch) {
+    sizeMatch = slideHtml.match(/width:\s*(\d+(?:\.\d+)?)(?:px|pt);\s*height:\s*(\d+(?:\.\d+)?)(?:px|pt)/);
+  }
+  characters += stripTextLength(slideHtml);
+  if (i > 0) writeStr("\n");
+  writeStr(slideHtml);
+  __dbg(`slide ${i + 1}/${slideCount}`);
+}
+imgStore.closeVars();
+__dbg("slides written");
+writeStr(`\n<style id="ppt-deck-image-vars-ppt-img">:root{`);
+{
+  const vfd = openSync(imgStore.varsPath, "r");
+  const chunk = Buffer.allocUnsafe(1 << 20);
+  let n;
+  while ((n = readSync(vfd, chunk, 0, chunk.length, null)) > 0) {
+    let off = 0;
+    while (off < n) off += writeSync(outFd, chunk, off, n - off);
+    outBytes += n;
+  }
+  closeSync(vfd);
+}
+writeStr(`}</style>
 </body>
 </html>
-`;
+`);
+closeSync(outFd);
+renameSync(tmpOut, outPath);
+imgStore.cleanup();
+__dbg("written");
 
-const out = withExt(path.resolve(args.output || input.replace(/\.[^.]+$/, "") + ".html"), ".html");
-writeFileSync(out, html);
-
-const sizeMatch = finalBody.match(/width:\s*(\d+(?:\.\d+)?)(?:px|pt);\s*height:\s*(\d+(?:\.\d+)?)(?:px|pt)/);
 const sizeFromPptx = pptxJson?.size?.width && pptxJson?.size?.height
   ? { w: Math.round((Number(pptxJson.size.width) * 96) / 72), h: Math.round((Number(pptxJson.size.height) * 96) / 72) }
   : null;
 const summary = {
   ok: true,
   input: path.resolve(input),
-  output: out,
+  output: outPath,
   slides: slideCount,
   slideWidth: sizeFromPptx ? sizeFromPptx.w : sizeMatch ? Number(sizeMatch[1]) : null,
   slideHeight: sizeFromPptx ? sizeFromPptx.h : sizeMatch ? Number(sizeMatch[2]) : null,
-  characters: finalBody.replace(/<[^>]+>/g, "").replace(/</g, "").replace(/\s+/g, " ").trim().length,
-  images: (finalBody.match(/<img\b/g) || []).length,
-  bytes: Buffer.byteLength(html),
+  characters,
+  images: imageCount,
+  bytes: outBytes,
   tableRepair: !!pptxJson,
   hiddenSlides: hiddenFlags.filter(Boolean).length,
   backgrounds,
-  pptxJsonSlides: rendered ? rendered.filter(Boolean).length : 0,
-  fallbackSlides: rendered ? rendered.filter((x) => !x).length : slideCount,
-  imagesDownscaled: downscaled.imagesDownscaled,
-  imageBytesBefore: downscaled.imageBytesBefore,
-  imageBytesAfter: downscaled.imageBytesAfter,
+  pptxJsonSlides: ownRendered,
+  fallbackSlides: fallbackCount,
+  imagesDownscaled: imgStore.stats.imagesDownscaled,
+  imageBytesBefore: imgStore.stats.imageBytesBefore,
+  imageBytesAfter: imgStore.stats.imageBytesAfter,
 };
 
 if (args.json) {
   console.log(JSON.stringify(summary));
 } else {
-  console.log(`PPTX imported: ${out}`);
+  console.log(`PPTX imported: ${outPath}`);
   console.log(`  slides ${summary.slides} - size ${summary.slideWidth ?? "?"}x${summary.slideHeight ?? "?"}px - text ${summary.characters} chars - images ${summary.images} - hidden ${summary.hiddenSlides} - backgrounds ${summary.backgrounds}`);
-  console.log(`  next: node scripts/validate.mjs ${path.relative(process.cwd(), out)} && node scripts/export.mjs ${path.relative(process.cwd(), out)} -o round-trip.pptx`);
+  console.log(`  next: node scripts/validate.mjs ${path.relative(process.cwd(), outPath)} && node scripts/export.mjs ${path.relative(process.cwd(), outPath)} -o round-trip.pptx`);
 }

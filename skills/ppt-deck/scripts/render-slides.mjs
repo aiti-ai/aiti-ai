@@ -49,8 +49,8 @@ function gradientStops(colors, paint) {
   });
 }
 
-/** CSS background properties for a Fill object. */
-export function fillToCss(fill, size) {
+/** CSS background properties for a Fill object. `urlResolver` can rewrite image fills to CSS vars. */
+export function fillToCss(fill, size, urlResolver = null) {
   if (!fill || typeof fill !== "object") return {};
   if (fill.type === "color") {
     if (!fill.value) return {};
@@ -69,10 +69,11 @@ export function fillToCss(fill, size) {
   }
   if (fill.type === "image") {
     const v = fill.value || {};
-    const src = v.base64 || v.blob || "";
+    const resolved = urlResolver ? urlResolver(v) : null;
+    const src = resolved || (v.base64 || v.blob ? `url("${v.base64 || v.blob}")` : "");
     if (!src) return {};
     const out = {
-      backgroundImage: `url("${src}")`,
+      backgroundImage: src,
       backgroundSize: "100% 100%",
       backgroundPosition: "center",
       backgroundRepeat: "no-repeat",
@@ -177,7 +178,7 @@ function strokeAttrs(el) {
 }
 
 /** Render the shape background (SVG path) for a shape/text element. */
-function renderShapeBackground(el) {
+function renderShapeBackground(el, ctx) {
   const fillInfo = svgFillAttrs(el, el.pathViewBox || { x: 0, y: 0, width: el.width, height: el.height });
   const stroke = strokeAttrs(el);
   const defs = fillInfo.def ? `<defs>${fillInfo.def}</defs>` : "";
@@ -188,7 +189,7 @@ function renderShapeBackground(el) {
     return `<svg viewBox="${vb.x} ${vb.y} ${vb.width} ${vb.height}" preserveAspectRatio="none" style="${svgStyle}">${defs}<path d="${d}" ${fillInfo.attr} ${stroke.attr} stroke-linejoin="round"/></svg>`;
   }
   // Fallback to a plain box when no path is available.
-  const fillCss = cssProps(fillToCss(el.fill));
+  const fillCss = cssProps(fillToCss(el.fill, null, ctx?.fillUrl || null));
   const border = Number(el.borderWidth) > 0 ? `border:${PT(el.borderWidth)} solid ${cssColor(el.borderColor || "#000000")};` : "";
   return `<div style="position:absolute;left:0;top:0;width:100%;height:100%;box-sizing:border-box;${fillCss}${border}"></div>`;
 }
@@ -283,8 +284,8 @@ function renderTextLayer(el) {
 const SIMPLE_SHAPES = new Set(["rect", "roundRect", "ellipse"]);
 
 /** Simple preset shapes stay native CSS boxes so dom-to-pptx makes editable shapes (not rasters). */
-function renderSimpleShape(el) {
-  const fillCss = cssProps(fillToCss(el.fill));
+function renderSimpleShape(el, ctx) {
+  const fillCss = cssProps(fillToCss(el.fill, null, ctx?.fillUrl || null));
   let st = "position:absolute;left:0;top:0;width:100%;height:100%;box-sizing:border-box;" + fillCss;
   if (el.shapType === "ellipse") {
     st += "border-radius:50%;";
@@ -299,12 +300,12 @@ function renderSimpleShape(el) {
   return `<div style="${st}"></div>`;
 }
 
-function renderShapeElement(el) {
+function renderShapeElement(el, ctx) {
   const hasFill = Boolean(el.fill) || Number(el.borderWidth) > 0 || Boolean(el.path);
   let bg = "";
   if (hasFill) {
-    if (el.type === "shape" && SIMPLE_SHAPES.has(el.shapType)) bg = renderSimpleShape(el);
-    else bg = renderShapeBackground(el);
+    if (el.type === "shape" && SIMPLE_SHAPES.has(el.shapType)) bg = renderSimpleShape(el, ctx);
+    else bg = renderShapeBackground(el, ctx);
   }
   const text = renderTextLayer(el);
   if (!bg && !text) return "";
@@ -312,9 +313,12 @@ function renderShapeElement(el) {
   return `<div class="ppt-el" style="${geometryStyle(el)}${shadow}">${bg}${text}</div>`;
 }
 
-function renderImageElement(el) {
+function renderImageElement(el, ctx) {
+  const resolved = ctx?.resolveImage ? ctx.resolveImage(el) : null;
   const base64 = el.base64 || el.picBase64 || "";
-  if (!base64) return "";
+  const cssUrl = resolved?.cssUrl || (base64 ? `url('${base64}')` : "");
+  const imgUrl = resolved?.dataUrl || base64;
+  if (!cssUrl && !imgUrl) return "";
   const rot = Number(el.rotate) || 0;
   const sx = el.isFlipH ? -1 : 1;
   const sy = el.isFlipV ? -1 : 1;
@@ -337,13 +341,21 @@ function renderImageElement(el) {
   const b = Number(r.b) || 0;
   const vw = 100 - l - rr || 100;
   const vh = 100 - t - b || 100;
-  const imgStyle =
-    (l || rr || t || b
-      ? `position:absolute;left:${(-100 * l / vw).toFixed(3)}%;top:${(-100 * t / vh).toFixed(3)}%;` +
-        `width:${(10000 / vw).toFixed(3)}%;height:${(10000 / vh).toFixed(3)}%;max-width:none;`
-      : "position:absolute;left:0;top:0;width:100%;height:100%;") +
-    "display:block;object-fit:fill;";
-  return `<div class="ppt-img" style="${wrapStyle}"><img src="${base64}" style="${imgStyle}" alt=""></div>`;
+  const cropped = Boolean(l || rr || t || b);
+  if (cropped) {
+    if (!imgUrl) return "";
+    const imgStyle =
+      `position:absolute;left:${(-100 * l / vw).toFixed(3)}%;top:${(-100 * t / vh).toFixed(3)}%;` +
+      `width:${(10000 / vw).toFixed(3)}%;height:${(10000 / vh).toFixed(3)}%;max-width:none;` +
+      "display:block;object-fit:fill;";
+    return `<div class="ppt-img" style="${wrapStyle}"><img src="${imgUrl}" style="${imgStyle}" alt=""></div>`;
+  }
+  // Full-box images become background-image divs so the image can live in a CSS
+  // custom property (var(--ppt-img-N)) instead of an inline data URL.
+  const bgStyle =
+    "position:absolute;left:0;top:0;width:100%;height:100%;display:block;object-fit:fill;;" +
+    `background-image:${cssUrl};background-repeat:no-repeat;background-size:100% 100%;`;
+  return `<div class="ppt-img" style="${wrapStyle}"><div style="${bgStyle}"></div></div>`;
 }
 
 function renderTableElement(el) {
@@ -647,14 +659,14 @@ function renderElement(el, ctx) {
   switch (el.type) {
     case "text":
     case "shape":
-      return renderShapeElement(el);
+      return renderShapeElement(el, ctx);
     case "image":
-      return renderImageElement(el);
+      return renderImageElement(el, ctx);
     case "video":
     case "audio":
-      return el.poster ? renderImageElement({ ...el, base64: el.poster, rect: null, rotate: 0 }) : "";
+      return el.poster ? renderImageElement({ ...el, base64: el.poster, rect: null, rotate: 0 }, ctx) : "";
     case "math":
-      return el.picBase64 ? renderImageElement({ ...el, base64: el.picBase64, rect: null }) : "";
+      return el.picBase64 || el.picRef || ctx?.resolveImage ? renderImageElement({ ...el, base64: el.picBase64, rect: null }, ctx) : "";
     case "group":
     case "diagram":
       return renderGroupElement(el, ctx);
@@ -704,13 +716,48 @@ export function collectImageBoxes(pptxJson) {
   return map;
 }
 
+
+/** Collect the displayed box (px) per image ref so oversized bitmaps can be downscaled on demand. */
+export function collectImageRefBoxes(pptxJson) {
+  const map = new Map();
+  const PT2PX = 96 / 72;
+  const track = (ref, w, h, crop) => {
+    if (typeof ref !== "string" || !ref) return;
+    let bw = (Number(w) || 0) * PT2PX;
+    let bh = (Number(h) || 0) * PT2PX;
+    if (bw <= 0 || bh <= 0) return;
+    if (crop) {
+      const l = Number(crop.l) || 0, r = Number(crop.r) || 0, t = Number(crop.t) || 0, b = Number(crop.b) || 0;
+      const fx = 1 - (l + r) / 100;
+      const fy = 1 - (t + b) / 100;
+      if (fx > 0.01) bw = bw / fx;
+      if (fy > 0.01) bh = bh / fy;
+    }
+    const cur = map.get(ref);
+    if (!cur || bw * bh > cur.w * cur.h) map.set(ref, { w: bw, h: bh });
+  };
+  const visit = (el) => {
+    if (!el) return;
+    if (el.type === "image") track(el.ref, el.width, el.height, el.rect);
+    if (el.type === "math") track(el.picRef, el.width, el.height);
+    if (el.fill?.type === "image") track(el.fill.value?.ref, el.width, el.height);
+    if (el.type === "group" || el.type === "diagram") for (const k of el.elements || []) visit(k);
+  };
+  const size = pptxJson?.size || { width: 720, height: 540 };
+  for (const s of pptxJson?.slides || []) {
+    if (s.fill?.type === "image") track(s.fill.value?.ref, size.width, size.height);
+    for (const el of [...(s.layoutElements || []), ...(s.elements || [])]) visit(el);
+  }
+  return map;
+}
+
 const UNSUPPORTED_TYPES = new Set(["unknown"]);
 
 function walkCheck(elements) {
   for (const el of elements || []) {
     if (!el) continue;
     if (UNSUPPORTED_TYPES.has(el.type)) return true;
-    if (el.type === "math" && !el.picBase64) return true;
+    if (el.type === "math" && !el.picBase64 && !el.picRef) return true;
     if (el.type === "chart" && !SUPPORTED_CHARTS.has(el.chartType)) return true;
     if ((el.type === "group" || el.type === "diagram") && walkCheck(el.elements)) return true;
   }
@@ -725,15 +772,15 @@ export function slideSupported(slide) {
 }
 
 /** Render one slide to the deck's `.slide` HTML contract. Returns null if unsupported. */
-export function renderSlide(slide, size, hiddenTexts, force = false, hidden = false, theme = null) {
+export function renderSlide(slide, size, hiddenTexts, force = false, hidden = false, theme = null, extraCtx = null) {
   if (!force && !slideSupported(slide)) return null;
   const width = Number(size?.width) || 720;
   const height = Number(size?.height) || 540;
-  const bg = cssProps(fillToCss(slide.fill, { width, height }));
+  const ctx = { theme, ...(extraCtx || {}) };
+  const bg = cssProps(fillToCss(slide.fill, { width, height }, ctx.fillUrl || null));
   const paint = [...(slide.layoutElements || []), ...(slide.elements || [])]
     .filter(Boolean)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const ctx = { theme };
   let inner = paint.map((el) => renderElement(el, ctx)).join("");
   if (Array.isArray(hiddenTexts) && hiddenTexts.length) {
     // Transparent text keeps source text (e.g. equation paragraphs) in the PPTX
@@ -767,5 +814,7 @@ export function renderDeck(pptxJson, opts = {}) {
 
 /** True when the slide has a fill that renders as a CSS background. */
 export function slideHasFill(slide) {
-  return Object.keys(fillToCss(slide?.fill)).length > 0;
+  const fill = slide?.fill;
+  if (fill?.type === "image") return Boolean(fill.value?.ref || fill.value?.base64 || fill.value?.blob);
+  return Object.keys(fillToCss(fill)).length > 0;
 }
