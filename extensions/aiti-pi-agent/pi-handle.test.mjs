@@ -1280,3 +1280,146 @@ test("ui relay：工具结束后的 custom 卡不再计入待答，也不再被 
   assert.ok(written.join("").includes("\"kind\":\"result\""), "the child is told to settle the card");
   await h.dispose();
 });
+
+// ── compaction parking (parity with the in-process wrapper) ───────────────────
+const COMPACTION_REFUSAL = "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.";
+
+test("compaction parking: prompts park, merge into the queue view, and flush FIFO at compaction_end", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "t-compaction-park", child);
+  const events = [];
+  h.subscribe((e) => events.push(e));
+  feed(h, { type: "compaction_start", reason: "manual" });
+  await later();
+  assert.equal(h.isCompacting(), true);
+  assert.equal(h.isRunning(), true, "compaction keeps the handle busy");
+
+  const p1 = h.prompt("first", { streamingBehavior: "followUp", images: [IMG] });
+  await later();
+  let prompts = child.frames().filter((f) => f.type === "prompt");
+  assert.equal(prompts.length, 1);
+  feed(h, { id: prompts[0].id, type: "response", command: "prompt", success: false, error: COMPACTION_REFUSAL });
+  assert.deepEqual(await p1, { queued: true }, "a parked prompt is acked as queued");
+
+  const p2 = h.prompt("second", { streamingBehavior: "followUp" });
+  await later();
+  prompts = child.frames().filter((f) => f.type === "prompt");
+  assert.equal(prompts.length, 2);
+  feed(h, { id: prompts[1].id, type: "response", command: "prompt", success: false, error: COMPACTION_REFUSAL });
+  assert.deepEqual(await p2, { queued: true });
+
+  const list = await h.queueManage({ action: "list" });
+  assert.deepEqual(list.followUp, ["first", "second"]);
+  assert.deepEqual(list.followUpHasImages, [true, false]);
+  assert.deepEqual(list.steering, []);
+  const parkedUpdate = events.filter((e) => e.type === "queue_update").at(-1);
+  assert.deepEqual(parkedUpdate.followUp, ["first", "second"], "queue_update shows the parked rows");
+  assert.deepEqual(parkedUpdate.followUpHasImages, [true, false]);
+  const exported = h.queueExport();
+  assert.deepEqual(exported.live.map((e) => [e.kind, e.text]), [["followUp", "first"], ["followUp", "second"]]);
+
+  feed(h, { type: "compaction_end", reason: "manual", result: {}, aborted: false, willRetry: false });
+  await later();
+  prompts = child.frames().filter((f) => f.type === "prompt");
+  assert.equal(prompts.length, 3, "the first parked prompt goes out at compaction_end");
+  assert.equal(prompts[2].message, "first");
+  assert.equal(prompts[2].streamingBehavior, "followUp");
+  assert.deepEqual(prompts[2].images, [IMG], "parked images ride along on delivery");
+  feed(h, { type: "queue_update", steering: [], followUp: ["first"] });
+  feedResponse(h, prompts[2].id, { disposition: "queued" });
+  await later();
+  prompts = child.frames().filter((f) => f.type === "prompt");
+  assert.equal(prompts.length, 4, "the next parked prompt follows after the first is accepted");
+  assert.equal(prompts[3].message, "second");
+  assert.equal(prompts[3].streamingBehavior, "followUp");
+  feed(h, { type: "queue_update", steering: [], followUp: ["first", "second"] });
+  feedResponse(h, prompts[3].id, { disposition: "queued" });
+  await later();
+
+  const after = await h.queueManage({ action: "list" });
+  assert.deepEqual(after.followUp, ["first", "second"], "delivered rows now live in the child queue, not parked");
+  assert.equal(h.isCompacting(), false);
+});
+
+test("compaction parking: Recall returns parked texts and images, and a plain prompt settles with prompt_done", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "t-compaction-recall", child);
+  const events = [];
+  h.subscribe((e) => events.push(e));
+  feed(h, { type: "compaction_start", reason: "manual" });
+  await later();
+  const p = h.prompt("with-image", { images: [IMG] });
+  await later();
+  const promptFrame = child.frames().find((f) => f.type === "prompt");
+  feed(h, { id: promptFrame.id, type: "response", command: "prompt", success: false, error: COMPACTION_REFUSAL });
+  assert.deepEqual(await p, { queued: true });
+
+  const list = await h.queueManage({ action: "list" });
+  assert.deepEqual(list.steering, ["with-image"], "a plain parked prompt is a steer row");
+  assert.deepEqual(list.steeringHasImages, [true]);
+
+  const clearing = h.queueManage({ action: "clear" });
+  await later();
+  const clearFrame = child.frames().find((f) => f.type === "clear_queue");
+  assert.ok(clearFrame, "clear still clears the child queue");
+  feedResponse(h, clearFrame.id, { steering: [], followUp: [] });
+  const cleared = await clearing;
+  assert.deepEqual(cleared.steering, ["with-image"]);
+  assert.deepEqual(cleared.followUp, []);
+  assert.deepEqual(cleared.images.map((im) => [im.data, im.mimeType]), [[IMG.data, IMG.mimeType]]);
+  assert.ok(events.some((e) => e.type === "prompt_done" && e.aborted === true), "the plain prompt's client is released");
+  assert.deepEqual((await h.queueManage({ action: "list" })).steering, []);
+
+  feed(h, { type: "compaction_end", reason: "manual", result: {}, aborted: false, willRetry: false });
+  await later();
+  assert.equal(child.frames().filter((f) => f.type === "prompt").length, 1, "nothing flushes after Recall");
+});
+
+test("compaction parking: Stop takes parked prompts back and compaction_end does not deliver them", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "t-compaction-abort", child);
+  feed(h, { type: "compaction_start", reason: "manual" });
+  await later();
+  const p = h.prompt("held", { streamingBehavior: "followUp" });
+  await later();
+  const promptFrame = child.frames().find((f) => f.type === "prompt");
+  feed(h, { id: promptFrame.id, type: "response", command: "prompt", success: false, error: COMPACTION_REFUSAL });
+  assert.deepEqual(await p, { queued: true });
+
+  const aborting = h.abort();
+  await later();
+  const clearFrame = child.frames().find((f) => f.type === "clear_queue");
+  assert.ok(clearFrame, "abort clears the child queue first");
+  feedResponse(h, clearFrame.id, { steering: [], followUp: [] });
+  await later();
+  const abortFrame = child.frames().find((f) => f.type === "abort");
+  assert.ok(abortFrame, "abort reaches the child");
+  feedResponse(h, abortFrame.id, {});
+  const recalled = await aborting;
+  assert.deepEqual(recalled.followUp, ["held"], "Stop returns the parked prompt to the composer");
+
+  feed(h, { type: "compaction_end", reason: "manual", result: {}, aborted: true, willRetry: false });
+  await later();
+  assert.equal(child.frames().filter((f) => f.type === "prompt").length, 1, "Stop must not deliver the recalled prompt");
+});
+
+test("compaction parking: a refusal after compaction_end probes state and flushes immediately", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "t-compaction-late", child);
+  const p = h.prompt("late", { streamingBehavior: "followUp" });
+  await later();
+  let prompts = child.frames().filter((f) => f.type === "prompt");
+  assert.equal(prompts.length, 1);
+  feed(h, { id: prompts[0].id, type: "response", command: "prompt", success: false, error: COMPACTION_REFUSAL });
+  assert.deepEqual(await p, { queued: true });
+  await later();
+  const stateFrame = child.frames().find((f) => f.type === "get_state");
+  assert.ok(stateFrame, "a refusal with no observed compaction_start asks the child for its state");
+  feedResponse(h, stateFrame.id, { isCompacting: false });
+  await later();
+  prompts = child.frames().filter((f) => f.type === "prompt");
+  assert.equal(prompts.length, 2, "the parked prompt is delivered right away when the child is no longer compacting");
+  assert.equal(prompts[1].message, "late");
+  feedResponse(h, prompts[1].id, { disposition: "started" });
+  await later();
+});

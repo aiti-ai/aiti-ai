@@ -701,7 +701,17 @@ export class HandleSessionAdapter implements WrappedSessionLike {
   }
 
   isRunning(): boolean {
-    return this.handle.isRunning();
+    return this.handle.isRunning() || this.isCompacting();
+  }
+
+  /** Live compaction state reported by backends that track it (pi spawn). */
+  private isCompacting(): boolean {
+    try {
+      const fn = (this.handle as { isCompacting?: () => boolean }).isCompacting;
+      return typeof fn === "function" ? Boolean(fn.call(this.handle)) : false;
+    } catch {
+      return false;
+    }
   }
 
   async waitUntilReady(): Promise<void> {
@@ -865,9 +875,12 @@ export class HandleSessionAdapter implements WrappedSessionLike {
         await h.followUp!(String(command.message ?? ""), Array.isArray(command.images) ? command.images : undefined);
         return null;
 
-      case "abort":
-        await h.abort();
-        return null;
+      case "abort": {
+        // A backend may return the queued (and, for pi spawn, compaction-parked) prompts
+        // it took back so the composer can restore them, as the in-process wrapper does.
+        const recalled = await h.abort();
+        return (recalled as unknown) ?? null;
+      }
 
       case "get_state": {
         // rpc-ui-bridge: a tool parked on a component UI keeps the session
@@ -925,6 +938,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
           ...runningById.values(),
           ...pendingTools.map((t) => ({ id: t.id, name: t.name, elapsedMs: 0 })),
         ];
+        const compacting = this.isCompacting();
         return {
           sessionId: h.id,
           ...(extensionWidgets.length ? { extensionWidgets } : {}),
@@ -943,7 +957,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
           // page reload; undefined when idle or no agent_start was seen)
           runStartedAt: runStartedAtByHandle.get(h),
           isBashRunning: false,
-          isCompacting: false,
+          isCompacting: compacting,
           autoCompactionEnabled: false,
           autoRetryEnabled: false,
           model: (h.getModel() ?? this.lastModel)

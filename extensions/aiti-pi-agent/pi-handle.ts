@@ -19,7 +19,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, unlinkSync } f
 import { appendFile, open, readdir, stat, truncate } from "node:fs/promises";
 import { RpcChildHost, toInteractionRequest, toExtensionUIResponse, UI_METHODS_NEEDING_ANSWER, shutdownChild, RPC_CTRL_TIMEOUT_MS, type ExtensionUIRequest } from "./fork-rpc/wire.ts";
 // 远端 pi 协议队列 queueManage 适配（共享层 _shared/pi-fork-rpc/remote-queue.ts，副本随扩展部署——改动须双向同步）
-import { createRemotePiQueueSupport, type RemoteQueueSeedEntry } from "./fork-rpc/remote-queue.ts";
+import { createRemotePiQueueSupport, type RemoteQueueManageReq, type RemoteQueueManageResult, type RemoteQueueSeedEntry } from "./fork-rpc/remote-queue.ts";
 import { capabilitiesFor, type PiForkCommands, type PiForkSpec } from "./fork-rpc/spec.ts";
 import { resolveForkCli } from "./fork-rpc/cli-resolve.ts";
 import { agentSpawnEnv, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch } from "@aiti-ai/ext-shared/agent-spawn-env";
@@ -61,6 +61,42 @@ function resolveUiBridgeEntry(): string | null {
     } catch { /* keep probing */ }
   }
   return null;
+}
+
+/**
+ * A prompt the child refused because a compaction was running ("Cannot submit a
+ * prompt while compaction is in progress"): parked here and flushed FIFO at
+ * compaction_end, matching the in-process wrapper's parkedDuringCompaction.
+ */
+type ParkedPrompt = {
+  text: string;
+  images?: unknown[];
+  /** undefined / "steer" parks as a steer row (the TUI parks Enter as steer); "followUp" keeps its kind. */
+  streamingBehavior?: string;
+  /** Parked from a plain prompt (no explicit behavior): its client waits for a prompt_done when recalled. */
+  plain?: boolean;
+};
+
+const COMPACTION_IN_PROGRESS_RE = /compaction is in progress/i;
+
+function isCompactionInProgressError(error: unknown): boolean {
+  return COMPACTION_IN_PROGRESS_RE.test(error instanceof Error ? error.message : String(error));
+}
+
+function parkedPromptKind(entry: ParkedPrompt): "steer" | "followUp" {
+  return entry.streamingBehavior === "followUp" ? "followUp" : "steer";
+}
+
+/** Normalize prompt image attachments to the wire/export shape, dropping unusable entries. */
+function normalizePromptImages(images?: unknown[]): Array<{ type: "image"; data: string; mimeType: string }> {
+  return (Array.isArray(images) ? images : [])
+    .filter((im): im is { data: string; mimeType?: unknown } =>
+      Boolean(im) && typeof (im as { data?: unknown }).data === "string" && ((im as { data: string }).data as string).length > 0)
+    .map((im) => ({
+      type: "image" as const,
+      data: im.data,
+      mimeType: typeof im.mimeType === "string" && im.mimeType ? im.mimeType : "image/png",
+    }));
 }
 
 // ============================================================================
@@ -562,6 +598,12 @@ export class PiSpawnHandle extends RpcChildHost {
     },
   });
 
+  /** Prompts refused while a compaction was running; flushed FIFO at compaction_end. */
+  private parkedDuringCompaction: ParkedPrompt[] = [];
+  /** Compaction state from the child's compaction_start/end frames (and warm-up get_state). */
+  private compacting = false;
+  private flushingParked = false;
+
   constructor(spec: PiForkSpec, id: string, child: ChildProcess, cwd = "") {
     super(child);
     this.spec = spec;
@@ -880,6 +922,8 @@ export class PiSpawnHandle extends RpcChildHost {
     if (msg.type === "model_select" && msg.model) {
       this.model = msg.model as { id: string; provider: string };
     }
+    if (msg.type === "compaction_start") this.compacting = true;
+    if (msg.type === "compaction_end") this.compacting = false;
     // pi announces the level it actually applied (post-clamp) on every change, including
     // the restore at session start; that is the authority for the composer's display.
     if (msg.type === "thinking_level_changed" && typeof (msg as { level?: unknown }).level === "string") {
@@ -895,12 +939,18 @@ export class PiSpawnHandle extends RpcChildHost {
     }
     this.rq.observeFrame(msg); // queue_update 帧 → 镜像（原帧照常 emit 给前端）
     if (msg.type === "queue_update") {
-      // Enrich the text-only frame with the mirror's attachment flags (pi-web core's
-      // queue_update projection): the frontend marks image-carrying rows at once.
-      this.emit({ ...msg, ...this.rq.attachmentFlags() });
+      // Enrich the text-only frame with the mirror's attachment flags and the prompts
+      // parked during compaction (pi-web core's queue_update projection): the frontend
+      // marks image-carrying rows at once and shows parked rows beside the child queue.
+      this.emit({ ...msg, ...this.queueView() });
       return;
     }
     this.emit(msg);
+    if (msg.type === "compaction_end") {
+      // Prompts parked while compaction ran go out now, FIFO, whatever its outcome (as the TUI).
+      this.compacting = false;
+      this.flushParkedPrompts();
+    }
   }
 
   /** Ask the child for its entries and emit `user_message_entry` for the one this
@@ -935,7 +985,126 @@ export class PiSpawnHandle extends RpcChildHost {
     }
   }
 
-  async prompt(
+  /**
+   * The live queue projection the UI and queue commands read: the child's mirrored
+   * queue plus the prompts parked because a compaction was running.
+   */
+  private queueView(): {
+    steering: string[];
+    followUp: string[];
+    steeringHasImages: boolean[];
+    followUpHasImages: boolean[];
+  } {
+    const snap = this.rq.snapshot();
+    const flags = this.rq.attachmentFlags();
+    const parkedSteering = this.parkedDuringCompaction.filter((e) => parkedPromptKind(e) === "steer");
+    const parkedFollowUp = this.parkedDuringCompaction.filter((e) => parkedPromptKind(e) === "followUp");
+    return {
+      steering: [...snap.steering, ...parkedSteering.map((e) => e.text)],
+      followUp: [...snap.followUp, ...parkedFollowUp.map((e) => e.text)],
+      steeringHasImages: [
+        ...flags.steeringHasImages,
+        ...parkedSteering.map((e) => normalizePromptImages(e.images).length > 0),
+      ],
+      followUpHasImages: [
+        ...flags.followUpHasImages,
+        ...parkedFollowUp.map((e) => normalizePromptImages(e.images).length > 0),
+      ],
+    };
+  }
+
+  private emitQueueUpdate(): void {
+    this.emit({ type: "queue_update", ...this.queueView() });
+  }
+
+  /** Positions in parkedDuringCompaction occupied by one kind, so moves/inserts keep arrival order. */
+  private parkedSlots(kind: "steer" | "followUp"): number[] {
+    const slots: number[] = [];
+    this.parkedDuringCompaction.forEach((entry, index) => {
+      if (parkedPromptKind(entry) === kind) slots.push(index);
+    });
+    return slots;
+  }
+
+  /**
+   * Take every parked prompt back (Recall, Stop), those a flush has not handed to the
+   * child yet included: the texts and images return to the composer.
+   */
+  private recallParkedPrompts():
+    | { steering: string[]; followUp: string[]; images?: Array<{ data: string; mimeType: string }> }
+    | undefined {
+    const parked = this.parkedDuringCompaction;
+    if (parked.length === 0) return undefined;
+    this.parkedDuringCompaction = [];
+    const steering = parked.filter((e) => parkedPromptKind(e) === "steer").map((e) => e.text);
+    const followUp = parked.filter((e) => parkedPromptKind(e) === "followUp").map((e) => e.text);
+    const images = parked
+      .flatMap((e) => normalizePromptImages(e.images))
+      .map(({ data, mimeType }) => ({ data, mimeType }));
+    this.emitQueueUpdate();
+    // A plain prompt's client waits for prompt_done; nothing ran.
+    if (parked.some((e) => e.plain === true)) this.emit({ type: "prompt_done", aborted: true });
+    return { steering, followUp, ...(images.length ? { images } : {}) };
+  }
+
+  /** Park a prompt refused during compaction (as pi's TUI compactionQueuedMessages). */
+  private parkDuringCompaction(entry: ParkedPrompt): void {
+    this.parkedDuringCompaction.push({ ...entry });
+    this.emitQueueUpdate();
+    if (!this.compacting) this.flushParkedPrompts();
+  }
+
+  /** The refusal can land after the compaction_end frame (or on a handle adopted mid-compaction). */
+  private async syncCompactionStateAndFlush(): Promise<void> {
+    try {
+      const state = await this.request<{ isCompacting?: unknown }>({ type: "get_state" }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });
+      if (typeof state?.isCompacting === "boolean") this.compacting = state.isCompacting;
+    } catch {
+      return;
+    }
+    if (!this.compacting) this.flushParkedPrompts();
+  }
+
+  /**
+   * Deliver the prompts parked while compaction ran, FIFO (parity with the in-process
+   * wrapper's flushParkedPrompts): each carries a streamingBehavior (a plain one as
+   * steer); the first starts a run when idle and the rest join it.
+   */
+  private flushParkedPrompts(): void {
+    if (this.flushingParked || this.compacting || this.parkedDuringCompaction.length === 0) return;
+    this.flushingParked = true;
+    void (async () => {
+      try {
+        while (!this.compacting && this.parkedDuringCompaction.length > 0) {
+          const entry = this.parkedDuringCompaction.shift()!;
+          this.emitQueueUpdate();
+          try {
+            await this.sendPromptFrame(entry.text, {
+              ...(entry.images?.length ? { images: entry.images } : {}),
+              streamingBehavior: entry.streamingBehavior === "followUp" ? "followUp" : "steer",
+            });
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            // Keep queue order: a refused delivery stays the next one to go out.
+            this.parkedDuringCompaction.unshift(entry);
+            this.emitQueueUpdate();
+            if (isCompactionInProgressError(error)) {
+              // Another compaction started first: wait for that one's end.
+              this.compacting = true;
+              break;
+            }
+            // Refused unsent: keep it as a queue row for Recall or the next compaction end.
+            this.emit({ type: "prompt_error", errorMessage: message });
+            break;
+          }
+        }
+      } finally {
+        this.flushingParked = false;
+      }
+    })();
+  }
+
+  private async sendPromptFrame(
     text: string,
     options?: { images?: unknown[]; streamingBehavior?: string },
   ): Promise<void | { queued: true }> {
@@ -950,10 +1119,11 @@ export class PiSpawnHandle extends RpcChildHost {
       ...(options?.images ? { images: options.images } : {}),
       ...(options?.streamingBehavior ? { streamingBehavior: options.streamingBehavior } : {}),
     };
+    const kind: "steer" | "followUp" = options?.streamingBehavior === "steer" ? "steer" : "followUp";
     // Image hints feed the remote-queue mirror (the child's queue_update reports text
     // only). Recorded before the request so the frame it triggers consumes them; a
     // turn that started instead of queuing drops the hint again (token-based).
-    const sendQueued = async (frm: Record<string, unknown>, kind: "steer" | "followUp") => {
+    const sendQueued = async (frm: Record<string, unknown>) => {
       const hint = options?.images?.length ? this.rq.hintImages(kind, options.images, text) : undefined;
       try {
         const r = await this.request<{ disposition?: string }>(frm);
@@ -966,8 +1136,9 @@ export class PiSpawnHandle extends RpcChildHost {
     };
     let res: { disposition?: string } | undefined;
     try {
-      res = await sendQueued(frame, options?.streamingBehavior === "steer" ? "steer" : "followUp");
+      res = await sendQueued(frame);
     } catch (err) {
+      if (isCompactionInProgressError(err)) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       // A plain prompt (no explicit streamingBehavior) means the caller believed the
       // child idle; when host state lags the subprocess truth the child rejects it
@@ -978,7 +1149,7 @@ export class PiSpawnHandle extends RpcChildHost {
       // Callers that chose a behavior explicitly still get their error verbatim.
       if (options?.streamingBehavior || !msg.includes("Specify streamingBehavior")) throw err;
       console.log(`[aiti-pi-agent] plain prompt raced a running child; re-queued as followUp`);
-      res = await sendQueued({ ...frame, streamingBehavior: "followUp" }, "followUp");
+      res = await sendQueued({ ...frame, streamingBehavior: "followUp" });
     }
     // pi answers { disposition }: "queued" means the message waits in the child's
     // queue instead of starting a turn (a retry can also report "started" — the run
@@ -988,8 +1159,51 @@ export class PiSpawnHandle extends RpcChildHost {
     return res?.disposition === "queued" ? { queued: true } : undefined;
   }
 
-  async abort(): Promise<void> {
-    await this.request({ type: "abort" }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });
+  async prompt(
+    text: string,
+    options?: { images?: unknown[]; streamingBehavior?: string },
+  ): Promise<void | { queued: true }> {
+    try {
+      return await this.sendPromptFrame(text, options);
+    } catch (error) {
+      if (!isCompactionInProgressError(error)) throw error;
+      // pi's SDK refuses prompts while a manual compaction runs. Park the submission
+      // and flush it at compaction_end (the TUI's compactionQueuedMessages); answer
+      // queued so the page drops its optimistic bubble and shows the queue row.
+      const wasCompacting = this.compacting;
+      this.compacting = true;
+      this.parkDuringCompaction({
+        text,
+        ...(options?.images?.length ? { images: options.images } : {}),
+        ...(options?.streamingBehavior ? { streamingBehavior: options.streamingBehavior } : {}),
+        plain: !options?.streamingBehavior,
+      });
+      if (!wasCompacting) void this.syncCompactionStateAndFlush();
+      return { queued: true };
+    }
+  }
+
+  async abort(): Promise<{ steering: string[]; followUp: string[]; images?: Array<{ data: string; mimeType: string }> } | void> {
+    // Take the parked prompts back before aborting: compaction_end would otherwise
+    // flush them into a run Stop just cancelled (parity with the in-process wrapper).
+    const recalled = this.recallParkedPrompts();
+    let cleared: RemoteQueueManageResult | undefined;
+    try {
+      cleared = await this.rq.queueManage({ action: "clear" });
+    } catch {
+      cleared = undefined;
+    }
+    try {
+      await this.request({ type: "abort" }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });
+    } finally {
+      this.emitQueueUpdate();
+    }
+    const steering = [...(cleared?.steering ?? []), ...(recalled?.steering ?? [])];
+    const followUp = [...(cleared?.followUp ?? []), ...(recalled?.followUp ?? [])];
+    const images = [...(cleared?.images ?? []), ...(recalled?.images ?? [])]
+      .map(({ data, mimeType }) => ({ data, mimeType }));
+    if (steering.length === 0 && followUp.length === 0 && images.length === 0) return;
+    return { steering, followUp, ...(images.length ? { images } : {}) };
   }
 
   /**
@@ -1020,7 +1234,12 @@ export class PiSpawnHandle extends RpcChildHost {
   }
 
   isRunning(): boolean {
-    return this.running;
+    return this.running || this.compacting;
+  }
+
+  /** True while the child runs a compaction (manual or auto): the host state read reports it. */
+  isCompacting(): boolean {
+    return this.compacting;
   }
 
   /** Session file on disk (learned from the child's get_state; undefined until then).
@@ -1150,6 +1369,7 @@ export class PiSpawnHandle extends RpcChildHost {
       thinkingLevel?: unknown;
       pendingMessageCount?: unknown;
       sessionFile?: unknown;
+      isCompacting?: unknown;
     } | undefined;
     try {
       // request() already unwraps frame.data (wire.ts resolves msg.data).
@@ -1175,6 +1395,7 @@ export class PiSpawnHandle extends RpcChildHost {
     if (m && typeof m.id === "string" && m.id && !this.getModel()) {
       this.adoptStartModel({ id: m.id, provider: typeof m.provider === "string" && m.provider ? m.provider : "pi" });
     }
+    if (typeof state?.isCompacting === "boolean") this.compacting = state.isCompacting;
     const pending = Number(state?.pendingMessageCount ?? 0);
     // Boundary patch (2026-12-12): remember the attach/spawn-time queue state so a
     // later backend exit can tell "queue was drained" from "queue state unknown"
@@ -1226,22 +1447,150 @@ export class PiSpawnHandle extends RpcChildHost {
   /**
    * @capability queueManage —— 远端队列 keeper 全 CRUD（remote-queue 共享层：list=镜像；
    * clear=协议原生 clear_queue 返回清空前文本；move/remove/recall/requeue/convert=clear+重注入）。
+   * Parked compaction prompts are merged into the same view and can be recalled, edited or
+   * removed like the child queue; only the child-side entries go through RPC clear/re-inject.
    */
-  queueManage = (req: {
-    action: "list" | "clear" | "move" | "convert" | "remove" | "recall" | "requeue";
-    kind?: "steer" | "followUp";
-    from?: number;
-    to?: number;
-    index?: number;
-    targetKind?: "steer" | "followUp";
-    text?: string;
-    /** requeue only: image attachments of the edited entry (requeue_at parity). */
-    images?: Array<{ type?: unknown; data: string; mimeType: string }>;
-  }) => this.rq.queueManage(req);
+  queueManage = async (req: RemoteQueueManageReq): Promise<RemoteQueueManageResult> => {
+    const mergedView = (): RemoteQueueManageResult => this.queueView();
+    const withMergedView = (result: RemoteQueueManageResult): RemoteQueueManageResult => ({ ...result, ...mergedView() });
+    switch (req.action) {
+      case "list":
+        return mergedView();
+      case "clear": {
+        // Keep the parked entries until the child clear succeeds: a failed RPC must
+        // not drop them, and a prompt parked meanwhile survives this clear.
+        const parked = [...this.parkedDuringCompaction];
+        const hadPlainParked = parked.some((e) => e.plain === true);
+        const parkedSteering = parked.filter((e) => parkedPromptKind(e) === "steer").map((e) => e.text);
+        const parkedFollowUp = parked.filter((e) => parkedPromptKind(e) === "followUp").map((e) => e.text);
+        const parkedImages = parked.flatMap((e) => normalizePromptImages(e.images));
+        const cleared = await this.rq.queueManage(req);
+        this.parkedDuringCompaction = this.parkedDuringCompaction.filter((e) => !parked.includes(e));
+        this.emitQueueUpdate();
+        if (hadPlainParked) this.emit({ type: "prompt_done", aborted: true });
+        const images = [...(cleared.images ?? []), ...parkedImages];
+        return {
+          steering: [...(cleared.steering ?? []), ...parkedSteering],
+          followUp: [...(cleared.followUp ?? []), ...parkedFollowUp],
+          ...(images.length ? { images } : {}),
+        };
+      }
+      case "remove":
+      case "recall": {
+        const kind: "steer" | "followUp" = req.kind === "steer" ? "steer" : "followUp";
+        const childCount = (kind === "steer" ? this.rq.snapshot().steering : this.rq.snapshot().followUp).length;
+        const index = Number(req.index);
+        if (!Number.isInteger(index)) throw new Error("queue index out of range");
+        if (index >= childCount) {
+          const slots = this.parkedSlots(kind);
+          const at = index - childCount;
+          if (at < 0 || at >= slots.length) throw new Error("queue index out of range");
+          const [entry] = this.parkedDuringCompaction.splice(slots[at], 1);
+          const images = normalizePromptImages(entry.images);
+          this.emitQueueUpdate();
+          if (entry.plain === true) this.emit({ type: "prompt_done", aborted: true });
+          return {
+            ...mergedView(),
+            entry: { text: entry.text, ...(images.length ? { images } : {}) },
+            ...(req.action === "remove" ? { removed: { text: entry.text } } : {}),
+          };
+        }
+        return withMergedView(await this.rq.queueManage(req));
+      }
+      case "move": {
+        const kind: "steer" | "followUp" = req.kind === "steer" ? "steer" : "followUp";
+        const childCount = (kind === "steer" ? this.rq.snapshot().steering : this.rq.snapshot().followUp).length;
+        const from = Number(req.from);
+        const to = Number(req.to);
+        if (from >= childCount || to >= childCount) {
+          const slots = this.parkedSlots(kind);
+          const a = from - childCount;
+          const b = to - childCount;
+          if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0 || a >= slots.length || b >= slots.length) {
+            throw new Error("queue index out of range");
+          }
+          const entries = slots.map((slot) => this.parkedDuringCompaction[slot]);
+          const [moved] = entries.splice(a, 1);
+          entries.splice(b, 0, moved);
+          slots.forEach((slot, i) => { this.parkedDuringCompaction[slot] = entries[i]; });
+          this.emitQueueUpdate();
+          return mergedView();
+        }
+        return withMergedView(await this.rq.queueManage(req));
+      }
+      case "convert": {
+        const kind: "steer" | "followUp" = req.kind === "steer" ? "steer" : "followUp";
+        const targetKind: "steer" | "followUp" = req.targetKind === "followUp" ? "followUp" : "steer";
+        if (targetKind === kind) throw new Error("convert requires a targetKind different from the current kind");
+        const childCount = (kind === "steer" ? this.rq.snapshot().steering : this.rq.snapshot().followUp).length;
+        const index = Number(req.index);
+        if (!Number.isInteger(index)) throw new Error("queue index out of range");
+        if (index >= childCount) {
+          const slots = this.parkedSlots(kind);
+          const at = index - childCount;
+          if (at < 0 || at >= slots.length) throw new Error("queue index out of range");
+          const [entry] = this.parkedDuringCompaction.splice(slots[at], 1);
+          entry.streamingBehavior = targetKind === "followUp" ? "followUp" : (entry.plain === true ? undefined : "steer");
+          this.parkedDuringCompaction.push(entry);
+          const images = normalizePromptImages(entry.images);
+          this.emitQueueUpdate();
+          return { ...mergedView(), entry: { text: entry.text, ...(images.length ? { images } : {}) } };
+        }
+        return withMergedView(await this.rq.queueManage(req));
+      }
+      case "requeue": {
+        const kind: "steer" | "followUp" = req.kind === "steer" ? "steer" : "followUp";
+        const index = Number(req.index);
+        const text = String(req.text ?? "");
+        if (!Number.isInteger(index) || index < 0) throw new Error("queue index out of range");
+        if (!text.trim()) throw new Error("requeue requires non-empty text");
+        const childCount = (kind === "steer" ? this.rq.snapshot().steering : this.rq.snapshot().followUp).length;
+        if (index > childCount) {
+          const slots = this.parkedSlots(kind);
+          const at = index - childCount;
+          if (at < 0 || at > slots.length) throw new Error("queue index out of range");
+          const images = normalizePromptImages(req.images);
+          const entry: ParkedPrompt = {
+            text,
+            ...(images.length ? { images } : {}),
+            ...(kind === "followUp" ? { streamingBehavior: "followUp" } : {}),
+          };
+          const insertAt = at >= slots.length ? this.parkedDuringCompaction.length : slots[at];
+          this.parkedDuringCompaction.splice(insertAt, 0, entry);
+          this.emitQueueUpdate();
+          return mergedView();
+        }
+        return withMergedView(await this.rq.queueManage(req));
+      }
+      default:
+        throw new Error(`queueManage: unknown action "${String((req as { action?: unknown }).action)}"`);
+    }
+  };
 
   /** Full live queue with images (SessionHandle.queueExport) — the queue panel's
    *  attachment viewer fetches entry images through the export_queue command. */
-  queueExport = (): { live: unknown[]; recovery: unknown[] } => this.rq.exportEntries();
+  queueExport = (): { live: unknown[]; recovery: unknown[] } => {
+    const base = this.rq.exportEntries();
+    const childLive = base.live as Array<{ kind: "steer" | "followUp"; text: string; images?: unknown }>;
+    const childSteering = childLive.filter((entry) => entry.kind === "steer");
+    const childFollowUp = childLive.filter((entry) => entry.kind === "followUp");
+    const parkedEntries = (kind: "steer" | "followUp") =>
+      this.parkedDuringCompaction
+        .filter((entry) => parkedPromptKind(entry) === kind)
+        .map((entry) => {
+          const images = normalizePromptImages(entry.images);
+          return { kind, text: entry.text, ...(images.length ? { images } : {}) };
+        });
+    return {
+      live: [
+        ...childSteering,
+        ...parkedEntries("steer"),
+        ...childFollowUp,
+        ...parkedEntries("followUp"),
+      ],
+      recovery: base.recovery,
+    };
+  };
 
   /** pi → get_entries（entries 原样）。 */
   async getMessages(): Promise<unknown[]> {

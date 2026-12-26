@@ -486,6 +486,13 @@ export interface SessionHandle {
   /** Whether the agent is currently streaming/running a turn. */
   isRunning(): boolean;
 
+  /**
+   * Whether the backend is compacting (manual or auto), when it can tell.
+   * The adapter reports it as get_state.isCompacting so a page reopening mid-compaction
+   * renders the compacting state (parity with the in-process wrapper).
+   */
+  isCompacting?(): boolean;
+
   /** Current model, if known. */
   getModel(): HandleModel | undefined;
 
