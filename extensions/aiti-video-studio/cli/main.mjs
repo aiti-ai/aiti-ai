@@ -399,13 +399,15 @@ export async function runCli(argv = process.argv.slice(2), options = {}) {
     const report = await probeEnvironment(EXT_DIR);
     let vaultAliases = [];
     try { vaultAliases = (await listVaultAliases({ cwd: process.cwd() })).map((a) => a.alias); } catch { /* optional */ }
-    const [ffmpeg, ffprobe, audio, tts, movText] = await Promise.all([
+    const [ffmpeg, ffprobe, audio, tts] = await Promise.all([
       resolveBin("ffmpeg"),
       resolveBin("ffprobe"),
       listAudioDevices(),
       probeLocalTts(),
-      ffmpeg ? hasEncoder(ffmpeg, "mov_text") : Promise.resolve(false),
     ]);
+    // movText needs the resolved ffmpeg binary — a second round avoids the TDZ of
+    // referencing `ffmpeg` inside its own destructuring declaration.
+    const movText = ffmpeg ? await hasEncoder(ffmpeg, "mov_text") : false;
     const out = {
       version: (await import("node:fs/promises").then((m) => m.readFile(join(EXT_DIR, "package.json"), "utf8")).then((t) => JSON.parse(t).version)),
       dataRoot: rootDir(),
