@@ -884,6 +884,7 @@ export function TreeNode({
               <button
                 type="button"
                 className="file-tree-action file-tree-quick-action"
+                tabIndex={-1}
                 onClick={(e) => {
                   e.stopPropagation();
                   onOpenFolder(node.fullPath, node.name);
@@ -914,6 +915,7 @@ export function TreeNode({
                 className="file-tree-action file-tree-quick-action"
                 href="#"
                 download
+                tabIndex={-1}
                 onClick={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
