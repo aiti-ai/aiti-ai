@@ -116,6 +116,7 @@ test("defaults: literal word rules", () => {
   assert.equal(applyPolyphone("他很懂行了"), "他很懂航了");
   assert.equal(applyPolyphone("修好了几行了。"), "修好了几行了。");
   assert.equal(applyPolyphone("中标的公告"), "众标的公告");
+  assert.equal(applyPolyphone("顶住压力抗住考验"), "顶住压力扛住考验");
   assert.equal(applyPolyphone("对称性很好"), "对衬性很好");
   assert.equal(applyPolyphone("刹车片磨损"), "杀车片磨损");
   assert.equal(applyPolyphone("曝光过度"), "爆光过度");

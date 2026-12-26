@@ -37,6 +37,7 @@ class TtsPolyphoneTest {
     void literalWordRules() {
         assertEquals("湖坡边", TtsPolyphone.rewrite("湖泊边"));
         assertEquals("薛弱", TtsPolyphone.rewrite("削弱"));
+        assertEquals("顶住压力扛住考验", TtsPolyphone.rewrite("顶住压力抗住考验"));
     }
 
     @Test
