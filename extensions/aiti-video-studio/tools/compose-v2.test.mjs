@@ -139,7 +139,7 @@ test("subtitleStyleFor: style presets carry force_style fields", () => {
     assert.ok(s.includes("FontSize=24"));
     assert.ok(s.includes("PrimaryColour=&H00FFFFFF"));
   }
-  assert.ok(subtitleStyleFor("top-bar", "X").includes("Alignment=8"));
+  assert.ok(subtitleStyleFor("top-bar", "X").includes("Alignment=6"));
   assert.ok(subtitleStyleFor("bottom-box", "X").includes("BorderStyle=3"));
 });
 

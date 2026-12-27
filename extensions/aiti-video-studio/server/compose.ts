@@ -633,7 +633,8 @@ export function subtitleStyleFor(style: string | undefined, fontName: string, fo
     case "bottom-box":
       return `${base},BorderStyle=3,Outline=1,Shadow=0,BackColour=&HC0000000,Alignment=2,MarginV=24`;
     case "top-bar":
-      return `${base},BorderStyle=4,Outline=0,Shadow=0,BackColour=&H96000000,Alignment=8,MarginV=18`;
+      // ffmpeg/libass force_style maps Alignment=6 to top-center (8 renders mid-left).
+      return `${base},BorderStyle=4,Outline=0,Shadow=0,BackColour=&H96000000,Alignment=6,MarginV=18`;
     case "minimal":
       return `${base},BorderStyle=1,Outline=1.2,Shadow=0,BackColour=&H80000000,Alignment=2,MarginV=20`;
     case "bottom-bar":
