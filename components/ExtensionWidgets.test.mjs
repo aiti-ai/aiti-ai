@@ -179,6 +179,45 @@ test("keeps one-line widgets compact but expandable", () => {
   assert.doesNotMatch(html, /<pre/);
 });
 
+test("sheet variant renders every widget as a card with its full key and line count", () => {
+  const html = renderWidgets({
+    variant: "sheet",
+    widgets: [
+      { key: "subagent-fleet-status", lines: ["1 active agent · Async runs 0/4"], placement: "belowEditor" },
+      { key: "subagent-async", lines: ["queued 2"], placement: "aboveEditor" },
+    ],
+  });
+
+  // No 108px trigger row or hidden collapse: all cards show their content at once.
+  assert.doesNotMatch(html, /extension-widget-triggers/);
+  assert.doesNotMatch(html, /extension-widget-trigger/);
+  assert.equal(html.match(/class="extension-widget-sheet-card"/g)?.length, 2);
+  assert.match(html, /class="extension-widget-sheet-key" title="subagent-fleet-status">subagent-fleet-status</);
+  assert.match(html, /class="extension-widget-sheet-key" title="subagent-async">subagent-async</);
+  assert.equal(html.match(/class="extension-widget-sheet-meta">1 line</g)?.length, 2);
+  assert.match(html, /aria-label="Below editor widget: subagent-fleet-status, 1 line"/);
+  assert.match(html, /aria-label="Above editor widget: subagent-async, 1 line"/);
+  assert.match(html, /extension-terminal-frame/);
+  assert.equal(html.match(/class="extension-widget-content"/g)?.length, 2);
+});
+
+test("sheet variant shows one-line widgets expanded and renders empty widgets without a frame", () => {
+  const oneLine = renderWidgets({
+    variant: "sheet",
+    widgets: [{ key: "single-line-widget", lines: ["ready"], placement: "belowEditor" }],
+  });
+  assert.match(oneLine, /extension-terminal-frame/);
+  assert.doesNotMatch(oneLine, /aria-expanded/);
+
+  const empty = renderWidgets({
+    variant: "sheet",
+    widgets: [{ key: "empty-widget", lines: [], placement: "aboveEditor" }],
+  });
+  assert.match(empty, /extension-widget-sheet-card/);
+  assert.match(empty, /class="extension-widget-sheet-key" title="empty-widget">empty-widget</);
+  assert.doesNotMatch(empty, /extension-terminal-frame/);
+});
+
 test("keeps empty widgets non-interactive", () => {
   const html = renderWidgets({
     widgets: [{ key: "empty-widget", lines: [], placement: "aboveEditor" }],

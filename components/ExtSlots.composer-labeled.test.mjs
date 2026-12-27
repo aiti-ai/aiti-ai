@@ -40,7 +40,8 @@ test("the chip frame is the same constant the host-owned buttons use", () => {
   assert.match(extSlotsSrc, /export const SHEET_ACTION_CHIP_STYLE: CSSProperties = \{/);
   const style = extSlotsSrc.slice(extSlotsSrc.indexOf("export const SHEET_ACTION_CHIP_STYLE"));
   const body = style.slice(0, style.indexOf("\n};"));
-  assert.match(body, /height: 58/, "one grid-cell height for every chip");
+  assert.match(body, /height: 44/, "one compressed grid-cell height for every chip");
+  assert.match(body, /gap: 3/, "compact icon-to-label gap");
   assert.match(body, /borderRadius: 9/, "same corners as the extension buttons it wraps");
   assert.match(body, /fontSize: 11, fontWeight: 600/, "one label weight/size");
   assert.match(body, /flexDirection: "column"/, "icon over label, WeChat-style cell");
@@ -54,7 +55,8 @@ test("the chip frame is the same constant the host-owned buttons use", () => {
 test("chip keeps the item's own render and forwards label clicks to it", () => {
   const chip = extSlotsSrc.slice(extSlotsSrc.indexOf("function ExtComposerChip"));
   const body = chip.slice(0, chip.indexOf("\n}\n"));
-  assert.match(body, /hasExtRender\(item\)\n        \? <item\.render currentSession=\{currentSession\} \{\.\.\.extra\} \/>/, "extension output is untouched inside the chip");
+  assert.match(body, /className="sheet-chip-icon"/, "extension output sits in the uniform 24px icon box");
+  assert.match(body, /hasExtRender\(item\)\n\s+\? <item\.render currentSession=\{currentSession\} \{\.\.\.extra\} \/>/, "extension output is untouched inside the chip");
   assert.match(body, /closest\?\.\("button, a, input, select, textarea, \[role='button'\]"\)/, "clicks on the item's own control are not intercepted");
   assert.match(body, /querySelector<HTMLElement>\("button, a, \[role='button'\]"\)\?\.click\(\)/, "label / padding clicks hit the button");
   // No label (e.g. a badge-only item) → previous rendering, not an empty frame.

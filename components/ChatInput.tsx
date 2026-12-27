@@ -1590,7 +1590,7 @@ function SheetSection({ label, summary, badge, open, onToggle, children }: {
       >
         <span style={{ flexShrink: 0, display: "inline-flex", width: 7, height: 7, borderRadius: 99, background: "var(--accent)", opacity: 0.75 }} />
         <span style={{ flexShrink: 0, fontWeight: 600 }}>{label}</span>
-        <span style={{ minWidth: 0, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-muted)", fontSize: 12.5, textAlign: "right" }}>{summary}</span>
+        <span title={typeof summary === "string" ? summary : undefined} style={{ minWidth: 0, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-muted)", fontSize: 12.5, textAlign: "right" }}>{summary}</span>
         {badge}
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--text-dim)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, transform: open ? "rotate(180deg)" : undefined, transition: "transform 0.15s" }}>
           <polyline points="6 9 12 15 18 9" />
@@ -1800,6 +1800,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [infoSheetSections, setInfoSheetSections] = useState<Set<"model" | "thinking" | "permission" | "tools" | "extStatus" | "extWidgets" | "extFooter">>(new Set());
   const [infoSheetBottom, setInfoSheetBottom] = useState(12);
   const [infoSheetMaxHeight, setInfoSheetMaxHeight] = useState(480);
+  const infoSheetBodyRef = useRef<HTMLDivElement>(null);
+  const infoSheetContentRef = useRef<HTMLDivElement>(null);
+  const [infoSheetScrollCue, setInfoSheetScrollCue] = useState({ up: false, down: false });
   const queueImportInputRef = useRef<HTMLInputElement>(null);
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>([]);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
@@ -3390,6 +3393,32 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     setInfoSheetBottom(bottom);
     setInfoSheetMaxHeight(Math.max(220, Math.floor(vh - bottom - 12)));
   }, []);
+  const updateInfoSheetScrollCue = useCallback(() => {
+    const el = infoSheetBodyRef.current;
+    if (!el) return;
+    const up = el.scrollTop > 2;
+    const down = el.scrollTop + el.clientHeight < el.scrollHeight - 2;
+    setInfoSheetScrollCue((prev) => (prev.up === up && prev.down === down ? prev : { up, down }));
+  }, []);
+  // Re-check the scroll fades after mount, content-height changes and viewport
+  // changes while the sheet is open (event-driven, no polling).
+  useEffect(() => {
+    if (!infoSheetOpen) return;
+    const body = infoSheetBodyRef.current;
+    if (!body) return;
+    const update = () => updateInfoSheetScrollCue();
+    update();
+    const raf = requestAnimationFrame(update);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    ro?.observe(body);
+    if (infoSheetContentRef.current) ro?.observe(infoSheetContentRef.current);
+    window.addEventListener("resize", update);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [infoSheetOpen, updateInfoSheetScrollCue]);
   // While the sheet is open, keep re-anchoring on viewport changes (event-driven
   // — no polling): keyboard retract/raise, mobile browser toolbar show/hide.
   useEffect(() => {
@@ -6881,6 +6910,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               aria-modal="true"
               aria-label={t("chat.plusPanel")}
               data-input-overlay="1"
+              className="info-sheet"
               style={{
                 position: "fixed",
                 left: 8,
@@ -6892,11 +6922,13 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 borderRadius: 14,
                 boxShadow: "0 -8px 30px rgba(0,0,0,0.22)",
                 maxHeight: infoSheetMaxHeight,
-                overflowY: "auto",
+                display: "flex",
+                flexDirection: "column",
+                overflow: "hidden",
                 overscrollBehavior: "contain",
               }}
             >
-              <div style={{ position: "sticky", top: 0, zIndex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: "9px 12px 3px", background: "var(--bg-panel)", borderBottom: "1px solid color-mix(in srgb, var(--border) 40%, transparent)" }}>
+              <div className="info-sheet-header" style={{ position: "relative", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: "9px 12px 3px", background: "var(--bg-panel)", borderBottom: "1px solid color-mix(in srgb, var(--border) 40%, transparent)" }}>
                 <span style={{ width: 36, height: 4, borderRadius: 2, background: "var(--border)" }} />
                 <button
                   type="button"
@@ -6907,6 +6939,14 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   ✕
                 </button>
               </div>
+              <div className="info-sheet-body-wrap" style={{ position: "relative", flex: "1 1 auto", minHeight: 0, display: "flex" }}>
+                <div
+                  ref={infoSheetBodyRef}
+                  className="info-sheet-body"
+                  onScroll={updateInfoSheetScrollCue}
+                  style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overflowX: "hidden", overscrollBehavior: "contain", WebkitOverflowScrolling: "touch" }}
+                >
+                  <div ref={infoSheetContentRef}>
               {/* Model: the same ModelSelector as desktop (v4 7th review — the
                   sheet's hand-rolled list was retired; the user asked for the same
                   component instead of a custom one).
@@ -7127,11 +7167,13 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               {extensionWidgets.length > 0 && (
                 <SheetSection
                   label={t("chat.sheetExtWidgets")}
-                  summary={String(extensionWidgets.length)}
+                  summary={extensionWidgets.length === 1
+                    ? `${extensionWidgets[0].key} · ${t(extensionWidgets[0].lines.length === 1 ? "chat.extensionWidgetLine" : "chat.extensionWidgetLines", { count: extensionWidgets[0].lines.length })}`
+                    : String(extensionWidgets.length)}
                   open={infoSheetSections.has("extWidgets")}
                   onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); if (n.has("extWidgets")) n.delete("extWidgets"); else n.add("extWidgets"); return n; })}
                 >
-                  <ExtensionWidgets widgets={extensionWidgets} />
+                  <ExtensionWidgets variant="sheet" widgets={extensionWidgets} />
                 </SheetSection>
               )}
               {/* Extension footer (upstream #2036): the desktop shelf draws it under the composer;
@@ -7148,6 +7190,11 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   </pre>
                 </SheetSection>
               )}
+                  </div>
+                </div>
+                <div className={`info-sheet-fade info-sheet-fade-top${infoSheetScrollCue.up ? " is-visible" : ""}`} aria-hidden="true" />
+                <div className={`info-sheet-fade info-sheet-fade-bottom${infoSheetScrollCue.down ? " is-visible" : ""}`} aria-hidden="true" />
+              </div>
               {/* v4 bottom action area: a 4-column equal-width icon-over-label
                   grid (WeChat "+" panel feel) — the core entries (camera / files /
                   commands, short labels: a phone sheet has no room for "Attach
@@ -7156,9 +7203,10 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   rendered `labeled`, so an extension entry declaring a short
                   meta.label gets the same cell frame instead of a bare icon
                   button; equal columns keep every row aligned no matter how many
-                  entries register. Sticky: if the rows above overflow the sheet,
-                  the grid stays pinned at the bottom. */}
-              <div style={{ position: "sticky", bottom: 0, zIndex: 1, background: "var(--bg-panel)", display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", alignItems: "stretch", gap: 8, padding: "12px 14px 14px", borderTop: "1px solid color-mix(in srgb, var(--border) 60%, transparent)" }}>
+                  entries register. Pinned as a flex-column footer outside the
+                  scroll body (never overlaps content); compressed height leaves
+                  more room for the scroll area. */}
+              <div className="info-sheet-actions" style={{ flexShrink: 0, background: "var(--bg-panel)", display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", alignItems: "stretch", gap: 6, padding: "8px 14px", borderTop: "1px solid color-mix(in srgb, var(--border) 60%, transparent)" }}>
                 <button
                   type="button"
                   onClick={() => { setInfoSheetOpen(false); requestAnimationFrame(() => cameraInputRef.current?.click()); }}

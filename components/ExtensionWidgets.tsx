@@ -72,7 +72,7 @@ export function getNextExpandedWidgetKey(
  * `children` (the status line) joins the triggers in one row, so the whole row
  * scrolls sideways together; the expanded panel stays above it, out of the scroll.
  */
-export function ExtensionWidgets({ widgets, children }: { widgets: ExtensionWidgetItem[]; children?: ReactNode }) {
+export function ExtensionWidgets({ widgets, children, variant = "shelf" }: { widgets: ExtensionWidgetItem[]; children?: ReactNode; variant?: "shelf" | "sheet" }) {
   const { t } = useI18n();
   const idPrefix = useId();
   const previousContentsRef = useRef<Map<string, string[]> | null>(null);
@@ -141,6 +141,65 @@ export function ExtensionWidgets({ widgets, children }: { widgets: ExtensionWidg
   }, []);
 
   if (widgets.length === 0) return null;
+
+  // Mobile InfoSheet cards: every widget is visible at once with its full key and
+  // line count; the sheet's scroll body owns the scrolling (no nested scroll or
+  // hidden 108px trigger row). Desktop keeps the shelf variant below unchanged.
+  if (variant === "sheet") {
+    return (
+      <div className="extension-widget-sheet-cards">
+        {widgets.map((widget) => {
+          const updating = updatingWidgetKeys.has(widget.key);
+          const lineCountLabel = t(
+            widget.lines.length === 1 ? "chat.extensionWidgetLine" : "chat.extensionWidgetLines",
+            { count: widget.lines.length },
+          );
+          const placementLabel = t(
+            widget.placement === "belowEditor"
+              ? "chat.extensionWidgetBelow"
+              : "chat.extensionWidgetAbove",
+          );
+          return (
+            <section
+              key={widget.key}
+              className="extension-widget-sheet-card"
+              aria-label={`${placementLabel}: ${widget.key}, ${lineCountLabel}`}
+            >
+              <div className={`extension-widget-sheet-head${updating ? " is-updating" : ""}`}>
+                <span className="extension-widget-update-pulse" aria-hidden="true" />
+                <span className="extension-widget-placement" aria-hidden="true">
+                  <svg
+                    className="extension-widget-placement-icon"
+                    viewBox="0 0 8 6"
+                    width="8"
+                    height="6"
+                    data-direction={widget.placement === "belowEditor" ? "down" : "up"}
+                    focusable="false"
+                  >
+                    <path
+                      d={widget.placement === "belowEditor"
+                        ? "M0 0h8L4 6z"
+                        : "M4 0l4 6H0z"}
+                    />
+                  </svg>
+                </span>
+                <span className="extension-widget-sheet-key" title={widget.key}>{widget.key}</span>
+                <span className="extension-widget-sheet-meta">{lineCountLabel}</span>
+              </div>
+              {widget.lines.length > 0 && (
+                <div className="extension-widget-content">
+                  <TerminalFrame
+                    lines={formatExtensionWidgetContent(widget.lines).split("\n")}
+                    minFontSize={11}
+                  />
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    );
+  }
 
   const expandedWidget = widgets.find((widget) => (
     widget.key === expandedWidgetKey

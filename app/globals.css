@@ -1437,6 +1437,166 @@ button.extension-widget-trigger:focus-visible {
   white-space: pre-wrap;
 }
 
+/* Mobile InfoSheet action chips: one uniform 24px icon box so extension controls
+   that render a 28-36px button do not clip the chip label in the compact 44px
+   sheet cell. */
+.sheet-chip-icon {
+  display: inline-flex;
+  flex: 0 0 24px;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+}
+
+.sheet-chip-icon > *,
+.sheet-chip-icon button,
+.sheet-chip-icon span {
+  max-width: 24px;
+  max-height: 24px;
+}
+
+/* Mobile InfoSheet extension widget cards (ExtensionWidgets variant="sheet"):
+   full widget key + line count in a header above a framed terminal, all cards
+   visible inside the sheet's own scroll body (no nested scroll). */
+.extension-widget-sheet-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.extension-widget-sheet-card {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.extension-widget-sheet-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 10px;
+  overflow: hidden;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  background: color-mix(in srgb, var(--bg-panel) 60%, var(--bg));
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.extension-widget-sheet-head .extension-widget-placement,
+.extension-widget-sheet-head .extension-widget-update-pulse {
+  z-index: 1;
+}
+
+.extension-widget-sheet-key {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.extension-widget-sheet-meta {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.extension-widget-sheet-head.is-updating .extension-widget-update-pulse {
+  opacity: 1;
+}
+
+.extension-widget-sheet-head.is-updating .extension-widget-update-pulse::before {
+  animation: extension-widget-update-pulse 900ms ease-in-out 1;
+}
+
+.extension-widget-sheet-card .extension-widget-content {
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+  line-height: inherit;
+  white-space: normal;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .extension-widget-sheet-head.is-updating .extension-widget-update-pulse::before {
+    animation: none;
+    opacity: 0.12;
+  }
+}
+
+/* Mobile InfoSheet (ChatInput): fixed header + independently scrolling body +
+   fixed compact action area. The fades light up only while more content exists
+   above/below, driven by scroll and ResizeObserver in ChatInput. */
+.info-sheet-body {
+  scrollbar-gutter: stable;
+}
+
+.info-sheet-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.info-sheet-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.info-sheet-body::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background-color: color-mix(in srgb, var(--text-dim) 55%, transparent);
+}
+
+.info-sheet-body::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--text-dim) 78%, transparent);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .info-sheet-body {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text-dim) 55%, transparent) transparent;
+  }
+}
+
+.info-sheet-fade {
+  position: absolute;
+  left: 0;
+  right: 6px;
+  z-index: 2;
+  height: 22px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease-out;
+}
+
+.info-sheet-fade-top {
+  top: 0;
+  background: linear-gradient(to bottom, var(--bg-panel), transparent);
+}
+
+.info-sheet-fade-bottom {
+  bottom: 0;
+  background: linear-gradient(to top, var(--bg-panel), transparent);
+}
+
+.info-sheet-fade.is-visible {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .info-sheet-fade {
+    transition: none;
+  }
+}
+
 /* A custom footer or header is a terminal component's lines: columns stay aligned, a line
    wider than the page scrolls sideways. */
 .extension-footer,

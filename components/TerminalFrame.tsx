@@ -27,6 +27,11 @@ function monoFamily(): string {
 
 const MAX_FONT_PX = 13;
 const MIN_FONT_PX = 9;
+
+/** Clamp a font size to the allowed range (the default range is the frame's own). */
+export function clampTerminalFontSize(fontSize: number, minFontSize = MIN_FONT_PX, maxFontSize = MAX_FONT_PX): number {
+  return Math.max(minFontSize, Math.min(maxFontSize, fontSize));
+}
 /** The panel's own width rule (`min(920px, 100%)`) minus the overlay's 20px a side. */
 const PANEL_MAX_WIDTH = 920;
 const OVERLAY_PADDING = 40;
@@ -76,8 +81,15 @@ function availableWidth(host: HTMLElement | null): number {
  * what was rendered: `report()` takes the rendered row box and shrinks the font by the
  * ratio it overshoots, which converges in one pass and is exact.
  */
-function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<HTMLElement | null>, remeasure: () => void) {
-  const [fontSize, setFontSize] = useState(MAX_FONT_PX);
+function useCellMetrics(
+  columns: number,
+  rows: number,
+  hostRef: React.RefObject<HTMLElement | null>,
+  remeasure: () => void,
+  minFontSize = MIN_FONT_PX,
+  maxFontSize = MAX_FONT_PX,
+) {
+  const [fontSize, setFontSize] = useState(maxFontSize);
   const [box, setBox] = useState({ height: 0 });
   const corrections = useRef(0);
   const measure = useRef<{ cell: number } | null>(null);
@@ -93,7 +105,7 @@ function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<
       measure.current = { cell };
       corrections.current = 0;
       const fitted = availableWidth(hostRef.current) / (columns * cell);
-      setFontSize(Math.max(MIN_FONT_PX, Math.min(MAX_FONT_PX, Math.floor(fitted * 10) / 10)));
+      setFontSize(clampTerminalFontSize(Math.floor(fitted * 10) / 10, minFontSize, maxFontSize));
       // The rows' box changes with the width even when the font did not; measure again.
       remeasure();
     };
@@ -107,7 +119,7 @@ function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<
       observer.disconnect();
       window.removeEventListener("resize", fit);
     };
-  }, [columns, hostRef, remeasure]);
+  }, [columns, hostRef, remeasure, minFontSize, maxFontSize]);
 
   /** Called after a frame was written: the rendered row box is the truth about this font. */
   const report = useCallback((renderedWidth: number, renderedHeight: number) => {
@@ -115,7 +127,7 @@ function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<
     if (renderedWidth > available + 1 && corrections.current < 3) {
       corrections.current += 1;
       setFontSize((current) => {
-        const next = Math.max(MIN_FONT_PX, Math.floor(current * (available / renderedWidth) * 10) / 10);
+        const next = clampTerminalFontSize(Math.floor(current * (available / renderedWidth) * 10) / 10, minFontSize, maxFontSize);
         return next < current ? next : current;
       });
       return;
@@ -127,7 +139,7 @@ function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<
       const height = Math.ceil(Math.max(renderedHeight, 1)) + FRAME_PADDING_Y + 2;
       return previous.height === height ? previous : { ...previous, height };
     });
-  }, [hostRef]);
+  }, [hostRef, minFontSize, maxFontSize]);
 
   return { fontSize, box, report };
 }
@@ -183,6 +195,8 @@ export function TerminalFrame({
   onData,
   onFocusChange,
   focusRef,
+  minFontSize = MIN_FONT_PX,
+  maxFontSize = MAX_FONT_PX,
 }: {
   /** The extension's frame, with pi's own cursor markers already dropped. */
   lines: readonly string[];
@@ -191,6 +205,10 @@ export function TerminalFrame({
   onFocusChange?: (focused: boolean) => void;
   /** Filled with this frame's `focus()`, for the panel's mount effect and click handler. */
   focusRef?: React.MutableRefObject<(() => void) | null>;
+  /** Smallest font the frame may shrink to (defaults to the frame's own 9px). */
+  minFontSize?: number;
+  /** Largest font the frame may grow to (defaults to the frame's own 13px). */
+  maxFontSize?: number;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   /** Measure what xterm laid out on the next frame (after it applied font/frame changes). */
@@ -204,7 +222,7 @@ export function TerminalFrame({
   const foreground = terminalColors?.foreground;
   const columns = Math.max(1, ...lines.map((line) => columnsOf(plainText(line))));
   const rows = Math.max(1, lines.length);
-  const { fontSize, box, report } = useCellMetrics(columns, rows, hostRef, () => measureSoon.current());
+  const { fontSize, box, report } = useCellMetrics(columns, rows, hostRef, () => measureSoon.current(), minFontSize, maxFontSize);
 
   // One terminal for the life of this request: frames are rewritten in place, which keeps
   // the cursor block and the selection from jumping on every redraw.

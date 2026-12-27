@@ -1835,8 +1835,8 @@ function useLabeledRowSettled(slot: ExtSlotName, labeled: boolean | undefined): 
  *  in the same frame, so the whole grid reads as one uniform icon-over-label panel
  *  (4 equal columns, WeChat-style; ragged variable-width pills wrapped unevenly). */
 export const SHEET_ACTION_CHIP_STYLE: CSSProperties = {
-  display: "inline-flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4,
-  height: 58, padding: "0 2px", minWidth: 0, maxWidth: "100%", overflow: "hidden",
+  display: "inline-flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3,
+  height: 44, padding: "0 2px", minWidth: 0, maxWidth: "100%", overflow: "hidden",
   background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 9,
   color: "var(--text)", fontSize: 11, fontWeight: 600,
   whiteSpace: "nowrap", cursor: "pointer",
@@ -1867,10 +1867,12 @@ function ExtComposerChip({ item, currentSession, extra }: {
       }}
       style={SHEET_ACTION_CHIP_STYLE}
     >
-      {hasExtRender(item)
-        ? <item.render currentSession={currentSession} {...extra} />
-        : <ExtComposerIconButton item={item} />}
-      <span style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
+      <span className="sheet-chip-icon">
+        {hasExtRender(item)
+          ? <item.render currentSession={currentSession} {...extra} />
+          : <ExtComposerIconButton item={item} />}
+      </span>
+      <span style={{ flexShrink: 0, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
     </span>
   );
 }
