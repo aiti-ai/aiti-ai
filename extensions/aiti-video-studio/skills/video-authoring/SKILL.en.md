@@ -14,6 +14,27 @@ speech duration automatically, and ffmpeg mixes audio, burns subtitles and appli
 effects. AI (you) only participates at authoring time; at runtime there are exactly two
 explicit AI touch points: the `ai-decide` decision point and `ai-fix` self-repair.
 
+## Product and design (aiti-video-studio)
+
+- **Design philosophy**: the script is the source (one `scene.json` holds flow, narration,
+  overlays, annotations, effects, camera, transitions, subtitles and music — reviewable,
+  diffable, versionable); AI at authoring time, zero AI at runtime (only `ai-decide` /
+  `ai-fix`); voice first (TTS synthesized before recording, pacing follows the voice); the
+  real page is the single source of truth (`guard` / `expect` assertions); `surface: "film"`
+  renders each frame as a pure function of `t`; decode-level verification after every compose.
+- **Feature highlights**: `jpeg-stitch` frame capture, 13 built-in overlay blocks + annotations
+  and legends, spotlight/focus-ring/confetti, zoompan camera moves and transitions, pacing
+  presets, multilingual narration (`narrationI18n`), `pronounce` polyphone fix, ducked music +
+  EBU R128, burned subtitles / soft track / sidecars, 9:16 / 1:1 / GIF, clip extraction, the
+  `pi-web vs` CLI for the whole pipeline, AI asset generation (`ai-gen-*`).
+- **Examples and finished videos (every video ships its full source)**: the 11 videos on
+  [video.aiti.pw](https://video.aiti.pw/) keep their `scene.json`, target page/assets and
+  `out/final.mp4` in [aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos); start with
+  [feature-tour-showcase](https://video.aiti.pw/feature-tour-showcase/),
+  [e02-gomoku](https://video.aiti.pw/e02-gomoku/) and
+  [code2video-threejs](https://video.aiti.pw/code2video-threejs/). Full overview:
+  [README.md](./README.md).
+
 ## Quick workflow (in order)
 
 1. **Clarify the demo**: the flow, target URL, login state (storageState), the UI to

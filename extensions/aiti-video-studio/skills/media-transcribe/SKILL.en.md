@@ -1,5 +1,10 @@
 # media-transcribe · External audio/video transcription
 
+> **Examples**: every page on [video.aiti.pw](https://video.aiti.pw/) ships sidecar subtitles
+> (`subtitles.zh-CN.vtt` / `.srt`) as a reference for the artifact layout; sources and finished
+> videos live in [aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos).
+> Overview: [README.md](./README.md).
+
 ## When to use (required)
 
 - The user message references an audio/video attachment (`@.pi-attachments/xxx.mp3|wav|m4a|mp4|mov|webm|…`)

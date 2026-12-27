@@ -9,6 +9,12 @@ Applies when the user asks to "open the panel", "create/edit steps in the UI",
 "upload assets", "click record", "check artifacts", or when a human must confirm or
 act in the panel. For pure generation / bulk scene.json edits prefer `video-authoring`.
 
+> **Examples and finished videos**: all 11 videos on [video.aiti.pw](https://video.aiti.pw/) are
+> made with Video Studio and keep their full `scene.json` and source assets
+> ([aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos)); see
+> [feature-tour-showcase](https://video.aiti.pw/feature-tour-showcase/) for the panel walkthrough.
+> Overview: [README.md](./README.md).
+
 ## 1. Open the panel
 
 The panel is a pi-web pages floating panel (`data-ext-float="1"`), not a standalone site.

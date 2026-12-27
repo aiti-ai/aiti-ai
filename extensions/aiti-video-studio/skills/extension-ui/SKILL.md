@@ -16,6 +16,11 @@ summary.en: "Operate the aiti-video-studio panel in the browser: projects/worksp
 适用：用户要求“打开面板”“在界面里新建工程/改步骤/上传素材/点录制/看产物”，
 或需要人在面板里确认/操作。纯生成/批量改写 scene.json 时优先用 `video-authoring`。
 
+> **成品示例与完整源代码**：[video.aiti.pw](https://video.aiti.pw/) 的 11 支视频都由 Video Studio
+> 制作并保留完整 `scene.json` 与源素材（[aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos)）；
+> 先看 [feature-tour-showcase](https://video.aiti.pw/feature-tour-showcase/)（面板全流程）。
+> 说明见 [README.zh-CN.md](./README.zh-CN.md)。
+
 ## 1. 打开面板
 
 面板是 pi-web 的 pages 浮动面板（`data-ext-float="1"`），不是独立站点。

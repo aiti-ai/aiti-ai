@@ -18,6 +18,24 @@ summary.en: "Entry point for aiti-video-studio: workflow, minimal scene, discipl
 旁白先合成（时长已知）再录制，画面按语音时长自动停留，ffmpeg 统一混音、烧字幕、加特效。
 AI（你）只在创作期参与；运行期只有两个显式 AI 介入点：`ai-decide` 决策点与 `ai-fix` 自愈。
 
+## 产品与设计（aiti-video-studio）
+
+- **设计思想**：脚本即源码（一份 `scene.json` = 流程 + 旁白 + 覆盖层 + 打标 + 特效 + 运镜 +
+  转场 + 字幕 + 配乐，可 review/diff/版本化）；创作期用 AI、运行期零 AI（仅 `ai-decide` /
+  `ai-fix`）；语音先行（先 TTS 再按语音时长回放）；真实页面为唯一真源（`guard`/`expect` 断言）；
+  `surface: "film"` 每帧是 `t` 的纯函数；导出后自动解码级验收。
+- **功能亮点**：`jpeg-stitch` 逐帧捕获、13 个内置覆盖层块 + 标注/图例、spotlight/focus-ring/
+  confetti、zoompan 运镜与转场、pacing 预设、多语言旁白（`narrationI18n`）、多音字
+  `pronounce`、配乐自动避让 + EBU R128、烧字幕/软轨/旁车、9:16/1:1/GIF、clip 切片、`pi-web vs`
+  全流水线 CLI、AI 素材生成（`ai-gen-*`）。
+- **示例与成品（每支视频都附带完整源代码）**：[video.aiti.pw](https://video.aiti.pw/) 的 11 支
+  成品视频把 `scene.json`、目标页/素材与成片 `out/final.mp4` 都放在
+  [aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos)；先看
+  [feature-tour-showcase](https://video.aiti.pw/feature-tour-showcase/)、
+  [e02-gomoku](https://video.aiti.pw/e02-gomoku/)、
+  [code2video-threejs](https://video.aiti.pw/code2video-threejs/)。完整说明见
+  [README.zh-CN.md](./README.zh-CN.md)。
+
 ## 快速工作流（按序执行）
 
 1. **明确演示内容**：流程、目标 URL、登录态（storageState）、要强调的 UI 与卖点。

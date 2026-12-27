@@ -9,6 +9,10 @@ summary.en: "Use video_transcribe to turn any audio/video file (especially chat 
 
 # media-transcribe · 外部音视频转写
 
+> **示例**：[video.aiti.pw](https://video.aiti.pw/) 每个视频页都提供旁车字幕（`subtitles.zh-CN.vtt` /
+> `.srt`），可作为产物格式对照；源素材与成片在
+> [aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos)。说明见 [README.zh-CN.md](./README.zh-CN.md)。
+
 ## 何时用（必须）
 
 - 用户消息引用了音频/视频附件（`@.pi-attachments/xxx.mp3|wav|m4a|mp4|mov|webm|…`）并希望你看内容/总结/翻译。
