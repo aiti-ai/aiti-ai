@@ -2267,9 +2267,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     probeInitialLiveness: true,
     onLeaseReply: (reply) => leaseCorrectionsRef.current(reply),
     onLeaseActivity: () => { leaseIdleSinceRef.current = null; },
-    // Fork: a dropped stream reconnecting reads what it missed through the
-    // `connected` frame handler, so no second session read here.
-    readMissedOnResume: false,
   });
   readAgainRef.current = readAgain;
 
