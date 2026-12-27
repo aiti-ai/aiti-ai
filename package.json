@@ -22,6 +22,9 @@
   },
   "files": [
     "bin",
+    "skills",
+    "!skills/*/node_modules",
+    "!skills/*/node_modules/**",
     "extensions",
     "!extensions/*/node_modules",
     "!extensions/*/node_modules/**",

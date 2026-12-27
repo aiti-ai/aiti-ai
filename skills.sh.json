@@ -1,4 +1,16 @@
 {
   "$schema": "https://skills.sh/schemas/skills.sh.schema.json",
-  "paths": ["./extensions/aiti-video-studio/skills"]
+  "paths": ["./extensions/aiti-video-studio/skills"],
+  "groupings": [
+    {
+      "title": "Video Studio",
+      "description": "Author scene.json demo scripts, record demo videos, operate the Video Studio panel and transcribe media.",
+      "skills": ["video-authoring", "extension-ui", "media-transcribe"]
+    },
+    {
+      "title": "Slides & speech",
+      "description": "Build HTML presentations exported to PPTX and prepare Chinese copy for TTS narration.",
+      "skills": ["ppt-deck", "chinese-tts-spoken-text"]
+    }
+  ]
 }

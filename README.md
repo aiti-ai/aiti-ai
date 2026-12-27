@@ -168,6 +168,28 @@ Works with the agents you already use, and **any ACP agent**.
   <kbd>+ any ACP agent</kbd>
 </p>
 
+## Agent skills
+
+The repo ships agent skills for the [skills.sh](https://skills.sh) ecosystem, usable by Claude Code, Cursor, Codex, pi and other agents:
+
+```bash
+# Install from the GitHub repository (interactive picker)
+npx skills add aiti-ai/aiti-ai
+
+# Pick skills and agents explicitly
+npx skills add aiti-ai/aiti-ai --skill ppt-deck -a claude-code
+```
+
+| Skill | Purpose |
+|---|---|
+| `ppt-deck` | Author a 16:9 HTML slide deck and export it to editable or image PPTX |
+| `chinese-tts-spoken-text` | Rewrite Chinese copy into TTS-friendly spoken text (polyphone disambiguation) |
+| `video-authoring` | Author `scene.json` demo scripts and record deterministic demo videos |
+| `extension-ui` | Operate the aiti-video-studio panel in the browser |
+| `media-transcribe` | Transcribe audio/video into timestamped text and `srt`/`vtt` sidecars |
+
+The npm package ships the standalone skills under `skills/`, so after `npm install @aiti-ai/pi-web` you can also run `npx skills sync`. Requires Node.js 22.20+ for the `skills` CLI.
+
 ## Install
 
 **npm / npx** (Node.js ≥ 22.19.0)

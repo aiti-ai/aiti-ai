@@ -167,6 +167,28 @@ AI 或人改坏配置：有 diff 可看，一键回滚。系统本身崩了，�
   <kbd>+ 任意 ACP agent</kbd>
 </p>
 
+## Agent skills
+
+仓库内置 agent skills（[skills.sh](https://skills.sh) 生态），可被 Claude Code、Cursor、Codex、pi 等 agent 直接使用：
+
+```bash
+# 从 GitHub 仓库安装（交互选择技能与 agent）
+npx skills add aiti-ai/aiti-ai
+
+# 指定技能与 agent
+npx skills add aiti-ai/aiti-ai --skill ppt-deck -a claude-code
+```
+
+| Skill | 用途 / Purpose |
+|---|---|
+| `ppt-deck` | 用 HTML 编写 16:9 演示文稿，导出可编辑或图片版 PPTX / Author an HTML deck and export PPTX |
+| `chinese-tts-spoken-text` | 中文文案转 TTS/朗读友好的口播文本（多音字消歧） / TTS-friendly Chinese copy |
+| `video-authoring` | 编写 `scene.json` 演示脚本并录制确定性的演示视频 / Author scenes and record demo videos |
+| `extension-ui` | 在浏览器中操作 aiti-video-studio 面板 / Operate the Video Studio panel |
+| `media-transcribe` | 把音视频转写为带时间戳的文本与 `srt`/`vtt` 旁车文件 / Transcribe audio and video |
+
+npm 包也携带 `skills/` 下的独立技能，作为依赖安装 `@aiti-ai/pi-web` 后可运行 `npx skills sync` 同步。需要 `skills` CLI 支持的 Node.js 22.20+。
+
 ## 安装
 
 **npm / npx**（Node.js ≥ 22.19.0）
