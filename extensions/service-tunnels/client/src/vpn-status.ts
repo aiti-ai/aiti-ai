@@ -160,4 +160,4 @@ export async function openCmdTerminal(sessionId: string, title?: string): Promis
   return false;
 }
 
-export { fixCommandsFromText, pickFixCommand } from "./vpn-fix";
+export { fixCommandsFromText, pickFixCommand, openExternalUrl } from "./vpn-fix";

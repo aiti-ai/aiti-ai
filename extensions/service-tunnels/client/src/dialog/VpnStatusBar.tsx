@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import { Alert, Badge, btnStyle, Icon, StatusDot, toneColor } from "../ui-kit";
-import { easytierStatusMeta, tailscaleStatusMeta, useVpnStatus, vpnAction, fixCommandsFromText, openCmdTerminal, pickFixCommand } from "../vpn-status";
+import { easytierStatusMeta, tailscaleStatusMeta, useVpnStatus, vpnAction, fixCommandsFromText, openCmdTerminal, openExternalUrl, pickFixCommand } from "../vpn-status";
 
 export function VpnStatusBar({ t, onManage }: {
   t: (key: string, params?: Record<string, string>) => string;
@@ -134,7 +134,7 @@ export function VpnStatusBar({ t, onManage }: {
       {msg && (
         <Alert tone={msg.tone} style={{ marginTop: 6 }}>
           {msg.text}
-          {msg.link && <a href={msg.link} target="_blank" rel="noreferrer" style={{ marginLeft: 6, color: "var(--accent)", textDecoration: "underline" }}>{t("vpn.action.openLogin")}</a>}
+          {msg.link && <a href={msg.link} target="_blank" rel="noreferrer" onClick={(e) => openExternalUrl(e, msg.link)} style={{ marginLeft: 6, color: "var(--accent)", textDecoration: "underline" }}>{t("vpn.action.openLogin")}</a>}
           {msgFixes.length > 0 && (
             <button type="button" style={{ ...btnStyle("primary", true), marginLeft: 8 }} disabled={busy !== null} onClick={() => void runFix(msgFixes)} title={pickFixCommand(msgFixes) || undefined}>
               {busy === "ts-fix" ? "…" : t("vpn.action.runFix")}

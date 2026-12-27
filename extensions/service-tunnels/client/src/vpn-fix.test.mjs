@@ -43,6 +43,18 @@ test("pickFixCommand prefers the one-time --operator grant", () => {
   assert.equal(mod.pickFixCommand([]), null);
 });
 
+test("openExternalUrl opens links in a new window (webviews ignore target=_blank)", () => {
+  const calls = [];
+  let prevented = 0;
+  mod.openExternalUrl({ preventDefault: () => { prevented++; } }, "https://login.tailscale.com/a/x", (u, t, f) => calls.push([u, t, f]));
+  assert.equal(prevented, 1);
+  assert.deepEqual(calls, [["https://login.tailscale.com/a/x", "_blank", "noopener,noreferrer"]]);
+  // empty url: no-op, default action untouched
+  mod.openExternalUrl({ preventDefault: () => { prevented++; } }, "", (u) => calls.push(u));
+  assert.equal(prevented, 1);
+  assert.equal(calls.length, 1);
+});
+
 test("i18n: VPN fix keys exist in both en and zh-CN tables", () => {
   const i18n = readFileSync(new URL("../../server/i18n.ts", import.meta.url), "utf8");
   for (const key of ["vpn.action.runFix", "vpn.fix.terminalTitle", "vpn.fix.started", "vpn.fix.noTerminal"]) {

@@ -10,7 +10,7 @@ import {
 import { ConfirmDialog, providerDisplayLabel } from "./shared";
 import {
   easytierStatusMeta, tailscaleStatusMeta, useVpnStatus, vpnAction,
-  fixCommandsFromText, openCmdTerminal, pickFixCommand,
+  fixCommandsFromText, openCmdTerminal, openExternalUrl, pickFixCommand,
   type TailscaleServeRule,
 } from "../vpn-status";
 
@@ -196,7 +196,7 @@ export function VpnProvidersCard({ t, onChanged, providers, authMetas }: {
           <Alert tone={msg.tone === "ok" ? "ok" : msg.tone === "warn" ? "warn" : msg.tone === "danger" ? "danger" : "neutral"}>
             {msg.text}
             {msg.link && (
-              <a href={msg.link} target="_blank" rel="noreferrer" style={{ marginLeft: 8, color: "var(--accent)", textDecoration: "underline", wordBreak: "break-all" }}>
+              <a href={msg.link} target="_blank" rel="noreferrer" onClick={(e) => openExternalUrl(e, msg.link)} style={{ marginLeft: 8, color: "var(--accent)", textDecoration: "underline", wordBreak: "break-all" }}>
                 {t("vpn.action.openLogin")}
               </a>
             )}
@@ -250,7 +250,7 @@ export function VpnProvidersCard({ t, onChanged, providers, authMetas }: {
           {ts?.authUrl && (
             <Alert tone="warn" style={{ marginTop: 8 }}>
               {t("vpn.tailscale.waitingLogin")}{" "}
-              <a href={ts.authUrl} target="_blank" rel="noreferrer" style={{ color: "var(--accent)", wordBreak: "break-all" }}>{t("vpn.action.openLogin")}</a>
+              <a href={ts.authUrl} target="_blank" rel="noreferrer" onClick={(e) => openExternalUrl(e, ts.authUrl)} style={{ color: "var(--accent)", wordBreak: "break-all" }}>{t("vpn.action.openLogin")}</a>
             </Alert>
           )}
           {ts && ts.health.length > 0 && (
