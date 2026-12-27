@@ -2,7 +2,7 @@
  * VPN providers card (SelfTab / Service management): Tailscale & EasyTier
  * status, login, Serve/Funnel rules and tunnel lifecycle actions.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { apiUrl } from "../host-shim";
 import {
   Alert, Badge, btnStyle, Card, Icon, inputStyle, monoText, SectionLabel, selectStyle, StatusDot, toneColor,
@@ -40,6 +40,10 @@ export function VpnProvidersCard({ t, onChanged, providers, authMetas }: {
   const tsMeta = tailscaleStatusMeta(ts);
   const etMeta = easytierStatusMeta(et);
   const tsConnected = !!ts?.connected;
+
+  useEffect(() => {
+    if (tsConnected) setMsg((m) => (m && m.tone === "warn" ? null : m));
+  }, [tsConnected]);
 
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
@@ -167,7 +171,7 @@ export function VpnProvidersCard({ t, onChanged, providers, authMetas }: {
             <button type="button" style={{ ...btn("secondary"), marginLeft: 8 }} onClick={() => reload(false)}>{t("vpn.action.retry")}</button>
           </Alert>
         )}
-        {msg && (
+        {msg && !(msg.tone === "warn" && ts?.authUrl) && (
           <Alert tone={msg.tone === "ok" ? "ok" : msg.tone === "warn" ? "warn" : msg.tone === "danger" ? "danger" : "neutral"}>
             {msg.text}
             {msg.link && (

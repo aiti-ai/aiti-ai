@@ -2,7 +2,7 @@
  * Compact VPN status strip for the Ports tab: Tailscale / EasyTier status and
  * quick actions (sign in, install core, refresh, jump to Service management).
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Badge, btnStyle, Icon, StatusDot, toneColor } from "../ui-kit";
 import { easytierStatusMeta, tailscaleStatusMeta, useVpnStatus, vpnAction } from "../vpn-status";
 
@@ -18,6 +18,10 @@ export function VpnStatusBar({ t, onManage }: {
   const tsMeta = tailscaleStatusMeta(ts);
   const etMeta = easytierStatusMeta(et);
   const etRunning = (et?.tunnels ?? []).filter((x) => x.running).length;
+
+  useEffect(() => {
+    if (ts?.connected) setMsg((m) => (m && m.tone === "warn" ? null : m));
+  }, [ts?.connected]);
 
   const signIn = async () => {
     setBusy("ts-login"); setMsg(null);
@@ -56,7 +60,7 @@ export function VpnStatusBar({ t, onManage }: {
           <Icon name="shield" size={12} /> {t("vpn.title")}
         </span>
         <span style={{ flex: 1, height: 1, background: "var(--border)", opacity: 0.8 }} />
-        <button type="button" style={btnStyle("ghost", true)} disabled={loading || busy !== null} onClick={() => reload(false)} title={t("vpn.refresh")} aria-label={t("vpn.refresh")}>
+        <button type="button" style={btnStyle("ghost", true)} disabled={loading || busy !== null} onClick={() => { setMsg(null); reload(false); }} title={t("vpn.refresh")} aria-label={t("vpn.refresh")}>
           <Icon name="refresh" size={12} />
         </button>
         {onManage && (
