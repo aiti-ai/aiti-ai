@@ -65,6 +65,15 @@ function tunnelTools(toolStatus: unknown): { available: boolean; names: string[]
   return { available: names.length > 0, names };
 }
 
+/** EasyTier core availability: cached/binary on this machine, or on-demand
+ *  downloads allowed (the provider resolves the tool when it starts). */
+function easytierAvailable(toolStatus: unknown, allowDownload: boolean): boolean {
+  const list = Array.isArray(toolStatus) ? toolStatus as Array<{ name?: string; source?: unknown }> : [];
+  const entry = list.find((t) => t?.name === "easytier");
+  if (!entry) return false;
+  return (entry.source ?? null) !== null || allowDownload;
+}
+
 /** 部署域名（剔 IP 字面量后；getBaseDomains 已剔，这里再兜一层）。 */
 function baseDomains(): string[] {
   return getBaseDomains().filter((d) => {
@@ -101,7 +110,7 @@ interface RecoCandidate {
 export async function handleSelfRecoApi(
   req: Request,
   ctx: ExtApiContextLike,
-  helpers?: { toolStatus?: () => unknown },
+  helpers?: { toolStatus?: () => unknown; allowDownload?: () => boolean },
 ): Promise<Response | null> {
   const p = ctx.path || [];
   if (p[0] !== "self-reco") return null;
@@ -151,7 +160,8 @@ export async function handleSelfRecoApi(
   //  labeled). tunnelOptions lists every usable tool (trycloudflare.com is
   //  occasionally unreachable → user can switch to ngrok/frpc); the tunnel
   //  field remains the default recommendation (cloudflared first).
-  const tools = tunnelTools(helpers?.toolStatus?.());
+  const toolList = helpers?.toolStatus?.();
+  const tools = tunnelTools(toolList);
   if (tools.available) {
     const existing = liveChannels.find((u) => u.tunnel);
     candidates.push({
@@ -166,6 +176,24 @@ export async function handleSelfRecoApi(
       badges: ["password-only", "any-network", "third-party", "url-changes", "rate-limit"],
       reason: null,
     });
+  }
+
+  // ②b easytier —— phone access over a private EasyTier network (no public URL;
+  // portal auth at the local gateway, one-scan sign-in when a one_factor portal
+  // user without 2FA is available). No account needed; requires EasyTier core.
+  const easAvailable = easytierAvailable(toolList, helpers?.allowDownload?.() !== false);
+  if (easAvailable) {
+    candidates.push({
+      id: "easytier",
+      available: true,
+      mode: "tunnel",
+      auth: "portal",
+      tunnel: "easytier",
+      badges: ["password-only", "any-network", "easytier"],
+      reason: null,
+    });
+  } else {
+    candidates.push({ id: "easytier", available: false, reason: "no-easytier-tool" });
   }
 
   // ③ lan —— 局域网直连（唯一无认证候选；只在清单出现，永不推荐）
@@ -245,7 +273,7 @@ export async function handleSelfRecoApi(
     self: {
       exposing: self.exposing,
       unauthenticated: self.unauthenticated,
-      channels: liveChannels.map((u) => ({ url: u.url, labelKey: u.labelKey ?? null, tunnel: u.tunnel ?? null, exposeName: u.exposeName ?? null, noAuth: u.noAuth ?? false })),
+      channels: liveChannels.map((u) => ({ url: u.url, labelKey: u.labelKey ?? null, tunnel: u.tunnel ?? null, exposeName: u.exposeName ?? null, noAuth: u.noAuth ?? false, phoneAccess: u.phoneAccess ?? null })),
     },
   });
 }

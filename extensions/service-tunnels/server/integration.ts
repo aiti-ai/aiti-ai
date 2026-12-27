@@ -427,7 +427,7 @@ export async function exposeSelf(opts: SelfExposeOptions = {}) {
   //                  （binding 覆盖写 + 记录覆盖写），不短路
   // 关键：不同模式请求（已有 tunnel 再点 proxy / 已有 proxy 再点 tunnel）
   // 绝不静默吞掉——否则 UI 表现为“点了没反应、无任何错误”。
-  const existingTunnel = st.exposes().find((e) => e.site === "pi-web" && e.port === port && e.running && !!e.url);
+  const existingTunnel = st.exposes().find((e) => e.site === "pi-web" && e.port === port && e.running && (!!e.url || !!e.phoneAccess));
   if (wantsTunnel && existingTunnel) return existingTunnel;
   // 所有模式都注册 labeled 绑定(label "pi-web"):pi-web 是 basePath 应用,
   // labeled vhost 走 pipe 保留完整路径(裸 open vhost 会 strip /dev → 404),
@@ -658,7 +658,7 @@ export function getSelfExposeState() {
 
 /** Every address pi-web's UI is reachable at (loopback / LAN / vhost / tunnel).
  *  noAuth=true → 该入口的无认证（auth-none / tcp）暴露，前端行内标红提示。 */
-export function getSelfAccessUrls(): Array<{ label: string; labelKey?: string; labelParams?: Record<string, string>; url: string; gated?: boolean; authEntry?: boolean; tunnel?: string; exposeName?: string; noAuth?: boolean }> {
+export function getSelfAccessUrls(): Array<{ label: string; labelKey?: string; labelParams?: Record<string, string>; url: string; gated?: boolean; authEntry?: boolean; tunnel?: string; exposeName?: string; noAuth?: boolean; phoneAccess?: import("service-tunnels").PhoneAccessInfo }> {
   const st = getServiceTunnels();
   const port = getPiWebPort();
   const base = (process.env.PI_WEB_BASE_PATH ?? "").replace(/\/+$/, "");
@@ -667,7 +667,7 @@ export function getSelfAccessUrls(): Array<{ label: string; labelKey?: string; l
   // 直连门禁影响(authEntry=true,关闭期间仍可访问)。
   const allowLocal = getAllowLocal();
   // labelKey = 稳定翻译 id(前端按 locale 翻译;label 为中文回退)
-  const out: Array<{ label: string; labelKey?: string; labelParams?: Record<string, string>; url: string; gated?: boolean; authEntry?: boolean; tunnel?: string; exposeName?: string; noAuth?: boolean }> = [];
+  const out: Array<{ label: string; labelKey?: string; labelParams?: Record<string, string>; url: string; gated?: boolean; authEntry?: boolean; tunnel?: string; exposeName?: string; noAuth?: boolean; phoneAccess?: import("service-tunnels").PhoneAccessInfo }> = [];
   out.push({ label: "本机（回环）", labelKey: "services.selfUrl.loopback", url: `http://127.0.0.1:${port}${base}`, gated: !allowLocal });
   for (const [name, addrs] of Object.entries(networkInterfaces())) {
     for (const a of addrs ?? []) {
@@ -685,6 +685,19 @@ export function getSelfAccessUrls(): Array<{ label: string; labelKey?: string; l
     if (!e.running) continue;
     // 无认证（auth-none / tcp）入口 → noAuth=true，行内标红（与 Ports 页活动列表一致）
     const noAuth = !e.provider;
+    // EasyTier phone-access provider: no public URL; the local setup page is
+    // the entry and the phone opens phoneUrl after EasyTier forwards it.
+    if (e.phoneAccess) {
+      out.push({
+        label: "手机接入（EasyTier）",
+        labelKey: "services.selfUrl.phoneAccess",
+        url: e.phoneAccess.phoneUrl,
+        authEntry: true,
+        ...(e.name?.startsWith("expose-self-") ? { tunnel: e.name } : { exposeName: e.name }),
+        noAuth,
+        phoneAccess: e.phoneAccess,
+      });
+    }
     // baseUrl 已由库拼接部署前缀(0.3.13+,见 expose.proxyExpose withDeploy);
     // exposeName 让客户端加载即知该 vhost 的停止目标
     if (e.localUrl) out.push({ label: "服务虚拟主机（本机）", labelKey: "services.selfUrl.vhostLocal", url: e.localUrl, authEntry: true, exposeName: e.name, noAuth });

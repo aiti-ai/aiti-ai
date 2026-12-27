@@ -30,7 +30,7 @@ function mockSt(overrides = {}) {
       ],
     },
     tools: {
-      allowDownload: () => false,
+      allowDownload: () => overrides.allowDownload ?? false,
       list: () => { toolsListCalls += 1; return overrides.tools ?? []; },
     },
     portmap: { probe: async () => overrides.portmap ?? { supported: false, reason: "no-upnp" } },
@@ -170,4 +170,50 @@ test("⑧ 响应无敏感字段（密码/模板向量/隧道 token 不出现）"
   assert.ok(!raw.includes("super-secret-token"));
   const d = JSON.parse(raw);
   assert.equal(d.hasUsers, true);
+});
+
+test("⑨ easytier 候选：已安装或允许下载时可用；phoneAccess 通道透传", async () => {
+  globalThis.__piServiceTunnels = mockSt({ tools: [{ name: "easytier", source: "/x/easytier" }] });
+  let d = await getJson(await handleApi(new Request("http://x/s"), makeCtx(["self-reco"])));
+  const eas = d.candidates.find((c) => c.id === "easytier");
+  assert.equal(eas?.available, true);
+  assert.equal(eas?.tunnel, "easytier");
+  assert.equal(eas?.auth, "portal");
+  assert.ok(eas?.badges.includes("easytier"));
+
+  resetToolStatusCache();
+  globalThis.__piServiceTunnels = mockSt({ tools: [], allowDownload: false });
+  d = await getJson(await handleApi(new Request("http://x/s"), makeCtx(["self-reco"])));
+  const missing = d.candidates.find((c) => c.id === "easytier");
+  assert.equal(missing?.available, false);
+  assert.equal(missing?.reason, "no-easytier-tool");
+
+  resetToolStatusCache();
+  globalThis.__piServiceTunnels = mockSt({ tools: [{ name: "easytier", source: null }], allowDownload: true });
+  d = await getJson(await handleApi(new Request("http://x/s"), makeCtx(["self-reco"])));
+  assert.equal(d.candidates.find((c) => c.id === "easytier")?.available, true);
+
+  resetToolStatusCache();
+  const phoneAccess = {
+    setupUrl: "http://127.0.0.1:9/token/",
+    phoneUrl: "http://127.0.0.1:4180",
+    phonePort: 4180,
+    gatePort: 24567,
+    user: "alice",
+    pairing: true,
+    nodes: ["tcp://node.example:11010"],
+  };
+  globalThis.__piServiceTunnels = mockSt({
+    tools: [{ name: "easytier", source: "/x/easytier" }],
+    exposes: () => [{
+      name: "expose-self-3000", port: 3000, site: "pi-web", provider: "portal",
+      running: true, url: null, tunnelType: "easytier", label: "pi-web", phoneAccess,
+    }],
+    bindings: () => [{ port: 3000, label: "pi-web", provider: "portal" }],
+  });
+  d = await getJson(await handleApi(new Request("http://x/s"), makeCtx(["self-reco"])));
+  const ch = d.self.channels.find((c) => c.phoneAccess);
+  assert.ok(ch, "phoneAccess channel listed");
+  assert.equal(ch.phoneAccess.setupUrl, phoneAccess.setupUrl);
+  assert.equal(ch.url, phoneAccess.phoneUrl);
 });

@@ -469,16 +469,16 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
               // allowlocal=false 时,局域网直连入口被门禁拒绝 → 标灰不可打开
               const gated = !allowLocal && u.gated === true;
               return (
-                <div key={u.url} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, opacity: gated ? 0.45 : 1 }}>
+                <div key={u.phoneAccess ? `phone:${u.phoneAccess.setupUrl}` : u.url} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, opacity: gated ? 0.45 : 1 }}>
                   <span style={{ flexShrink: 0, color: "var(--text-dim)", width: 110 }}>{u.labelKey ? t(u.labelKey, u.labelParams) : u.label}</span>
                   {u.noAuth && <NoAuthBadge t={t} />}
-                  <button onClick={() => { if (!gated) openOrDetail(u); }}
-                    title={gated ? t("services.selfGatedHint") : u.url}
+                  <button onClick={() => { if (gated) return; if (u.phoneAccess) openInNewTab(u.phoneAccess.setupUrl); else openOrDetail(u); }}
+                    title={gated ? t("services.selfGatedHint") : (u.phoneAccess ? u.phoneAccess.setupUrl : u.url)}
                     disabled={gated}
                     style={{ flex: 1, textAlign: "left", padding: "3px 6px", background: "none", border: "1px solid var(--border)", borderRadius: 5, color: gated ? "var(--text-dim)" : "var(--accent)", cursor: gated ? "not-allowed" : "pointer", fontFamily: "var(--font-mono)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textDecoration: gated ? "line-through" : "none" }}>
-                    {u.url}
+                    {u.phoneAccess ? t("mobile.phoneAccessOpenSetup") : u.url}
                   </button>
-                  <button onClick={() => copy(`self-${u.url}`, u.url)} style={{ ...btn, padding: "3px 8px", flexShrink: 0 }}>
+                  <button onClick={() => copy(`self-${u.url}`, u.phoneAccess ? u.phoneAccess.setupUrl : u.url)} style={{ ...btn, padding: "3px 8px", flexShrink: 0 }}>
                     {copiedKey === `self-${u.url}` ? "✓" : t("services.copy")}
                   </button>
                   {u.tunnel && (
@@ -527,17 +527,18 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
             <div style={{ fontSize: 11, fontWeight: 600, color: self?.unauthenticated ? "var(--danger, #f87171)" : "#16a34a", marginBottom: 5 }}>{t("services.selfExposeUrls")}</div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               {exposeUrls.map((u) => (
-                <div key={u.url} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, fontSize: 11 }}>
+                <div key={u.phoneAccess ? `phone:${u.phoneAccess.setupUrl}` : u.url} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, fontSize: 11 }}>
                   <span style={{ flexShrink: 0, color: "var(--text-dim)", width: 96 }}>{u.labelKey ? t(u.labelKey, u.labelParams) : u.label}</span>
                   {u.noAuth && <NoAuthBadge t={t} />}
-                  <button onClick={() => openOrDetail(u)} title={u.url}
+                  <button onClick={() => { if (u.phoneAccess) openInNewTab(u.phoneAccess.setupUrl); else openOrDetail(u); }}
+                    title={u.phoneAccess ? u.phoneAccess.setupUrl : u.url}
                     style={{ flex: 1, textAlign: "left", padding: "3px 6px", background: "none", border: "1px solid var(--border)", borderRadius: 5, color: "var(--accent)", cursor: "pointer", fontFamily: "var(--font-mono)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {u.url}
+                    {u.phoneAccess ? t("mobile.phoneAccessOpenSetup") : u.url}
                   </button>
-                  <button onClick={() => copy(`self-expose-${u.url}`, u.url)} style={{ ...btn, padding: "3px 8px", flexShrink: 0 }}>
+                  <button onClick={() => copy(`self-expose-${u.url}`, u.phoneAccess ? u.phoneAccess.setupUrl : u.url)} style={{ ...btn, padding: "3px 8px", flexShrink: 0 }}>
                     {copiedKey === `self-expose-${u.url}` ? "✓" : t("services.copy")}
                   </button>
-                  <MiniQr url={u.url} />
+                  {!u.phoneAccess && <MiniQr url={u.url} />}
                   {vhostStopName(u) && (
                     <button onClick={() => onStopExpose(vhostStopName(u)!)} disabled={busy} title={t("services.selfStopVhostHint")}
                       style={{ ...btn, padding: "3px 8px", flexShrink: 0, color: "var(--danger, #f87171)" }}>

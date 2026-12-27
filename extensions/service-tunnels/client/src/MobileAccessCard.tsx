@@ -14,7 +14,7 @@ import { useI18n, apiUrl, showToast } from "./host-shim";
 import { usePresent } from "@aiti-ai/ext-shared/ext-float-dock";
 import { qrDataUrl, downloadQrPng } from "./qr";
 import { FaceCaptureModal } from "./face-capture";
-import { MOBILE_KEY, REMEMBER_KEY, tierParams, confirmNeeded, pickCandidate, pickTunnelTool, resolveReadyUrl, upgradeToPageProto, faceSelectable, schemeKey, appendQuery, launchUrlSafe, exposeToUrls, loadSourceMemory, saveSourceMemory, pageReachability, type Source, type MobileLaunch, type Reco, type RecoCandidate } from "./mobile-logic";
+import { MOBILE_KEY, REMEMBER_KEY, tierParams, confirmNeeded, pickCandidate, pickTunnelTool, resolveReadyUrl, upgradeToPageProto, faceSelectable, schemeKey, appendQuery, launchUrlSafe, exposeToUrls, loadSourceMemory, saveSourceMemory, pageReachability, type Source, type MobileLaunch, type Reco, type RecoCandidate, type PhoneAccessInfo } from "./mobile-logic";
 import { NoAuthBadge } from "./dialog/shared";
 import { BotChannelsColumn } from "./bot-channels";
 
@@ -97,6 +97,7 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
   const [view, setView] = useState<View>("loading");
   const [candidate, setCandidate] = useState<RecoCandidate | null>(null);
   const [readyUrl, setReadyUrl] = useState<string | null>(null);
+  const [phoneAccess, setPhoneAccess] = useState<PhoneAccessInfo | null>(null);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [tier, setTier] = useState<Tier>("password");
@@ -189,7 +190,18 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
   const applyReco = useCallback((d: Reco, deepToast?: string) => {
     recoRef.current = d;
     setReco(d);
-    const chans = (d.self?.channels ?? []).filter((c) => !c.noAuth && c.url);
+    const live = (d.self?.channels ?? []).filter((c) => !c.noAuth);
+    const phoneCh = live.find((c) => c.phoneAccess);
+    if (phoneCh?.phoneAccess) {
+      setPhoneAccess(phoneCh.phoneAccess);
+      setReadyUrl(null);
+      setCandidate(null);
+      setView("ready");
+      if (deepToast) showToast(deepToast);
+      return;
+    }
+    setPhoneAccess(null);
+    const chans = live.filter((c) => c.url);
     if (chans.length > 1) { setView("pick"); return; }
     if (chans.length === 1) {
       setReadyUrl(upgradeToPageProto(chans[0].url, pageHttps()));
@@ -236,7 +248,7 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
   // self-source QR URL: ready channel + https upgrade. Note: launch.query is
   // scoped to the PAGE source only (v2 semantics) — the entry wizard's QR must
   // stay parameter-free.
-  const selfQrUrl = view === "ready" && readyUrl ? upgradeToPageProto(readyUrl, pageHttps()) : null;
+  const selfQrUrl = view === "ready" && readyUrl && !phoneAccess ? upgradeToPageProto(readyUrl, pageHttps()) : null;
 
   const remember = (id: string) => {
     try { localStorage.setItem(REMEMBER_KEY, JSON.stringify({ id, tier, tunnel: tunnelTool ?? undefined })); } catch { /* ignore */ }
@@ -258,11 +270,13 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
           mode: c.mode ?? "proxy",
           provider: c.auth === "none" ? "none" : (c.auth ?? "portal"),
           policy: params.policy,
-          ...(c.id === "tunnel" ? { tunnel: pickTunnelTool(c, tunnelTool) } : {}),
+          ...(c.id === "tunnel" ? { tunnel: pickTunnelTool(c, tunnelTool) } : c.id === "easytier" ? { tunnel: "easytier" } : {}),
           ...(params.providerParams ? { providerParams: params.providerParams } : {}),
         };
         const d = await post("self-expose", body);
         if (d.error) { setError(String(d.error)); return; }
+        const directPhone = (d.result as { phoneAccess?: PhoneAccessInfo } | undefined)?.phoneAccess;
+        if (directPhone) setPhoneAccess(directPhone);
       }
       remember(c.id);
       load(false);
@@ -319,6 +333,8 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
     try {
       const d = await post("self-stop", {});
       if (d.error) { setError(String(d.error)); return; }
+      setPhoneAccess(null);
+      setReadyUrl(null);
       try { localStorage.removeItem(REMEMBER_KEY); } catch { /* ignore */ }
       load();
     } catch (e) {
@@ -538,6 +554,29 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
             </div>
           )}
 
+          {/* EasyTier phone access: local setup page entry (no public URL QR) */}
+          {view === "ready" && phoneAccess && (
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", paddingTop: 4, gap: 6 }}>
+              <div style={{ fontWeight: 600 }}>{t("mobile.phoneAccessReady")}</div>
+              <div style={{ color: "var(--text-muted)", fontSize: 11, textAlign: "center" }}>{t("mobile.phoneAccessReadyHint")}</div>
+              {phoneAccess.user && <div style={{ fontSize: 11 }}>{t("mobile.phoneAccessUser").replace("{user}", phoneAccess.user)}</div>}
+              <div style={{ color: phoneAccess.pairing && phoneAccess.user ? "var(--text-muted)" : "var(--danger, #f87171)", fontSize: 11, textAlign: "center" }}>
+                {phoneAccess.pairing && phoneAccess.user ? t("mobile.phoneAccessScanHint") : t("mobile.phoneAccessNoPairing")}
+              </div>
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: 11, wordBreak: "break-all", textAlign: "center" }}>{phoneAccess.phoneUrl}</div>
+              <div style={{ ...row, flexWrap: "wrap", justifyContent: "center" }}>
+                <button type="button" style={{ ...btn, background: "var(--accent)", borderColor: "var(--accent)", color: "#fff" }}
+                  onClick={() => window.open(phoneAccess.setupUrl, "_blank", "noopener")}>{t("mobile.phoneAccessOpenSetup")}</button>
+                <button type="button" style={btn} onClick={() => { setPhoneAccess(null); setView("list"); load(true); }}>{t("mobile.switchScheme")}</button>
+              </div>
+              <div style={{ ...row, flexWrap: "wrap", justifyContent: "center", borderTop: "1px solid var(--border)", paddingTop: 8, width: "100%" }}>
+                <button type="button" style={btn} disabled={busy} onClick={stop}>{t("mobile.stop")}</button>
+                <button type="button" style={btn} onClick={onOpenPorts}>{t("mobile.openPorts")}</button>
+                <button type="button" style={btn} onClick={onOpenSelf} title={t("mobile.fullSettingsTitle")}>{t("mobile.fullSettings")}</button>
+              </div>
+            </div>
+          )}
+
           {/* S3 ready: big QR (parametrized launch.query appended in selfQrUrl) */}
           {view === "ready" && selfQrUrl && (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", paddingTop: 4 }}>
@@ -558,9 +597,14 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
           {view === "pick" && (
             <div>
               <div style={{ color: "var(--text-muted)" }}>{t("mobile.pickChannel")}</div>
-              {(reco?.self?.channels ?? []).filter((c) => !c.noAuth && c.url).map((c) => (
-                <button key={c.url} type="button" style={{ ...btn, ...row, width: "100%", justifyContent: "flex-start", textAlign: "left" }} onClick={() => { setReadyUrl(c.url ?? null); setView("ready"); }}>
-                  {c.url}
+              {(reco?.self?.channels ?? []).filter((c) => !c.noAuth && (c.url || c.phoneAccess)).map((c) => (
+                <button key={c.phoneAccess ? `phone:${c.phoneAccess.setupUrl}` : c.url} type="button" style={{ ...btn, ...row, width: "100%", justifyContent: "flex-start", textAlign: "left" }}
+                  onClick={() => {
+                    if (c.phoneAccess) { setPhoneAccess(c.phoneAccess); setReadyUrl(null); }
+                    else { setPhoneAccess(null); setReadyUrl(c.url ?? null); }
+                    setView("ready");
+                  }}>
+                  {c.phoneAccess ? `${t("services.selfUrl.phoneAccess")} · ${c.phoneAccess.phoneUrl}` : c.url}
                 </button>
               ))}
             </div>

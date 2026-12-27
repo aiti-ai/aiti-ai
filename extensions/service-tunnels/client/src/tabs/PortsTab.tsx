@@ -614,7 +614,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   const [tunnelParams, setTunnelParams] = useState<Record<string, string>>({});
   const [providerParams, setProviderParams] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ url?: string | null; loginUrl?: string; localUrl?: string; baseUrl?: string; domainUrl?: string; altUrls?: string[] } | null>(null);
+  const [result, setResult] = useState<{ url?: string | null; loginUrl?: string; localUrl?: string; baseUrl?: string; domainUrl?: string; altUrls?: string[]; phoneAccess?: import("../mobile-logic").PhoneAccessInfo } | null>(null);
   const [error, setError] = useState<string | null>(null);
   // auth=none / tcp 裸隧道(无网关认证)→ 公开前需要泄露风险确认
   const [confirmNone, setConfirmNone] = useState(false);
@@ -971,12 +971,12 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
       }),
     })
       .then((r) => r.json())
-      .then((d: { url?: string | null; loginUrl?: string; localUrl?: string; baseUrl?: string; domainUrl?: string; altUrls?: string[]; error?: string }) => {
+      .then((d: { url?: string | null; loginUrl?: string; localUrl?: string; baseUrl?: string; domainUrl?: string; altUrls?: string[]; phoneAccess?: import("../mobile-logic").PhoneAccessInfo; error?: string }) => {
         if (d.error) {
           setError(d.error);
           setResult(null);
         } else {
-          setResult({ url: d.url ?? null, loginUrl: d.loginUrl, localUrl: d.localUrl, baseUrl: d.baseUrl, domainUrl: d.domainUrl, altUrls: d.altUrls });
+          setResult({ url: d.url ?? null, loginUrl: d.loginUrl, localUrl: d.localUrl, baseUrl: d.baseUrl, domainUrl: d.domainUrl, altUrls: d.altUrls, phoneAccess: d.phoneAccess });
           // 服务端已把本次选项记为「上次使用」——本地时间同步（下拉显示用）
           setLastUsedAt(Date.now());
           setPresetId("__last__");
@@ -1580,9 +1580,20 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
           </button>
         )}
       </div>
-      {result && (result.url || result.localUrl || result.baseUrl || result.domainUrl || (result.altUrls ?? []).length > 0) && (
+      {result && (result.phoneAccess || result.url || result.localUrl || result.baseUrl || result.domainUrl || (result.altUrls ?? []).length > 0) && (
         <div style={card}>
           <div style={cardTitle}>{t("services.exposeResult")}</div>
+          {result.phoneAccess && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 6, fontSize: 11 }}>
+              <div style={{ fontWeight: 600 }}>{t("mobile.phoneAccessReady")}</div>
+              <div style={{ color: "var(--text-muted)" }}>{t("mobile.phoneAccessReadyHint")}</div>
+              {result.phoneAccess.user && <div>{t("mobile.phoneAccessUser").replace("{user}", result.phoneAccess.user)}</div>}
+              <div style={{ fontFamily: "var(--font-mono)", wordBreak: "break-all" }}>{result.phoneAccess.phoneUrl}</div>
+              <button onClick={() => openInNewTab(result.phoneAccess!.setupUrl)} style={{ ...smallBtn, alignSelf: "flex-start" }}>
+                {t("mobile.phoneAccessOpenSetup")}
+              </button>
+            </div>
+          )}
           {(() => {
             const withToken = (raw: string): string => {
               if (!urlToken || /[?&]tk=/.test(raw)) return raw;

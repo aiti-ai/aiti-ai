@@ -235,7 +235,10 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
 
   // ---- M3 分域路由：新功能域优先（self-reco / extras / ddns / doctor）----
   // self-reco 依赖 tools 探测缓存（同源 cachedToolStatus，5min TTL）——经 helpers 传入避免环导
-  const selfReco = await handleSelfRecoApi(req, ctx, { toolStatus: () => cachedToolStatus(getServiceTunnels()).toolStatus });
+  const selfReco = await handleSelfRecoApi(req, ctx, {
+    toolStatus: () => cachedToolStatus(getServiceTunnels()).toolStatus,
+    allowDownload: () => cachedToolStatus(getServiceTunnels()).allowDownload,
+  });
   if (selfReco) return selfReco;
   for (const domain of [handleLoginApi, handleExtrasApi, handleDdnsApi, handleDoctorApi]) {
     const viaDomain = await domain(req, ctx);

@@ -57,6 +57,7 @@ export interface ExposeInfo {
   params?: Record<string, string> | null;
   /** Upstream request override (Host/header/path rewrite + response fixes). */
   upstream?: UpstreamRequestOverride | null;
+  phoneAccess?: PhoneAccessInfo | null;
 }
 
 /** Mirror of the library's upstream override shape (client bundle is built
@@ -95,6 +96,17 @@ export interface SiteInfo {
   hosts: string[];
 }
 
+export interface PhoneAccessInfo {
+  setupUrl: string;
+  phoneUrl: string;
+  phonePort: number;
+  gatePort: number;
+  user: string | null;
+  pairing: boolean;
+  nodes: string[];
+  networkId?: string;
+}
+
 export interface SelfState {
   exposing: boolean;
   /** 任一 running 自暴露通道未挂 provider（auth-none / tcp）→ 无认证暴露。 */
@@ -110,7 +122,7 @@ export interface SelfState {
   auth: string | null;
   tunnel: string | null;
   config: Record<string, unknown> | null;
-  urls: Array<{ label: string; labelKey?: string; labelParams?: Record<string, string>; url: string; gated?: boolean; authEntry?: boolean; tunnel?: string; exposeName?: string; noAuth?: boolean }>;
+  urls: Array<{ label: string; labelKey?: string; labelParams?: Record<string, string>; url: string; gated?: boolean; authEntry?: boolean; tunnel?: string; exposeName?: string; noAuth?: boolean; phoneAccess?: PhoneAccessInfo | null }>;
 }
 
 export function formatAddrForUrl(addr: string): string {

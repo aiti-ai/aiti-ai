@@ -123,13 +123,24 @@ export interface RecoCandidate {
   reason?: string | null;
 }
 
+export interface PhoneAccessInfo {
+  setupUrl: string;
+  phoneUrl: string;
+  phonePort: number;
+  gatePort: number;
+  user: string | null;
+  pairing: boolean;
+  nodes: string[];
+  networkId?: string;
+}
+
 export interface Reco {
   port: number;
   candidates: RecoCandidate[];
   /** Candidates absent on this machine (unsafe card reasons); [] when everything is present. */
   absent?: RecoCandidate[];
   hasUsers: boolean;
-  self: { exposing: boolean; unauthenticated?: boolean; channels: Array<{ url: string | null; noAuth?: boolean; tunnel?: string | null; exposeName?: string | null }> };
+  self: { exposing: boolean; unauthenticated?: boolean; channels: Array<{ url: string | null; noAuth?: boolean; tunnel?: string | null; exposeName?: string | null; phoneAccess?: PhoneAccessInfo | null }> };
 }
 
 /** 登录方式档位 → 暴露参数（方案 §3.4；Q1 已定：按 https 能力自动定默认档）。 */
