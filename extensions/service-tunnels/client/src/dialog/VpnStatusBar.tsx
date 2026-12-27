@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import { Alert, Badge, btnStyle, Icon, StatusDot, toneColor } from "../ui-kit";
-import { easytierStatusMeta, tailscaleStatusMeta, useVpnStatus, vpnAction } from "../vpn-status";
+import { easytierStatusMeta, tailscaleStatusMeta, useVpnStatus, vpnAction, fixCommandsFromText, openCmdTerminal, pickFixCommand } from "../vpn-status";
 
 export function VpnStatusBar({ t, onManage }: {
   t: (key: string, params?: Record<string, string>) => string;
@@ -18,10 +18,26 @@ export function VpnStatusBar({ t, onManage }: {
   const tsMeta = tailscaleStatusMeta(ts);
   const etMeta = easytierStatusMeta(et);
   const etRunning = (et?.tunnels ?? []).filter((x) => x.running).length;
+  const msgFixes = msg ? fixCommandsFromText(msg.text) : [];
 
   useEffect(() => {
     if (ts?.connected) setMsg((m) => (m && m.tone === "warn" ? null : m));
   }, [ts?.connected]);
+
+  const runFix = async (commands: string[]) => {
+    const command = pickFixCommand(commands);
+    if (!command) return;
+    setBusy("ts-fix"); setMsg(null);
+    try {
+      const res = await vpnAction("tailscale-fix", { command });
+      const sessionId = typeof res.sessionId === "string" ? res.sessionId : "";
+      if (!sessionId) throw new Error("terminal session was not created");
+      const opened = await openCmdTerminal(sessionId, t("vpn.fix.terminalTitle"));
+      setMsg({ tone: "warn", text: opened ? t("vpn.fix.started") : `${t("vpn.fix.noTerminal")}: ${command}` });
+    } catch (e) {
+      setMsg({ tone: "danger", text: `${t("vpn.actionFailed")}: ${e instanceof Error ? e.message : String(e)}` });
+    } finally { setBusy(null); }
+  };
 
   const signIn = async () => {
     setBusy("ts-login"); setMsg(null);
@@ -119,6 +135,11 @@ export function VpnStatusBar({ t, onManage }: {
         <Alert tone={msg.tone} style={{ marginTop: 6 }}>
           {msg.text}
           {msg.link && <a href={msg.link} target="_blank" rel="noreferrer" style={{ marginLeft: 6, color: "var(--accent)", textDecoration: "underline" }}>{t("vpn.action.openLogin")}</a>}
+          {msgFixes.length > 0 && (
+            <button type="button" style={{ ...btnStyle("primary", true), marginLeft: 8 }} disabled={busy !== null} onClick={() => void runFix(msgFixes)} title={pickFixCommand(msgFixes) || undefined}>
+              {busy === "ts-fix" ? "…" : t("vpn.action.runFix")}
+            </button>
+          )}
         </Alert>
       )}
     </div>

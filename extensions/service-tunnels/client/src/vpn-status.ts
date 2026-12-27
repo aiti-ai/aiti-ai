@@ -3,7 +3,7 @@
  * Event-driven refresh only (mount / focus / visibility / online / explicit).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiUrl } from "./host-shim";
+import { apiUrl, ensureMaterialized, extSvc } from "./host-shim";
 import type { Tone } from "./ui-kit";
 
 export interface TailscaleServeRule {
@@ -144,3 +144,20 @@ export function useVpnStatus(opts?: { enabled?: boolean }) {
   }, [enabled, reload]);
   return { status, loading, error, reload, setError };
 }
+
+/** Open the aiti-cmd terminal UI on a backend-created session (materializes the lazy provider first). */
+export async function openCmdTerminal(sessionId: string, title?: string): Promise<boolean> {
+  type Open = (id: string, title?: string) => void;
+  let svc = extSvc<Open>("aiti-cmd.open-session");
+  if (typeof svc !== "function") {
+    const pending = ensureMaterialized("aiti-cmd");
+    if (pending) { try { await pending; } catch { /* provider absent */ } }
+    svc = extSvc<Open>("aiti-cmd.open-session");
+  }
+  if (typeof svc === "function") { try { svc(sessionId, title); return true; } catch { /* fall through */ } }
+  const legacy = (window as unknown as { __aitiCmd?: { openSession?: Open } }).__aitiCmd?.openSession;
+  if (typeof legacy === "function") { try { legacy(sessionId, title); return true; } catch { /* fall through */ } }
+  return false;
+}
+
+export { fixCommandsFromText, pickFixCommand } from "./vpn-fix";

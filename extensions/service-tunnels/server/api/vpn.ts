@@ -14,6 +14,9 @@ import {
 } from "../vpn.ts";
 import type { ExtApiContextLike } from "../api.ts";
 
+/** Privileged Tailscale fix commands allowed through (the suggestions the CLI itself prints). */
+const FIX_COMMAND_RE = /^(?:sudo\s+)?tailscale\s+(?:up(?:\s+--timeout=\d+s)?|set\s+--operator=(?:\$USER|[A-Za-z0-9._-]{1,64}))$/;
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -49,6 +52,24 @@ export async function handleVpnApi(
       case "tailscale-up": {
         const res = await startTailscaleLogin(st);
         return json(res);
+      }
+      case "tailscale-fix": {
+        // Privileged permission fix (e.g. `sudo tailscale set --operator=$USER`): run it in a
+        // real PTY terminal session via aiti-cmd so sudo can ask for the password interactively.
+        const want = String(body.command ?? "").trim();
+        const command = want || "sudo tailscale set --operator=$USER";
+        if (!FIX_COMMAND_RE.test(command)) {
+          return json({ error: `unsupported fix command: ${command.slice(0, 120)}` }, 400);
+        }
+        const runner = ctx.services?.get?.("aiti-cmd.runner") as {
+          run?: (opts: { command: string; name?: string; source?: string; sandbox?: string }) => { ok?: boolean; sessionId?: string; error?: string };
+        } | undefined;
+        if (!runner || typeof runner.run !== "function") {
+          return json({ error: "aiti-cmd terminal extension is not available" }, 503);
+        }
+        const r = runner.run({ command, name: "Tailscale fix", source: "service", sandbox: "none" });
+        if (!r?.ok || !r.sessionId) return json({ error: r?.error || "failed to start terminal session" }, 500);
+        return json({ ok: true, sessionId: r.sessionId, command });
       }
       case "tailscale-stop-rule": {
         const httpsPort = Number(body.httpsPort);

@@ -112,6 +112,8 @@ export interface ExtApiContextLike {
   core?: {
     fileAccess?: { allowRoot(root: string): void };
   };
+  /** Host cross-extension service locator (ExtApiContext.services); optional for standalone callers. */
+  services?: { get?: (name: string) => unknown };
 }
 
 /** 库端漏翻修复（原 app/api/service-tunnels/route.ts 同款）。 */

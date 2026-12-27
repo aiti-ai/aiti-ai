@@ -10,6 +10,7 @@ import {
 import { ConfirmDialog, providerDisplayLabel } from "./shared";
 import {
   easytierStatusMeta, tailscaleStatusMeta, useVpnStatus, vpnAction,
+  fixCommandsFromText, openCmdTerminal, pickFixCommand,
   type TailscaleServeRule,
 } from "../vpn-status";
 
@@ -40,6 +41,8 @@ export function VpnProvidersCard({ t, onChanged, providers, authMetas }: {
   const tsMeta = tailscaleStatusMeta(ts);
   const etMeta = easytierStatusMeta(et);
   const tsConnected = !!ts?.connected;
+  const msgFixes = msg ? fixCommandsFromText(msg.text) : [];
+  const tsErrorFixes = ts?.error ? fixCommandsFromText(ts.error) : [];
 
   useEffect(() => {
     if (tsConnected) setMsg((m) => (m && m.tone === "warn" ? null : m));
@@ -53,6 +56,24 @@ export function VpnProvidersCard({ t, onChanged, providers, authMetas }: {
     } catch (e) {
       setMsg({ tone: "danger", text: `${t("vpn.actionFailed")}: ${e instanceof Error ? e.message : String(e)}` });
       reload(true);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const runFix = async (commands: string[]) => {
+    const command = pickFixCommand(commands);
+    if (!command) return;
+    setBusy("ts-fix");
+    setMsg(null);
+    try {
+      const res = await vpnAction("tailscale-fix", { command });
+      const sessionId = typeof res.sessionId === "string" ? res.sessionId : "";
+      if (!sessionId) throw new Error("terminal session was not created");
+      const opened = await openCmdTerminal(sessionId, t("vpn.fix.terminalTitle"));
+      setMsg({ tone: "warn", text: opened ? t("vpn.fix.started") : `${t("vpn.fix.noTerminal")}: ${command}` });
+    } catch (e) {
+      setMsg({ tone: "danger", text: `${t("vpn.actionFailed")}: ${e instanceof Error ? e.message : String(e)}` });
     } finally {
       setBusy(null);
     }
@@ -179,6 +200,11 @@ export function VpnProvidersCard({ t, onChanged, providers, authMetas }: {
                 {t("vpn.action.openLogin")}
               </a>
             )}
+            {msgFixes.length > 0 && (
+              <button type="button" style={{ ...btn("primary"), marginLeft: 8 }} disabled={busy !== null} onClick={() => void runFix(msgFixes)} title={pickFixCommand(msgFixes) || undefined}>
+                {busy === "ts-fix" ? "…" : t("vpn.action.runFix")}
+              </button>
+            )}
           </Alert>
         )}
 
@@ -211,7 +237,16 @@ export function VpnProvidersCard({ t, onChanged, providers, authMetas }: {
             </Alert>
           )}
 
-          {ts?.error && <Alert tone="danger" style={{ marginTop: 8 }}>{ts.error}</Alert>}
+          {ts?.error && (
+            <Alert tone="danger" style={{ marginTop: 8 }}>
+              {ts.error}
+              {tsErrorFixes.length > 0 && (
+                <button type="button" style={{ ...btn("primary"), marginLeft: 8 }} disabled={busy !== null} onClick={() => void runFix(tsErrorFixes)} title={pickFixCommand(tsErrorFixes) || undefined}>
+                  {busy === "ts-fix" ? "…" : t("vpn.action.runFix")}
+                </button>
+              )}
+            </Alert>
+          )}
           {ts?.authUrl && (
             <Alert tone="warn" style={{ marginTop: 8 }}>
               {t("vpn.tailscale.waitingLogin")}{" "}

@@ -231,3 +231,47 @@ test("handleVpnApi: missing tools status + action validation", async () => {
     else globalThis.__piServiceTunnels = prev;
   }
 });
+
+test("handleVpnApi tailscale-fix: runs the privileged fix in an aiti-cmd terminal session", async () => {
+  const prev = globalThis.__piServiceTunnels;
+  globalThis.__piServiceTunnels = {
+    tools: { resolve: () => null, allowDownload: () => false },
+    tunnels: { list: () => [], configs: () => [] },
+  };
+  try {
+    const calls = [];
+    const services = {
+      get: (name) => name === "aiti-cmd.runner"
+        ? { run: (o) => { calls.push(o); return { ok: true, sessionId: "sid-1" }; } }
+        : undefined,
+    };
+    const baseCtx = { method: "POST", path: ["vpn-action"], searchParams: new URLSearchParams(), services };
+    const post = (ctx, body) => handleVpnApi(new Request("http://x/vpn-action", { method: "POST", body: JSON.stringify(body) }), ctx);
+
+    // Default command: the one-time operator grant
+    let res = await post(baseCtx, { action: "tailscale-fix" });
+    assert.equal(res.status, 200);
+    let d = await res.json();
+    assert.equal(d.ok, true);
+    assert.equal(d.sessionId, "sid-1");
+    assert.equal(calls[0].command, "sudo tailscale set --operator=$USER");
+    assert.equal(calls[0].source, "service");
+
+    // Explicit suggestion from the Tailscale CLI output is accepted
+    res = await post(baseCtx, { action: "tailscale-fix", command: "sudo tailscale up --timeout=15s" });
+    assert.equal(res.status, 200);
+    assert.equal(calls[1].command, "sudo tailscale up --timeout=15s");
+
+    // Anything else is rejected before reaching the runner
+    res = await post(baseCtx, { action: "tailscale-fix", command: "sudo rm -rf /" });
+    assert.equal(res.status, 400);
+    assert.equal(calls.length, 2);
+
+    // Missing aiti-cmd runner → 503 (UI falls back to showing the command)
+    res = await post({ method: "POST", path: ["vpn-action"], searchParams: new URLSearchParams() }, { action: "tailscale-fix" });
+    assert.equal(res.status, 503);
+  } finally {
+    if (prev === undefined) delete globalThis.__piServiceTunnels;
+    else globalThis.__piServiceTunnels = prev;
+  }
+});
