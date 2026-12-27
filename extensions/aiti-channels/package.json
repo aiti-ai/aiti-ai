@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-channels",
-  "version": "0.1.27",
+  "version": "0.1.28",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -46,7 +46,7 @@
     "justget": "^0.2.4",
     "yauzl": "^3.4.0"
   },
-  "contentHash": "84654ffa9b4eb7c5",
+  "contentHash": "8fc7bde06146a990",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

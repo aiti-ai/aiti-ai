@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-git-review",
-  "version": "0.2.24",
+  "version": "0.2.25",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -43,7 +43,7 @@
     "@aiti-ai/ext-shared": "^0.1.12"
   },
   "license": "MIT",
-  "contentHash": "f41af65d37b634ea",
+  "contentHash": "ba9aead6c94b33ee",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

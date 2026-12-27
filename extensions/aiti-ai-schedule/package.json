@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-ai-schedule",
-  "version": "0.4.26",
+  "version": "0.4.27",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -31,7 +31,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "fe7d2ec78da149f4",
+  "contentHash": "12936166cceddc98",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

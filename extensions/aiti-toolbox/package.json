@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-toolbox",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -40,7 +40,7 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "69123f3495e21d1f",
+  "contentHash": "5f1e52d28c5e4c1d",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.44"
   }
