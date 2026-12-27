@@ -598,7 +598,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {SCAN_PLATFORMS.map((p) => (
               <button key={p} onClick={() => { resetWiz(); resetToml(); setPlatform(p); setStep(3); }}
-                style={{ ...btnStyle, ...(platform === p ? { background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>
+                style={{ ...btnStyle, ...(platform === p ? { background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" } : {}) }}>
                 {pfName(p)}
               </button>
             ))}
@@ -607,7 +607,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             {PLATFORM_SCHEMAS.filter((p) => !SCAN_PLATFORMS.includes(p.type)).map((p) => (
               <button key={p.type} onClick={() => { resetWiz(); resetToml(); setPlatform(p.type); setFields({}); setStep(3); }}
-                style={{ ...btnStyle, fontSize: 11, ...(platform === p.type ? { background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>
+                style={{ ...btnStyle, fontSize: 11, ...(platform === p.type ? { background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" } : {}) }}>
                 {pfName(p.type)}
               </button>
             ))}

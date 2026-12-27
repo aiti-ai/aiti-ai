@@ -75,7 +75,9 @@ const btnBase: Record<string, string | number> = {
   borderRadius: 8,
   cursor: "pointer",
   background: "var(--bg)",
-  border: "1px solid var(--border)",
+  borderWidth: 1,
+  borderStyle: "solid",
+  borderColor: "var(--border)",
   color: "var(--text)",
   whiteSpace: "nowrap",
 };
@@ -100,7 +102,7 @@ function ActionButton({ action, onResult }: { action: NodeAction; onResult: (r: 
       style={{
         ...btnBase,
         ...(action.primary
-          ? { background: "var(--accent)", border: "1px solid var(--accent)", color: "#fff" }
+          ? { background: "var(--accent)", borderColor: "var(--accent)", color: "#fff" }
           : null),
         opacity: busy ? 0.6 : 1,
       }}
@@ -527,7 +529,7 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
               style={{
                 ...btnBase,
                 background: "var(--bg-hover)",
-                border: "1px solid var(--accent)",
+                borderColor: "var(--accent)",
                 color: "var(--accent)",
                 opacity: installing === node.meta.pkg ? 0.6 : 1,
               }}
@@ -719,7 +721,7 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
                   padding: "5px 12px",
                   fontSize: 12.5,
                   background: tab === entry.id ? "var(--bg-hover)" : "none",
-                  border: "1px solid " + (tab === entry.id ? "var(--border)" : "transparent"),
+                  borderColor: tab === entry.id ? "var(--border)" : "transparent",
                   color: tab === entry.id ? "var(--text)" : "var(--text-muted)",
                   flexShrink: 0,
                 }}

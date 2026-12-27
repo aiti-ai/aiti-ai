@@ -1175,7 +1175,7 @@ function TabChatView() {
   // 方案 §3.5：会话工作台为主视图；活跃会话/IM 广播/消息日志收进第二 tab，替代三段平铺
   const [view, setView] = useState<"chat" | "imlog">("chat");
   const tabBtn = (k: "chat" | "imlog", label: string) => (
-    <button style={{ ...btnStyle, background: view === k ? "rgba(99,102,241,0.12)" : "transparent", color: view === k ? "var(--accent, #4f46e5)" : "var(--text-muted, #6b7280)", borderColor: view === k ? "rgba(99,102,241,0.4)" : C.border }} onClick={() => setView(k)}>{label}</button>
+    <button style={{ ...btnStyle, background: view === k ? "rgba(99,102,241,0.12)" : "transparent", color: view === k ? "var(--accent, #4f46e5)" : "var(--text-muted, #6b7280)", border: view === k ? "1px solid rgba(99,102,241,0.4)" : C.border }} onClick={() => setView(k)}>{label}</button>
   );
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -1223,7 +1223,7 @@ function RawConfigEditor() {
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span style={{ fontSize: 13, fontWeight: 700 }}><Ic size={12} paths={ICON.fileEdit} />{t("config.toml 原文编辑")}</span>
         <span style={{ fontFamily: "var(--font-mono, monospace)", fontSize: 10.5, color: C.muted, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{path}</span>
-        <button style={{ ...btnStyle, ...(dirty ? { color: "var(--accent, #4f46e5)", borderColor: "rgba(99,102,241,0.4)" } : {}) }} disabled={busy || !dirty} onClick={() => void save()}>{t("保存（自动备份）")}</button>
+        <button style={{ ...btnStyle, ...(dirty ? { color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.4)" } : {}) }} disabled={busy || !dirty} onClick={() => void save()}>{t("保存（自动备份）")}</button>
       </div>
       <textarea value={raw} rows={14}
         onChange={(e) => { setRaw(e.target.value); setDirty(true); }}
@@ -1275,7 +1275,7 @@ function TabSystemView() {
       <div style={{ display: "flex", gap: 4 }}>
         {GROUPS.map(([k, label]) => (
           <button key={k} onClick={() => setGroup(k as any)}
-            style={{ ...btnStyle, ...(group === k ? { background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>{label}</button>
+            style={{ ...btnStyle, ...(group === k ? { background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" } : {}) }}>{label}</button>
         ))}
       </div>
       {group === "instance" && (

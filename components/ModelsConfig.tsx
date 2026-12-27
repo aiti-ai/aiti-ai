@@ -246,7 +246,9 @@ const PROVIDER_ENTRY_MESSAGES: Record<ProviderEntryProblem, MessageKey> = {
 const inputStyle = {
   padding: "6px 9px",
   background: "var(--bg-panel)",
-  border: "1px solid var(--border)",
+  borderWidth: 1,
+  borderStyle: "solid",
+  borderColor: "var(--border)",
   borderRadius: 5,
   color: "var(--text)",
   fontSize: 12,

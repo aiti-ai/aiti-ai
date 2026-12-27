@@ -1126,7 +1126,7 @@ export function ReviewApp({ onClose, init, onExitToList }: {
                   <button
                     onClick={(e) => { e.stopPropagation(); toggleRollMark([{ file: f.path, hunkIdx: [] }]); }}
                     title={rolledBack[f.path] ? "已标记回滚（点击取消标记）" : "标记回滚此文件全部变更（仅标记；提交时统一执行）"}
-                    style={{ ...miniBtn, flexShrink: 0, fontSize: 12, ...(rolledBack[f.path] ? { background: "#b45309", borderColor: "#b45309", color: "#fff" } : { color: "#b45309" }) }}
+                    style={{ ...miniBtn, flexShrink: 0, fontSize: 12, ...(rolledBack[f.path] ? { background: "#b45309", color: "#fff" } : { color: "#b45309" }) }}
                   >↩</button>
                 )}
                 {dir && <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0, flexShrink: 999, color: "var(--text-dim,#999)", fontFamily: MONO, fontSize: 10 }}>{dir}</span>}

@@ -163,7 +163,7 @@ const headBtn = (bg: string, color: string): React.CSSProperties => ({
   whiteSpace: "nowrap", flexShrink: 0,
 });
 const inputStyle: React.CSSProperties = {
-  padding: "4px 8px", borderRadius: 6, fontSize: 12.5, border: "1px solid var(--border)",
+  padding: "4px 8px", borderRadius: 6, fontSize: 12.5, borderWidth: 1, borderStyle: "solid", borderColor: "var(--border)",
   background: "var(--bg)", color: "var(--text)", width: "100%", boxSizing: "border-box",
 };
 
