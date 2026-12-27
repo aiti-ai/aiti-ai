@@ -15,7 +15,6 @@ import { join, dirname } from "node:path";
  *   POST workspace/resolve {cwd}          workspace key + 配置 + nogit 探测
  *   GET/POST/DELETE workspace?key=        关注路径配置 CRUD（原子写）
  *   POST watch/resolve {path}             单路径归属（walk-up + 嵌套仓扫描）
- *   POST new-session-cwd {targetDir,cwd}  @到新会话 CWD 判定（不随便变更：目标在当前 CWD/关注路径内保持，否则切目标）
  *   GET  excludes                         内置排除清单内容
  *   GET  events                           SSE：op 事件实时推（services.trace.onOp 同一 bus；方案 §3.2）
  */
@@ -27,7 +26,6 @@ import {
   ensureExcludesFile, looseDecision, cleanupSessionOps, cleanupWorkspace, lineage,
   sessionFileSummary, fileDiffText,
 } from "./trace-core.ts";
-import { resolveNewSessionCwd } from "@aiti-ai/ext-shared/new-session-cwd";
 
 const json = (body, status = 200, extraHeaders = {}) => new Response(JSON.stringify(body), {
   status,
@@ -376,29 +374,6 @@ export async function handleApi(req, ctx, env) {
         }
       } catch { /* unreadable root */ }
       return json({ ok: true, repos: repos.sort() });
-    }
-
-    // ── @到新会话 CWD 判定 v2（docs/pi-web-at-new-session-cwd-plan.md + …-v2-plan.md）：
-    //    ① 目标在当前 CWD 内 → 保持；② 目标在当前 CWD 关注路径（watchPaths，repoRoot ?? path）内
-    //    → 切到该关注路径；③ 目标在已有 workspace（client 传入 /api/sessions 派生候选）内 → 最长覆盖；
-    //    ④ 否则用自己的目录（剥离 docs/tmp/design 等常规目录名）。消费方：aiti-editor / aiti-folder /
-    //    aiti-doc-center 的「@到新会话」统一走本端点复核（watchPaths = 判定数据源，能力归口）。 ──
-    if (p[0] === "new-session-cwd" && req.method === "POST") {
-      const body = await readBody(req);
-      const targetDir = String(body?.targetDir || "");
-      const targetPath = String(body?.targetPath || "");
-      const cwd = String(body?.cwd || "");
-      const knownWorkspaces = Array.isArray(body?.knownWorkspaces)
-        ? body.knownWorkspaces.filter((x: unknown) => typeof x === "string" && x)
-        : [];
-      if (!targetDir && !targetPath) return json({ ok: false, error: "缺少 targetDir" }, 400);
-      // 与 services.trace.watchPaths 同源（traceService 用 configDir 同参）；git 仓根锚定 workspace key；
-      // 传完整对象（含 repoRoot）——v2 关注目录命中取 repoRoot ?? path（仓库根优先）。
-      const watchPaths = cwd
-        ? loadWorkspace(configDir, workspaceKey(repoRootOf(cwd) || cwd)).paths
-        : [];
-      const r = resolveNewSessionCwd({ targetDir, targetPath, currentCwd: cwd, watchPaths, knownWorkspaces });
-      return json({ ok: true, cwd: r.cwd, switched: r.switched });
     }
 
     // ── 事件出口（docs/aiti-plan-first-plan.md §3.2）：op 事件实时推浏览器（SSE，aiti-ai-schedule 同款；

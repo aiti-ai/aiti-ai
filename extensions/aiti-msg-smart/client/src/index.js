@@ -1393,8 +1393,8 @@ export default function register(ctx) {
       let fullText = text;
       // 「新会话」引用：`> ` 逐行投递到新建会话 composer——通道收口 _shared/openNewSession
       // （pendingComposer 预填 + pi-web:new-session 一步到位；15s 时效/光标在末尾由 core 消费端把关）。
-      // 三场景统一（段落点击/行点击/划选）；消息引用无目标目录 → targetDir 空即跳过 CWD 判定
-      // （恒保持当前）；cwd 优先 info.cwd（core 广播），缺省 __piWebCwd。
+      // Same flow for paragraph click / line click / selection: "@ to new session" always keeps the
+      // current CWD (no auto directory resolution). cwd prefers info.cwd (core broadcast), else __piWebCwd.
       const onNewSession = (quote) => {
         const cwd2 = cwd || (typeof window !== "undefined" && window.__piWebCwd) || undefined;
         // The draft pad (aiti-session-draft) is the preferred destination: it keeps the
@@ -1409,7 +1409,7 @@ export default function register(ctx) {
         if (!addedToPad) try {
           openNewSession({
             text: deco(quote),
-            targetDir: cwd2 || "", // 无目标目录 → resolve 恒返回当前 cwd（零 fetch）
+            targetDir: cwd2 || "", // always keeps the current cwd (targetDir only a no-cwd fallback)
             currentCwd: cwd2,
             apiUrl: (p) => (typeof ctx.apiUrl === "function" ? ctx.apiUrl(p) : p),
           }).catch(() => {});

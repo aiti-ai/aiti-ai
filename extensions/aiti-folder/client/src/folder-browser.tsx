@@ -568,10 +568,10 @@ function DirOpsMenu(props: { dir: string; hovered: boolean; onChanged: (dir: str
     const a=document.createElement("a"); a.href=apiUrl("/api/extensions/aiti-folder/archive?ticket="+encodeURIComponent(d.ticket)); a.download=lastSeg(dir)+".tar.gz"; a.click(); }catch(_){/* noop */} setOpen(false); };
   const doRename = ()=>{ setRenameMode(true); setRenameName(lastSeg(dir)||""); };
   const doRenameDir = async ()=>{ const n=renameName.trim(); if(!n||!renameMode||busy) return; setBusy(true); try{ const r=await fetch(apiUrl("/api/extensions/aiti-folder/rename"),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({path:dir,newName:n})}); const d=await r.json().catch(()=>({})); if(!r.ok||!d.ok) setMsg({err:d.error||("HTTP "+r.status)}); else{ setMsg({ok:(tt("files.renameSuccess") as string)||"✓"}); setRenameMode(false); setRenameName(""); setOpen(false); onChanged?.(dir); } }catch(e:any){ setMsg({err:e&&e.message?e.message:String(e)}); }finally{ setBusy(false); } };
-  // @ 到新session：目录【全路径】引用（新会话 cwd 可能不同，相对引用不可靠；
-  // relTo(root,cwd) 在 root==cwd 时返回空串→"@/ "丢路径，2026-09-08 修）写 pending composer 预填文本，
-  // 再切新建会话页（宿主 ChatInput 挂载后消费插入，不自动发送）
-  // 不随便切 CWD：目标目录在当前 CWD/关注路径内 → 保持；只在属于别的仓库时才切（doc-center 同款）
+  // "@ to new session": absolute-path mention (relative mentions are unreliable across workspaces;
+  // empty relTo(root,cwd) used to drop the path) writes the pending composer prefill, then switches
+  // to the new-session page (host ChatInput consumes it after mount; no auto-send).
+  // Always keeps the current CWD (the user can switch the workspace on the new-session page).
   const doAtNew = async ()=>{ try{
     const p = dir + "/";
     const text = buildAtText(p);
@@ -742,8 +742,8 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
       .catch(()=>{});
   }catch(_){/* noop */} onRefresh && onRefresh(); setOpen(false); };
   const doRename = ()=>{ setRenameMode(true); setRenameName(lastSeg(filePath)||""); };
-  // @ 到新session：文件【全路径】引用（同 DirOpsMenu，相对引用在新会话不可靠）；
-  // CWD 判定目标 = 文件所在目录（与 aiti-editor 同口径）；无 cwd 兜底浏览根
+  // "@ to new session": absolute-path mention (same as DirOpsMenu); always keeps the current CWD
+  // (targetDir = the file's directory only as fallback when no current CWD is known).
   const doAtNew = async ()=>{ try{
     const rel = filePath;
     const text = buildAtText(rel);
@@ -2264,9 +2264,8 @@ export function FolderBrowser(props: any) {
     }catch(e:any){ setUploadMsg({ err: e && e.message ? e.message : String(e) }); }
     finally{ setMoreBusy(false); }
   }, [root, moreRename, moreRenameName, moreBusy, onOpenFolder]);
-  // @ 到新 session（目录引用带尾斜杠；【全路径】——新会话 cwd 可能不同，相对引用不可靠；
-  // relTo(root,cwd) 在 root==cwd 时返回空串→"@/ "丢路径，2026-09-08 修。同 DirOpsMenu）
-  // 不随便切 CWD：目标目录在当前 CWD/关注路径内 → 保持（doc-center 同款判定）
+  // "@ to new session" for the root (trailing-slash directory mention, absolute path — relative
+  // mentions are unreliable across workspaces; same as DirOpsMenu). Always keeps the current CWD.
   const doRootAtNew = useCallback(async ()=>{
     try{
       const p = root + "/";

@@ -419,9 +419,10 @@ export default function register(ctx: Record<string, any>) { // host ctx is an u
   // event) back in one debounced POST.
   try { initDockCollapseSync(apiUrl); } catch { /* non-DOM or storage-less environment */ }
 
-  // 跨扩展「提及/新会话」能力（@ 到新会话收口：buildAtText + openNewSession；CWD 判定走
-  // _shared/new-session-cwd——git-trace 端点复核关注路径）。消费方：doc-center/editor/folder
-  // （经 openNewSessionWithExtSvc 优先本服务，缺席降级同源实现——见 docs/pi-web-at-new-session-cwd-plan.md §4.5）。
+  // Cross-extension mention/new-session capability (@ to new session: buildAtText + openNewSession;
+  // the new session always uses the current CWD — no auto directory resolution). Consumers:
+  // doc-center/editor/folder (openNewSessionWithExtSvc prefers this service, falls back to the
+  // same-source _shared implementation).
   try {
     const registerExtService = (ctx as { registerExtService?: (k: string, impl: unknown) => void }).registerExtService;
     registerExtService?.("session-manager.mention", {

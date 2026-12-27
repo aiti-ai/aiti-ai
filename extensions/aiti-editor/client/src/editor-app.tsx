@@ -2200,11 +2200,11 @@ export function EditorApp(props: Record<string, any>) {
       return true;
     } catch { return false; }
   };
-  // 写 pending composer 预填文本并切新建会话页（宿主 ChatInput 挂载后消费插入，不自动发送）；
-  // cwd 缺省回退到文件所在目录，保证新建会话页有项目上下文；独立窗口则转发回主面板执行
-  // 不随便切 CWD：目标文件在当前 CWD 或其关注路径（git-trace watchPaths）内 → 保持当前；
-  // 只在目标属于别的仓库时才切过去（doc-center 同款判定，见 docs/pi-web-at-new-session-cwd-plan.md；
-  // 能力收口 session-manager.mention 服务，缺席降级 _shared 同源实现）
+  // Write the pending composer prefill and switch to the new-session page (host ChatInput
+  // consumes it after mount; no auto-send). The new session always uses the current CWD (the
+  // user can switch the workspace on the new-session page); only fall back to the file's
+  // directory when no current CWD is known. Standalone viewer windows forward to the opener.
+  // Capability funnel: session-manager.mention service, with _shared same-source fallback.
   const sendToNewSession = async (text: string) => {
     if (forwardComposer("newSession", text)) return;
     if ((window as any).__aitiViewerStandalone) {

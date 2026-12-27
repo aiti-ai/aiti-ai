@@ -445,9 +445,9 @@ function DocCenterDialog({ onClose, initialUnder, embedded }: { onClose: () => v
     // 口径与 /workspaces 候选一致
     const seg = String(doc.relpath || "").split("/")[0];
     const docWs = seg ? doc.root + "/" + seg : doc.root;
-    // 不随便切目录：文档在当前 CWD 或其关注路径（aiti-git-trace watchPaths）范围内
-    // → 保持当前 workspace；只在文档属于别的仓库时才切过去。能力收口
-    // session-manager.mention 服务（缺失降级 _shared 同源实现）——判定同 editor/folder
+    // Always keeps the current CWD (the user can switch the workspace on the new-session
+    // page); targetDir is only a fallback when no current CWD is known. Capability funnel:
+    // session-manager.mention service, with _shared same-source fallback.
     await openNewSessionWithExtSvc({
       text: docAtText(doc), targetDir: docWs, targetPath: docAbs(doc), currentCwd: initialUnder, apiUrl, extSvc,
     });

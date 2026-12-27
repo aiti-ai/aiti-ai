@@ -341,13 +341,6 @@ test("api: ops/fork-preview/workspace/rollback/rollback-partial 全路由", asyn
   // watch/resolve
   r = await (await call("POST", "/watch/resolve", { path: repo })).json();
   assert.equal(r.isGit, true);
-  // new-session-cwd（@到新会话 CWD 判定）：目标在当前 cwd 内 → 保持；其它仓 → 切；缺 targetDir → 400
-  r = await (await call("POST", "/new-session-cwd", { targetDir: repo + "/sub", cwd: repo })).json();
-  assert.equal(r.ok, true); assert.equal(r.cwd.split("\\").join("/"), repo); assert.equal(r.switched, false);
-  r = await (await call("POST", "/new-session-cwd", { targetDir: repo + "/sub", cwd: "/elsewhere" })).json();
-  assert.equal(r.ok, true); assert.equal(r.cwd.split("\\").join("/"), repo + "/sub"); assert.equal(r.switched, true);
-  r = await (await call("POST", "/new-session-cwd", { cwd: repo })).json();
-  assert.equal(r.ok, false);
   // rollback：bad store 400
   r = await (await call("POST", "/rollback", { storeRoot: "/tmp/not-exist", sessionId: "s1", targetCommit: base })).json();
   assert.equal(r.ok, false);
