@@ -35,7 +35,7 @@ jobs:
   test:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
@@ -54,7 +54,7 @@ jobs:
     runs-on: ubuntu-22.04
     environment: crates.io
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
@@ -110,7 +110,7 @@ jobs:
             platform: win32-x64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
@@ -134,7 +134,7 @@ jobs:
           [ -f "$BIN" ] || { echo "::error::binary not found: $BIN"; exit 1; }
           cp "$BIN" "dist/$OUT"
           ( cd dist && (sha256sum "$OUT" 2>/dev/null || shasum -a 256 "$OUT") >> checksums-${PLATFORM}.txt )
-      - uses: actions/upload-artifact@v4.6.2
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: tts-polyphone-${{ matrix.platform }}
           path: dist/
@@ -146,10 +146,10 @@ jobs:
     permissions:
       contents: write # GitHub Release
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4.3.0
+      - uses: actions/download-artifact@v8.0.2
         with:
           path: dist-artifacts
           merge-multiple: true
@@ -160,7 +160,7 @@ jobs:
           find dist-artifacts -type f -name 'tts-polyphone-*' -exec cp {} release-assets/ \;
           find dist-artifacts -name 'checksums-*.txt' -exec cat {} \; | sort -k2 > release-assets/checksums.txt
       - name: GitHub Release
-        uses: softprops/action-gh-release@v2.6.2
+        uses: softprops/action-gh-release@v3.1.1
         with:
           files: release-assets/*
           generate_release_notes: true
@@ -171,10 +171,10 @@ jobs:
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4.3.0
+      - uses: actions/download-artifact@v8.0.2
         with:
           path: dist-artifacts
           merge-multiple: true

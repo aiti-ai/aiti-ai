@@ -43,10 +43,10 @@ jobs:
     outputs:
       version: ${{ steps.ver.outputs.version }}
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+      - uses: actions/setup-node@v7.2.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
         with:
           node-version: 22
       - name: Tag and version sync
@@ -79,10 +79,10 @@ jobs:
     needs: validate
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+      - uses: actions/setup-node@v7.2.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
@@ -151,7 +151,7 @@ jobs:
             ext: ""
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
@@ -190,7 +190,7 @@ jobs:
           --src "integrations/aiti-desktop-widget/target/${{ matrix.target }}/release/aiti-desktop-widget${{ matrix.ext }}"
           --dest "dist/${{ matrix.asset }}"
 
-      - uses: actions/upload-artifact@v4.6.2
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: desktop-widget-${{ matrix.platform }}
           path: dist/${{ matrix.asset }}
@@ -205,10 +205,10 @@ jobs:
     outputs:
       tag: ${{ steps.rel.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4.3.0
+      - uses: actions/download-artifact@v8.0.2
         with:
           pattern: desktop-widget-*
           merge-multiple: true
@@ -247,10 +247,10 @@ jobs:
     runs-on: self-hosted
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4.3.0
+      - uses: actions/download-artifact@v8.0.2
         with:
           pattern: desktop-widget-*
           merge-multiple: true
@@ -293,10 +293,10 @@ jobs:
       id-token: write # npm provenance
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+      - uses: actions/setup-node@v7.2.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
@@ -331,15 +331,15 @@ jobs:
       id-token: write # npm provenance
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4.3.0
+      - uses: actions/download-artifact@v8.0.2
         with:
           pattern: desktop-widget-*
           merge-multiple: true
           path: dist
-      - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+      - uses: actions/setup-node@v7.2.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
@@ -385,15 +385,15 @@ jobs:
     environment: signpath-approval # waits for a manual approval on even tags
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4.3.0
+      - uses: actions/download-artifact@v8.0.2
         with:
           pattern: desktop-widget-*
           merge-multiple: true
           path: dist
-      - uses: actions/setup-node@v4.4.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
       - name: Parse version parity
@@ -447,7 +447,7 @@ jobs:
     runs-on: self-hosted
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       # No actions/setup-node here: on the self-hosted runner it downloads Node

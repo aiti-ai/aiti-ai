@@ -98,7 +98,7 @@ jobs:
       contents: read
       id-token: write # npm provenance (official publish ships with --provenance)
     steps:
-      - uses: actions/checkout@v4.4.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
@@ -114,7 +114,7 @@ jobs:
           mkdir -p ~/.aiti
           printf '%s' "$AITI_RELEASE_REDACT" > ~/.aiti/release-redact.json
 
-      - uses: actions/setup-node@v4.4.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
           registry-url: "https://registry.npmjs.org" # 写入 ~/.npmrc（NODE_AUTH_TOKEN 占位）
@@ -307,7 +307,7 @@ jobs:
           true
 
       - name: Upload report
-        uses: actions/upload-artifact@v4.6.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: publish-report
           path: publish-report.txt
