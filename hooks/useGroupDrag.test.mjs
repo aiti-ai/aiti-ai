@@ -14,6 +14,7 @@ const {
   AUTO_SCROLL_MAX_STEP,
   DRAG_START_PX,
   GHOST_GAP_PX,
+  GHOST_LINE_GAP_PX,
   LONG_PRESS_MS,
   LONG_PRESS_SLOP_PX,
   useGroupDrag,
@@ -98,14 +99,10 @@ function model(projects) {
   });
 }
 
-const GHOST_HEIGHT = 28;
+const GHOST_HEIGHT = 22;
 const TREE_TOP = 60;
 
-/**
- * A tree of collapsed groups (the list's 8px spacer, then 28px headers with
- * an 8px spacer between two, then the footer's spacer and its row: /a 8..36,
- * /b 44..72, /c 80..108) in a list box 100px from the top of the page.
- */
+/** A tree of collapsed groups (28px header, 8px spacer) in a list box 100px from the top of the page. */
 function setup({ projects = ["/a", "/b", "/c"], clientHeight = 400, enabled = true } = {}) {
   const { rows } = model(projects);
   const offsets = getRowOffsets(rows, "desktop");
@@ -219,26 +216,29 @@ test("a mouse drag starts after a few pixels, follows the pointer and drops next
   assert.deepEqual(view.source, { key: "/a", pinned: false, top: 8, bottom: 36, gapAbove: 8, gapBelow: 8 });
   assert.equal(view.drop, null, "still over itself");
   assert.ok(element.captured.has(1), "the header holds the pointer");
-  // The ghost is a copy of the header (left 6, 228 wide, 28 high), held
-  // where the mouse picked it up (44px in, 10px down): under the pointer,
-  // as the browser carries a dragged file row.
-  assert.equal(tree.ghost.style.top, `${start + DRAG_START_PX - 10 - TREE_TOP}px`);
-  assert.equal(tree.ghost.style.left, "6px");
-  assert.equal(tree.ghost.style.width, "228px");
-  assert.equal(tree.ghost.style.height, "28px");
+  // The ghost is placed in the tree's box, its left edge 4px in from the
+  // header's (left 6), its width its name's (CSS). No room above the pointer
+  // at the list's top: it goes below.
+  assert.equal(tree.ghost.style.top, `${start + DRAG_START_PX + GHOST_GAP_PX.mouse - TREE_TOP}px`);
+  assert.equal(tree.ghost.style.left, "10px");
+  assert.equal(tree.ghost.style.width, undefined);
+  assert.equal(tree.ghost.style.height, undefined);
 
-  // Past the middle of /c (80..108): after it, the line in the middle of the
-  // footer's spacer. The ghost follows the pointer both ways, over the line.
-  tree.move(tree.at(100), { x: 70 });
+  // Past the middle of /c (72..108): after it. The line (page y 204) is
+  // below the pointer: the ghost's bottom keeps the gap above the pointer.
+  tree.move(tree.at(95));
   assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/c", position: "after", lineY: 112 });
-  assert.equal(tree.ghost.style.top, `${tree.at(100) - 10 - TREE_TOP}px`);
-  assert.equal(tree.ghost.style.left, "26px");
-  // The line in the spacer between /b and /c (76).
-  tree.move(tree.at(78));
+  assert.equal(tree.ghost.style.top, `${tree.at(95) - GHOST_GAP_PX.mouse - GHOST_HEIGHT - TREE_TOP}px`);
+  // The line (68) just above the pointer (70): the ghost goes above the new
+  // line, not the last one.
+  tree.move(tree.at(70));
   assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/b", position: "after", lineY: 76 });
-  tree.move(tree.at(64));
+  assert.equal(tree.ghost.style.top, "80px", "above the 76px line at the fork's row heights");
+  // The line below the pointer: back to the pointer.
+  tree.move(tree.at(60));
   assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/b", position: "after", lineY: 76 });
-  tree.release(tree.at(100));
+  assert.equal(tree.ghost.style.top, `${tree.at(60) - GHOST_GAP_PX.mouse - GHOST_HEIGHT - TREE_TOP}px`);
+  tree.release(tree.at(95));
   assert.deepEqual(tree.moves, [["/a", "/c", "after"]], "the drop is taken where the pointer is let go");
   assert.equal(tree.hook.result.view, null);
   assert.equal(element.captured.size, 0, "capture released");
@@ -353,9 +353,7 @@ test("touch: a swipe scrolls, a long-press picks the group up and holds the list
   assert.equal(tree.hook.result.view.phase, "dragging");
   assert.equal(element.captured.size, 0, "touch keeps its implicit capture");
   tree.move(tree.at(95), { pointerType: "touch" });
-  // A finger would hide it: the ghost keeps the header's column, above the finger.
-  assert.equal(tree.ghost.style.top, `${tree.at(95) - GHOST_GAP_PX - GHOST_HEIGHT - TREE_TOP}px`);
-  assert.equal(tree.ghost.style.left, "6px");
+  assert.equal(tree.ghost.style.top, `${tree.at(95) - GHOST_GAP_PX.touch - GHOST_HEIGHT - TREE_TOP}px`, "farther from a finger");
   tree.release(tree.at(95));
   assert.deepEqual(tree.moves, [["/a", "/c", "after"]]);
   assert.equal(tree.click(), true);
@@ -420,19 +418,18 @@ test("new rows without the dragged group cancel it; with it, the drop is taken a
   const tree = setup();
   const start = tree.at(15);
   tree.press("/a", { y: start });
-  tree.move(tree.at(120));
+  tree.move(tree.at(95));
   assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/c", position: "after", lineY: 112 });
-  // /d joins at the bottom (116..144): the pointer is now over /d's upper
-  // half, the line in the spacer between /c and /d.
+  // /d joins at the bottom: the pointer is now over /d's upper half.
   const grown = model(["/a", "/b", "/c", "/d"]);
   tree.hook.rerender({ ...tree.props, rows: grown.rows, offsets: getRowOffsets(grown.rows, "desktop") });
   assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/c", position: "after", lineY: 112 });
-  tree.move(tree.at(135));
+  tree.move(tree.at(140));
   assert.deepEqual(tree.hook.result.view.drop, { anchorKey: "/d", position: "after", lineY: 148 });
   const gone = model(["/b", "/c", "/d"]);
   tree.hook.rerender({ ...tree.props, rows: gone.rows, offsets: getRowOffsets(gone.rows, "desktop") });
   assert.equal(tree.hook.result.view, null, "archived in another window");
-  tree.release(tree.at(135));
+  tree.release(tree.at(130));
   assert.deepEqual(tree.moves, []);
   assert.equal(tree.click(), true);
   tree.hook.unmount();
@@ -475,11 +472,10 @@ test("near an edge the list scrolls, never past the rows' own height", () => {
   assert.equal(tree.scroll.scrollTop, content - 100, "stops at the rows' height");
   assert.equal(tree.hook.result.view.drop.anchorKey, "/p11", "the target follows the scroll");
   // The pointer over the footer at the bottom edge, the line above it at the
-  // band's end, both in view as the list scrolled; the mouse still carries
-  // the ghost (picked up 7px into /p0's header).
+  // band's end, both in view as the list scrolled: the ghost clears the line.
   const lineAt = tree.at(tree.hook.result.view.drop.lineY);
   assert.ok(lineAt < bottom && lineAt > SCROLL_TOP_EDGE);
-  assert.equal(tree.ghost.style.top, `${bottom - 7 - TREE_TOP}px`);
+  assert.equal(tree.ghost.style.top, `${lineAt - GHOST_LINE_GAP_PX - GHOST_HEIGHT - TREE_TOP}px`);
   tree.move(SCROLL_TOP_EDGE + 1);
   runFrames(1);
   assert.equal(tree.scroll.scrollTop, content - 100 - AUTO_SCROLL_MAX_STEP);
@@ -503,5 +499,11 @@ test("unmounting mid-drag removes every listener, timer and frame", () => {
 
 test("the hook's sources stay within the platform rules", () => {
   assert.doesNotMatch(source, /\(\?<[=!]/, "no RegExp lookbehind (Safari 16.2)");
+  assert.doesNotMatch(source, /navigator\.vibrate|userSelect/, "no vibration (a console warning in Chrome) and no body style (Safari needs the prefix)");
+  // The mouse's threshold path is for a mouse only; touch and pen long-press.
+  assert.match(source, /if \(event\.pointerType !== "mouse"\) drag\.timer = window\.setTimeout\(arm, LONG_PRESS_MS\);/);
+  assert.match(source, /if \(drag\.pointerType === "mouse" && event\.buttons === 0\) \{\s*teardown\(\);/);
+  assert.match(source, /window\.addEventListener\("keydown", onKeyDown, true\);/);
+  assert.match(source, /scroll\.addEventListener\("scroll", onScroll, \{ passive: true \}\);/);
   assert.equal(LONG_PRESS_MS, 350);
 });

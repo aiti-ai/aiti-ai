@@ -8,6 +8,10 @@ export type NoticeItem = {
   message: string;
   type: NoticeType;
   exiting?: boolean;
+  /** Does not expire on the countdown: it stays until closed. Multi-line notices
+   * (command output such as /vault list) are rendered as a floating window and are
+   * sticky, since a window that vanishes mid-drag or maximized is no window. */
+  sticky?: boolean;
 };
 
 export type NoticeState = {
@@ -18,6 +22,7 @@ export type NoticeState = {
 export type NoticeAction =
   | { type: "add"; notice: NoticeItem }
   | { type: "mark_oldest_exiting" }
+
   | { type: "dismiss"; id: string }
   | { type: "remove"; id: string };
 
@@ -34,7 +39,7 @@ export function createNoticeId(): string {
 }
 
 function markOldestNoticeExiting(notices: NoticeItem[]): NoticeItem[] {
-  const index = notices.findIndex((notice) => !notice.exiting);
+  const index = notices.findIndex((notice) => !notice.exiting && !notice.sticky);
   if (index === -1) return notices;
   return notices.map((notice, i) => (
     i === index ? { ...notice, exiting: true } : notice
@@ -58,15 +63,24 @@ function fillPendingNotices(visible: NoticeItem[], pending: NoticeItem[]): Notic
 export function noticeReducer(state: NoticeState, action: NoticeAction): NoticeState {
   switch (action.type) {
     case "add": {
-      if (state.visible.some((notice) => notice.exiting) || state.visible.length >= MAX_NOTICES) {
+      // A new sticky notice replaces the previous one, visible or still queued: they
+      // share the geometry aiti-float remembers (data-ext-float-key), so two would sit
+      // on top of each other.
+      const visible = action.notice.sticky
+        ? state.visible.map((notice) => (notice.sticky && !notice.exiting ? { ...notice, exiting: true } : notice))
+        : state.visible;
+      const pending = action.notice.sticky
+        ? state.pending.filter((notice) => !notice.sticky)
+        : state.pending;
+      if (visible.some((notice) => notice.exiting) || visible.length >= MAX_NOTICES) {
         return {
-          visible: state.visible.some((notice) => notice.exiting)
-            ? state.visible
-            : markOldestNoticeExiting(state.visible),
-          pending: [...state.pending, action.notice],
+          visible: visible.some((notice) => notice.exiting)
+            ? visible
+            : markOldestNoticeExiting(visible),
+          pending: [...pending, action.notice],
         };
       }
-      return { ...state, visible: [...state.visible, action.notice] };
+      return { ...state, visible: [...visible, action.notice], pending };
     }
     case "mark_oldest_exiting":
       return { ...state, visible: markOldestNoticeExiting(state.visible) };

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 
-const source = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+const source = await readSource(new URL("./AppShell.tsx", import.meta.url));
 
 function handleSessionDeletedBody() {
   const start = source.indexOf("  const handleSessionDeleted = useCallback");
@@ -38,6 +39,7 @@ function runHandleSessionDeleted(capturedSelectedSession, active) {
     newSessionDraftKeyFor: (draftId, cwd) => `new:${draftId}:${cwd}`,
     parkedNewSessionDraftKey: (cwd) => `parked-new:${cwd}`,
     rekeyDraft: (from, to) => { state.draftsMoved.push([from, to]); },
+    restoreNewSessionDraft: (cwd, key) => { state.draftsMoved.push([`parked-new:${cwd}`, key]); },
     invalidateWorkspaceRestore() {},
     clearTabOpenSession() {},
     setRefreshKey: () => { state.refreshBumped = true; },
@@ -47,6 +49,12 @@ function runHandleSessionDeleted(capturedSelectedSession, active) {
     setSessionKey: (fn) => { state.sessionKey = fn(state.sessionKey); },
     setActiveTopPanel() {},
     useCallback: (callback) => callback,
+    // 合并：handleSessionDeleted 融入移动端分流/文件页签恢复
+    isMobile: false, revealFileTabOnOpen: () => {}, inAppPathname: (p) => p, apiUrl: (p) => p,
+    getDraftApi: () => null, apiRekeyDraft() {}, apiHasDraft: () => false,
+    sessionSourceRef: { current: null }, urlRestoredSessionRef: { current: null }, setNewSessionWorkspace() {},
+    // 合并：路由写入走 basePath 安全包装 replaceLocationIfChanged —— 记录到同一观测点
+    replaceLocationIfChanged: (router, url) => { state.routerReplaced = url; },
   });
   vm.runInContext(stripTypeScriptTypes(`${handleSessionDeletedBody()}
     handleSessionDeleted("gone-session");
@@ -54,8 +62,6 @@ function runHandleSessionDeleted(capturedSelectedSession, active) {
   return state;
 }
 
-// Runs handleSessionEnded with `shown` the main chat's session; handleSessionDeleted
-// gives it a fresh composer whose draft key is `new:fresh:/project`.
 function runHandleSessionEnded(sessionId, shown) {
   assert.match(source, /onSessionEnded=\{handleSessionEnded\}/);
   const start = source.indexOf("  const handleSessionEnded = useCallback");
@@ -67,7 +73,7 @@ function runHandleSessionEnded(sessionId, shown) {
     selectedSessionRef: { current: { id: shown } },
     activeNewSessionDraftKeyRef,
     chatInputRef: { current: { rekeyDraft: (from, to) => state.moved.push([from, to]) } },
-    rekeyDraft: () => assert.fail("the composer's own rekey keeps its live text"),
+    apiRekeyDraft: () => assert.fail("the composer's own rekey keeps its live text"),
     handleSessionDeleted: (id) => {
       state.deleted.push(id);
       if (id === shown) activeNewSessionDraftKeyRef.current = "new:fresh:/project";
@@ -79,6 +85,18 @@ function runHandleSessionEnded(sessionId, shown) {
   `), context);
   return state;
 }
+
+test("the delete callback guards on the render-synced ref, not captured state", () => {
+  const body = handleSessionDeletedBody();
+  assert.match(body, /const active = selectedSessionRef\.current;/);
+  assert.match(body, /if \(active\?\.id === sessionId\)/);
+  assert.doesNotMatch(body, /selectedSession\?\.id === sessionId/);
+  assert.match(body, /\}, \[invalidateWorkspaceRestore, router\]\);/);
+  assert.match(
+    source,
+    /const selectedSessionRef = useRef\(selectedSession\);\n  selectedSessionRef\.current = selectedSession;/,
+  );
+});
 
 test("an extension's session end leaves the session and closes only its panel", () => {
   const state = runHandleSessionEnded("side-session", "main-session");
@@ -92,6 +110,7 @@ test("the main chat's session ending, or deleted elsewhere, hands its draft to t
   assert.deepEqual(state.deleted, ["main-session"]);
   assert.deepEqual(state.moved, [["main-session", "new:fresh:/project"]]);
 });
+
 
 test("a delete completing after the user navigated away keeps the new chat", () => {
   const deleting = { id: "gone-session", cwd: "/project-a", projectKey: "/project-a" };
@@ -114,7 +133,7 @@ test("a delete completing while the user is still on it falls back to the empty 
   assert.ok(state.newSessionDraftId);
   assert.equal(state.sessionKey, 1, "chat remounts as a fresh composer");
   assert.deepEqual(state.draftsMoved, [["parked-new:/project-a", `new:${state.newSessionDraftId}:/project-a`]], "with what was left unsent in the project");
-  assert.equal(state.routerReplaced, `?cwd=${encodeURIComponent("/project-a")}`);
+  assert.equal(state.routerReplaced, "/"); // [URL 规范] cwd 不进 URL：落裸应用路径，cwd 走 tab-session
 });
 
 test("a side chat's stored draft goes only once its delete succeeded", async () => {
@@ -126,7 +145,8 @@ test("a side chat's stored draft goes only once its delete succeeded", async () 
     const context = vm.createContext({
       useCallback: (callback) => callback,
       deleteFamilyMember: async () => refusal,
-      clearDraft: (id) => cleared.push(id),
+      // [fork] drafts go through the draft-keeper API, not lib/draft-store directly.
+      getDraftApi: () => ({ clearAllDrafts: (id) => cleared.push(id) }),
       handleCloseFileTab() {},
       selectedSessionRef: { current: null },
       handleSelectSession() {},

@@ -4,6 +4,7 @@ import { ContextWindowError, normalizeContextWindowOverrides } from "@/lib/model
 import { checkProviderEntries, ProviderEntryError } from "@/lib/model-provider-check";
 import { checkImageMaxBytes, ImageMaxBytesError } from "@/lib/model-image-limits";
 import { checkSamplingParams, SamplingParamsError } from "@/lib/model-sampling-params";
+import { isRecord } from "@/lib/is-record";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,12 @@ export async function GET() {
 
 export async function PUT(req: Request) {
   try {
-    const body = await req.json() as Record<string, unknown>;
+    const body: unknown = await req.json();
+    // A non-object body (string/array/number) used to reach writeModelsConfig and
+    // replace the whole file, wiping every provider. Only an object is a config.
+    if (!isRecord(body)) {
+      return NextResponse.json({ error: "models config must be a JSON object" }, { status: 400 });
+    }
     const config = normalizeContextWindowOverrides(body);
     checkProviderEntries(config);
     checkImageMaxBytes(config);

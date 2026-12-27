@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { DEFAULT_INTERRUPT_KEYS, parseKeyId } from "./interrupt-key";
-import { isRecord } from "./is-record";
+import { DEFAULT_INTERRUPT_KEYS, parseKeyId } from "./interrupt-key.ts";
+import { isRecord } from "./is-record.ts";
 
 /**
  * The keys pi's `app.interrupt` is bound to in the agent directory's keybindings.json, read

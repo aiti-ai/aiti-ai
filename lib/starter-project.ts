@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "fs";
-import { runtimeHome } from "./runtime-home";
+import { runtimeHome } from "./runtime-home.ts";
 import path from "path";
-import { DEFAULT_CWD_PARENT, STARTER_DIR } from "./default-cwd-name";
+import { DEFAULT_CWD_PARENT, STARTER_DIR } from "./default-cwd-name.ts";
 
 // The no-project page's "Starter project": an ordinary folder, ~/pi-cwd/starter,
 // with a few files to try pi on. Nothing else in Pi Web knows about it: the

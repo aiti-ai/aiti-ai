@@ -1,0 +1,69 @@
+{
+  "name": "annotate-browser",
+  "baseLanguage": "zh-CN",
+  "target": {
+    "url": "http://127.0.0.1:31992/",
+    "viewport": { "width": 1280, "height": 720, "deviceScaleFactor": 1 },
+    "locale": "zh-CN",
+    "browserLanguage": "zh-CN",
+    "browser": "chromium",
+    "headless": true
+  },
+  "capture": { "mode": "jpeg-stitch", "fps": 25, "quality": 85, "readySelector": "main", "settleMs": 400 },
+  "pacing": { "preStepMs": 200, "settleMs": 250, "minStepMs": 1200, "holdScale": 1.1, "postStepMs": 300 },
+  "tts": { "engine": "edge", "voice": "zh-CN-XiaoxiaoNeural", "rate": "+0%" },
+  "output": { "crf": 21, "preset": "medium", "chapters": true },
+  "vars": {
+    "aiMarks": "[{\"selector\":\".danger\",\"label\":\"AI：危险区文案需复核\",\"level\":\"fail\"},{\"selector\":\"#search\",\"label\":\"AI：搜索框缺标签\",\"level\":\"check\"}]"
+  },
+  "steps": [
+    {
+      "action": "wait", "ms": 300,
+      "narration": "浏览器版：四个目标同时打标，编号与图例一一对应。",
+      "annotate": {
+        "marks": [
+          { "selector": "#search", "label": "搜索框没有可见标签", "level": "check", "badgeAt": "tr" },
+          { "selector": ".avatar", "label": "头像尺寸符合规范", "level": "pass" },
+          { "selector": ".chart", "label": "图表区：建议加基准线", "level": "info", "pad": 10 },
+          { "selector": "#save", "label": "主操作紧挨危险区", "level": "fail", "labelPos": "top" }
+        ],
+        "legend": { "title": "审查要点", "placement": "top-right" },
+        "summary": {
+          "title": "结论", "placement": "bottom-left",
+          "items": [
+            { "level": "fail", "text": "回滚按钮与危险区距离过近" },
+            { "level": "check", "text": "搜索框缺少可见标签" },
+            { "level": "pass", "text": "头像尺寸已到位" }
+          ]
+        }
+      }
+    },
+    {
+      "action": "click", "selector": "#save",
+      "narration": "浅色主题、虚线区域、坐标点位，右边缘标签自动翻转。",
+      "annotate": {
+        "ms": 12000,
+        "legend": { "title": "第二种样式", "placement": "bottom-right" },
+        "style": { "theme": "light", "fontSize": 15, "fadeInMs": 300 },
+        "marks": [
+          { "selector": ".grid .card:last-child", "label": "靠近右边缘，标签自动翻到左边", "level": "check" },
+          { "rect": { "x": 235, "y": 300, "width": 700, "height": 190 }, "label": "区域框（虚线 + 半透明填充）", "level": "info", "dashed": true, "fill": true, "radius": 12 },
+          { "at": { "x": 0.08, "y": 0.5 }, "label": "坐标点位（无 selector）", "level": "info" }
+        ]
+      }
+    },
+    {
+      "action": "wait", "ms": 500,
+      "narration": "标注按 ms 跨步骤保留，下一条标注才替换。"
+    },
+    {
+      "action": "wait", "ms": 300,
+      "narration": "AI 决策写进变量的标注也能直接渲染。",
+      "annotate": {
+        "from": "var:aiMarks",
+        "legend": { "title": "AI 决策产出", "placement": "top-left" },
+        "style": { "theme": "dark" }
+      }
+    }
+  ]
+}

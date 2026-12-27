@@ -2,6 +2,7 @@ import type { TextContent, UserMessage } from "@/lib/types";
 import type { ChatDraftImage } from "@/lib/draft-store";
 import { MAX_ATTACHED_IMAGES, isBase64ImageWithinLimits } from "@/lib/image-attachments";
 import { inlineImageData } from "@/lib/image-content";
+import { stripBasePath } from "@/lib/base-path";
 
 // Images attached in the composer: read for pi, kept in drafts, restored from a
 // message being edited.
@@ -75,8 +76,19 @@ export function getUserMessageDraftImages(message: UserMessage): ChatDraftImage[
 }
 
 // Only hydrate references issued by the upload route, never arbitrary URLs in history.
+// A sub-path deployment (/dev, /win, ...) prefixes the URL (withBasePath), so
+// match on the base-path-stripped pathname.
 export function isUploadUrl(src: string): boolean {
-  return /^\/api\/sessions\/[\w.-]+\/entries\/[\w.-]+\/user-image\?blockIndex=\d+$/.test(src);
+  // Same-origin relative paths only: never an absolute or protocol-relative URL.
+  if (!src.startsWith("/") || src.startsWith("//")) return false;
+  let url: URL;
+  try {
+    url = new URL(src, "http://localhost");
+  } catch {
+    return false;
+  }
+  return /^\/api\/sessions\/[\w.-]+\/entries\/[\w.-]+\/user-image$/.test(stripBasePath(url.pathname))
+    && /^blockIndex=\d+$/.test(url.search.slice(1));
 }
 
 export async function restoreHistoryUploads(message: UserMessage, signal: AbortSignal): Promise<UserMessage> {

@@ -2,6 +2,12 @@
 
 import type { SettingsSection } from "@/lib/settings-navigation";
 
+/**
+ * Section glyph shared by the mobile bottom bar / settings shortcuts (AppShell,
+ * synchronous) and the settings panel itself (lazy-loaded). Lives in its own
+ * module so the lazy SettingsPanel chunk does not drag the bottom bar's icon
+ * into it, nor the panel's chunk into the first-load bundle.
+ */
 export function SettingsSectionIcon({ section, size = 16, strokeWidth = 1.8 }: { section: SettingsSection; size?: number; strokeWidth?: number }) {
   const common = {
     width: size,

@@ -7,7 +7,7 @@ import { useBackToClose } from "@/hooks/useBackToClose";
 import { useI18n } from "@/hooks/useI18n";
 import { useTurnNavigation } from "@/hooks/useTurnNavigation";
 import { focusModalPanel, listenForStackedDialogEscape } from "@/lib/stacked-dialog";
-import { ChatMinimapTurnsList } from "./ChatMinimap";
+import { ChatMinimapTurnsList } from "./ChatMinimap.tsx";
 import styles from "./MobileMinimap.module.css";
 
 interface Props {

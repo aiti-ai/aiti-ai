@@ -1,6 +1,6 @@
-import { base64DecodedBytes } from "./image-content";
-import { MAX_TOOL_RESULT_IMAGE_BYTES, TOOL_RESULT_IMAGE_MIMES } from "./tool-result-images";
-import type { AgentMessage, ImageContent, TextContent } from "./types";
+import { base64DecodedBytes } from "./image-content.ts";
+import { MAX_TOOL_RESULT_IMAGE_BYTES, TOOL_RESULT_IMAGE_MIMES } from "./tool-result-images.ts";
+import type { AgentMessage, ImageContent, TextContent } from "./types.ts";
 
 /**
  * The images of a run's messages on the event stream.

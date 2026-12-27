@@ -14,9 +14,12 @@ await mkdir(home, { recursive: true });
 await mkdir(project, { recursive: true });
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 const previousHome = process.env.HOME;
+const previousUserProfile = process.env.USERPROFILE;
 process.env.PI_CODING_AGENT_DIR = agentDir;
 // The loader also lists ~/.agents/skills; keep the real home out of it.
 process.env.HOME = home;
+process.env.USERPROFILE = home; // os.homedir() reads USERPROFILE first on Windows
+process.env.PI_WEB_FILE_SANDBOX = "1"; // 合并：上游安全测试假设文件沙箱强制执行（本地默认关，测试内显式开）
 
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
 const { allowFileRoot } = await jiti.import("../../../lib/file-access.ts");
@@ -28,6 +31,8 @@ after(async () => {
   else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
   if (previousHome === undefined) delete process.env.HOME;
   else process.env.HOME = previousHome;
+  if (previousUserProfile === undefined) delete process.env.USERPROFILE;
+  else process.env.USERPROFILE = previousUserProfile;
   await rm(root, { recursive: true, force: true });
 });
 

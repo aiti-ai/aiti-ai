@@ -9,6 +9,11 @@ export type TerminalThemePreference = "auto" | TerminalTheme;
 export const TERMINAL_THEME_STORAGE_KEY = "pi-web:terminal-theme";
 export const TERMINAL_THEME_DEFAULT: TerminalThemePreference = "auto";
 
+/** Fired on `window` when the terminal theme changes in this document: the browser
+    only fires `storage` for other tabs, and extension surfaces (the terminalDock
+    takeover) render in this one, so they follow a host-side switch through this. */
+export const TERMINAL_THEME_EVENT = "pi-web:terminal-theme-change";
+
 export function parseTerminalThemePreference(raw: string | null): TerminalThemePreference {
   return raw === "auto" || raw === "light" || raw === "dark" ? raw : TERMINAL_THEME_DEFAULT;
 }

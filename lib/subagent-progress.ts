@@ -1,6 +1,6 @@
-import type { SubagentRunInfo } from "./subagents";
-import { formatActiveDuration } from "./session-stats-format";
-import { shortenText, sliceText } from "./text-cut";
+import type { SubagentRunInfo } from "./subagents.ts";
+import { formatActiveDuration } from "./session-stats-format.ts";
+import { shortenText, sliceText } from "./text-cut.ts";
 
 // What `get_subagent_result` says of a run that is still going (#2359): enough to tell a
 // working child from a stuck or drifting one, short enough to ask for every few minutes.

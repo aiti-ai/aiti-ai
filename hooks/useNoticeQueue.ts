@@ -17,13 +17,13 @@ import {
  */
 export function useNoticeQueue(): {
   notices: NoticeItem[];
-  addNotice: (notice: { id?: string; message: string; type?: NoticeType }) => void;
+  addNotice: (notice: { id?: string; message: string; type?: NoticeType; sticky?: boolean }) => void;
   dismissNotice: (id: string) => void;
   setNoticePaused: Dispatch<SetStateAction<string | null>>;
 } {
   const [noticeState, dispatchNotice] = useReducer(noticeReducer, { visible: [], pending: [] });
 
-  const addNotice = useCallback((notice: { id?: string; message: string; type?: NoticeType }) => {
+  const addNotice = useCallback((notice: { id?: string; message: string; type?: NoticeType; sticky?: boolean }) => {
     const message = notice.message.trim();
     if (!message) return;
     dispatchNotice({
@@ -32,11 +32,13 @@ export function useNoticeQueue(): {
         id: notice.id ?? createNoticeId(),
         message,
         type: notice.type ?? "info",
+        ...(notice.sticky ? { sticky: true } : {}),
       },
     });
   }, []);
-
-  const dismissNotice = useCallback((id: string) => dispatchNotice({ type: "dismiss", id }), []);
+  const dismissNotice = useCallback((id: string) => {
+    dispatchNotice({ type: "dismiss", id });
+  }, []);
 
   // Pause notice expiry while hovered or focused.
   // The remainingMs/startedAt/oldestId refs implement a true pause-and-resume instead of resetting the 5s timer.
@@ -61,7 +63,8 @@ export function useNoticeQueue(): {
       return;
     }
     if (exitingId !== undefined) return;
-    const oldest = noticeState.visible[0];
+    // A sticky notice never expires; the countdown belongs to the oldest that can.
+    const oldest = noticeState.visible.find((notice) => !notice.sticky && !notice.exiting);
     if (!oldest) return;
     // Oldest visible notice changed; restart the countdown
     if (noticeOldestIdRef.current !== oldest.id) {

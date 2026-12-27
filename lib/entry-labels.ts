@@ -1,4 +1,4 @@
-import type { AgentMessage, LabelEntry, SessionEntry } from "./types";
+import type { AgentMessage, LabelEntry, SessionEntry } from "./types.ts";
 
 /** pi's entry labels (`pi.setLabel()`, Shift+L in `/tree`): the label by the id of the entry it marks. */
 export type EntryLabels = Record<string, string>;

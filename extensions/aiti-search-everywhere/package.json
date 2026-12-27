@@ -1,0 +1,65 @@
+{
+  "name": "@aiti-ai/aiti-search-everywhere",
+  "version": "0.1.4",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "description": "One search box for Pi Web: commands, sessions and files from a centered palette (Ctrl+P or double Shift), with IDEA-style range tabs and VS Code-style prefixes.",
+  "displayNameI18n": {
+    "en": "Search Everywhere"
+  },
+  "descriptionI18n": {
+    "zh-CN": "Pi Web \u7684\u7edf\u4e00\u641c\u7d22\u5165\u53e3\uff1a\u547d\u4ee4\u3001\u4f1a\u8bdd\u3001\u6587\u4ef6\u96c6\u4e2d\u5728\u4e00\u4e2a\u5c45\u4e2d\u9762\u677f\uff08Ctrl+P \u6216\u53cc\u51fb Shift\uff09\uff0c\u878d\u5408 IDEA \u7684\u8303\u56f4\u9875\u7b7e\u4e0e VS Code \u7684\u524d\u7f00\u64cd\u4f5c\u7b26\u3002"
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
+    "watch": "node tools/build-client.mjs",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "aitiConfigs": {
+    "configFiles": []
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-search-everywhere",
+        "entry": "./index.ts"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "ext.aiti-search-everywhere.open",
+        "key": "mod+p",
+        "when": "!dialogOpen",
+        "title": "i18n:se.open.title"
+      },
+      {
+        "command": "ext.aiti-search-everywhere.openPromptHistory",
+        "key": "mod+shift+h",
+        "when": "!dialogOpen",
+        "title": "i18n:se.promptHistory.title"
+      }
+    ]
+  },
+  "aitiExtProtocol": "1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-search-everywhere"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai/tree/main/extensions/aiti-search-everywhere",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.39"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "contentHash": "916ffebdad3f14f2"
+}

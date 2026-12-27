@@ -11,7 +11,8 @@
  * there.
  */
 
-import { pushNotificationKinds, type NotificationPreferences } from "./notification-preferences";
+import { apiUrl } from "./base-path.ts";
+import { pushNotificationKinds, type NotificationPreferences } from "./notification-preferences.ts";
 
 // The last subscription sent from this page and what it said; the same request is not sent again.
 let sent: { request: string; promise: Promise<boolean> } | null = null;
@@ -56,7 +57,7 @@ export function setupPushSubscription(locale: string, preferences: NotificationP
 
   const attempt = serialized(async () => {
     try {
-      const configResponse = await fetch("/api/push/config");
+      const configResponse = await fetch(apiUrl("/api/push/config"));
       if (!configResponse.ok) return false;
       const { publicKey } = await configResponse.json() as { publicKey?: string };
       if (!publicKey) return false;
@@ -70,7 +71,7 @@ export function setupPushSubscription(locale: string, preferences: NotificationP
         });
       }
 
-      const response = await fetch("/api/push/subscribe", {
+      const response = await fetch(apiUrl("/api/push/subscribe"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ subscription: subscription.toJSON(), locale, ...kinds }),
@@ -105,7 +106,7 @@ export function removePushSubscription(): Promise<boolean> {
       if (!subscription) return true;
       // The server's record first: if that request fails, the subscription stays and the next
       // page load (AppShell, master off) tries both again.
-      const response = await fetch("/api/push/subscribe", {
+      const response = await fetch(apiUrl("/api/push/subscribe"), {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ endpoint: subscription.endpoint }),

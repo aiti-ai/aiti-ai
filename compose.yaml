@@ -3,6 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    init: true
     restart: unless-stopped
     environment:
       PORT: "30141"
@@ -15,11 +16,14 @@ services:
       PI_WEB_SKIP_VERSION_CHECK: "1"
     ports:
       - "127.0.0.1:${PI_WEB_PORT:-30141}:30141"
+      - "127.0.0.1:${AITI_BRIDGE_PORT:-8777}:8777"
     volumes:
       - pi-agent-data:/home/node/.pi/agent
+      - pi-web-data:/home/node/.pi/web/data
       - pi-cwd-data:/home/node/pi-cwd
       - ${WORKSPACE_DIR:-./workspace}:${WORKSPACE_CONTAINER_DIR:-/workspace}
 
 volumes:
   pi-agent-data:
+  pi-web-data:
   pi-cwd-data:

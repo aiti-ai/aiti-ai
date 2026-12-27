@@ -1,0 +1,8 @@
+# npm uses .npmignore instead of .gitignore: keep dist/ and vendor/drawio/ in the
+# published tarball (both are build artifacts, never committed to git).
+node_modules/
+client/src/
+tools/
+vendor/.cache/
+vendor/.tmp-*/
+*.log

@@ -23,10 +23,12 @@ const jiti = createJiti(import.meta.url, {
 const { AssistantOutline, ChatMinimapTurnsList, countToolCalls, minimapHasRows } = await jiti.import("./ChatMinimap.tsx");
 const { MarkdownBody } = await jiti.import("./MarkdownBody.tsx");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
-const { loadHtmlParser, loadKatex } = await jiti.import("@/lib/markdown");
-await Promise.all([loadKatex(), loadHtmlParser()]);
+// Same module instance as the component (relative vs alias specifiers differ under jiti).
+const { loadMathPlugins, loadHtmlParser } = await jiti.import("@/lib/markdown");
+await loadHtmlParser();
 
-test("renders math in headings without disabling heading navigation", () => {
+test("renders math in headings without disabling heading navigation", async () => {
+  await loadMathPlugins(); // P1.2: math plugins load on demand — preload them for the test (the hook's initial value reads the loaded snapshot)
   const html = renderToStaticMarkup(
     React.createElement(AssistantOutline, {
       markdown: String.raw`# Inline $f_{k,t+1}$

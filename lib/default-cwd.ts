@@ -1,6 +1,6 @@
 import { homedir } from "os";
 import path from "path";
-import { DEFAULT_CWD_PARENT, localDateStamp } from "./default-cwd-name";
+import { DEFAULT_CWD_PARENT, localDateStamp } from "./default-cwd-name.ts";
 
 export { DEFAULT_CWD_PARENT, localDateStamp };
 

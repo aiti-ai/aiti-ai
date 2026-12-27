@@ -1,0 +1,6 @@
+# draw.io static runtime is materialized by tools/vendor-drawio.mjs at build/deploy
+# time (pinned version + SHA-256 in vendor/drawio.lock.json). It is shipped in the
+# npm package and copied into the deployed extension tree, never committed here.
+vendor/drawio/
+vendor/.cache/
+vendor/.tmp-*/

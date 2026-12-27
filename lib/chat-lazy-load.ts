@@ -1,6 +1,18 @@
+// Per-page render count: the mainstream approach is virtualization (resident DOM = 2-3x viewport).
+// A narrow viewport shows roughly 6-10 messages, so 30 messages ≈ 3-4 screens (including overscan
+// buffer); 50 would render twice the DOM, which gets costly when paging back through history.
 export const VISIBLE_PAGE_SIZE = 50;
 export const CHAT_SCROLL_TAIL_TOLERANCE = 8;
 export const CHAT_SCROLL_REATTACH_TOLERANCE = 96;
+
+/**
+ * Step-follow's top breathing room: after a step the last message's bottom
+ * lands this far below the viewport top, and ChatWindow's bottom eye-room
+ * reserves the same amount so the target is reachable. Shared by
+ * smartFollowStep (useAgentSession) and bottomEyeRoom (ChatWindow) -- change
+ * it here, never as a literal on either side.
+ */
+export const STEP_FOLLOW_TOP_OFFSET = 200;
 
 export function getVisibleRenderWindow(totalCount: number, visibleCount: number): {
   startIndex: number;
@@ -13,6 +25,26 @@ export function getVisibleRenderWindow(totalCount: number, visibleCount: number)
 
 export function getNextVisibleCount(currentVisibleCount: number, pageSize = VISIBLE_PAGE_SIZE): number {
   return currentVisibleCount + pageSize;
+}
+
+/**
+ * Where the reader is: the row at the viewport top, and the row's own top
+ * measured from the scroll container's top (negative once the row starts above
+ * the viewport).
+ */
+export interface ScrollAnchor {
+  entryId: string;
+  offset: number;
+}
+
+/**
+ * The scroll top that puts `anchor`'s row back at `anchor.offset`. The rows
+ * above it are not all laid out yet (a fork row off screen keeps an estimated
+ * height until it does), so the distance from the bottom describes a position
+ * that never existed; the row itself is where the reader is.
+ */
+export function restoreAnchorScrollTop(scrollTop: number, rowTop: number, containerTop: number, anchorOffset: number): number {
+  return Math.max(0, scrollTop + (rowTop - containerTop) - anchorOffset);
 }
 
 export function captureScrollDistance(scrollHeight: number, scrollTop: number): number {
@@ -32,14 +64,14 @@ export function restoreScrollTop(scrollHeight: number, savedDistance: number): n
  * keep landing below them) falls back to the distance from the bottom, and so
  * does a view with no entry row in it.
  */
-export interface ScrollAnchor {
+export interface CapturedScrollAnchor {
   entryId: string | null;
   offset: number;
   distance: number;
 }
 
 /** The reader's place in the transcript, to put back once rows land above it. */
-export function captureScrollAnchor(container: Element, rows: Element): ScrollAnchor {
+export function captureScrollAnchor(container: Element, rows: Element): CapturedScrollAnchor {
   const { scrollTop, clientHeight, scrollHeight } = container;
   const distance = captureScrollDistance(scrollHeight, scrollTop);
   const fromTheBottom = { entryId: null, offset: 0, distance };
@@ -55,7 +87,7 @@ export function captureScrollAnchor(container: Element, rows: Element): ScrollAn
 }
 
 /** Puts the reader back where they were: their entry row, else by the distance from the bottom. */
-export function restoreScrollAnchor(container: Element, rows: Element, anchor: ScrollAnchor): void {
+export function restoreScrollAnchor(container: Element, rows: Element, anchor: CapturedScrollAnchor): void {
   const row = anchor.entryId
     ? Array.from(rows.children).find((child) => (child as HTMLElement).dataset.entryId === anchor.entryId)
     : undefined;
@@ -176,13 +208,13 @@ export function forgetRequestedCursor(requestedCursorRef: { current: string | nu
 /** What the sentinel at the top of the message list acts on when it comes into view. */
 export interface HistorySentinelState {
   loadingOlderRef: { current: boolean };
-  /** Notes where the reader is, to put them back once rows land above them. */
-  captureScrollAnchor: () => void;
   requestedCursorRef: { current: string | null };
   hasEarlierMessages: boolean;
   historyCursor: string | null | undefined;
   /** Read when the sentinel shows. */
   sessionId: () => string | null | undefined;
+  /** Notes the row at the viewport top, so the page that lands holds it there. */
+  armScrollAnchor: () => void;
   setVisibleCount: (update: (current: number) => number) => void;
   loadOlderPage: (sessionId: string, before: string) => Promise<unknown>;
 }
@@ -198,7 +230,7 @@ export function onHistorySentinel(entries: readonly { isIntersecting: boolean }[
     // more rows than the window holds (an answer and its thinking are
     // two), so widen the window. The observer is renewed with it, in case
     // the sentinel stays in view.
-    state.captureScrollAnchor();
+    state.armScrollAnchor();
     state.setVisibleCount((current) => getNextVisibleCount(current));
     return;
   }
@@ -210,7 +242,7 @@ export function onHistorySentinel(entries: readonly { isIntersecting: boolean }[
   const sid = state.sessionId();
   if (!sid) return;
   loadingOlderRef.current = true;
-  state.captureScrollAnchor();
+  state.armScrollAnchor();
   void state.loadOlderPage(sid, oldestId).finally(() => {
     loadingOlderRef.current = false;
   });

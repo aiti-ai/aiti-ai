@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "name": "pi-web",
+  "icon": "assets/icon-512.png",
+  "launcher": {
+    "entry": "bin/pi-web-desktop.mjs",
+    "args": ["--home"]
+  },
+  "fallback": "fallback.html",
+  "i18n": {
+    "lang": "auto",
+    "labels": {
+      "en": { "trayShow": "Show", "trayHide": "Hide", "trayLauncher": "Launcher", "trayQuit": "Quit" },
+      "zh": { "trayShow": "显示", "trayHide": "隐藏", "trayLauncher": "启动器", "trayQuit": "退出" }
+    }
+  },
+  "window": {
+    "width": 1100,
+    "height": 760,
+    "title": "pi-web",
+    "decorations": true,
+    "resizable": true,
+    "focusable": true,
+    "shadow": true,
+    "transparent": false
+  }
+}

@@ -1,4 +1,4 @@
-import type { Translate } from "./i18n/types";
+import type { Translate } from "./i18n/types.ts";
 
 export type SplitDiffCellType = "context" | "removed" | "added" | "empty";
 

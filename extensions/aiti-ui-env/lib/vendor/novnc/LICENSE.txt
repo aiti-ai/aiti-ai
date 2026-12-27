@@ -1,0 +1,16 @@
+noVNC is Copyright (C) 2022 The noVNC Authors
+
+This vendored copy contains the noVNC core library (core/) and the bundled
+pako library (vendor/pako/) only. The upstream noVNC example page assets
+(app/ HTML, CSS, fonts, images, sounds and locale files) are not included;
+vnc.html is a minimal local wrapper around core/rfb.js.
+
+The noVNC core library files are licensed under the MPL 2.0 (Mozilla Public
+License 2.0), with the exception of core/crypto/des.js which carries
+BSD-style attribution in its file header.
+
+vendor/pako/ is licensed under the MIT license (see vendor/pako/LICENSE).
+
+License texts:
+    https://www.mozilla.org/MPL/2.0/
+    https://opensource.org/licenses/MIT

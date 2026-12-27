@@ -116,10 +116,12 @@ test("a diff fence still streaming stays a code block until its closing line arr
   assert.ok(splitGrid(closed), "a closed fence shows the patch view while the reply streams");
 });
 
-test("a diff fence inside a streaming block with text waits for the reply to finish", () => {
-  // Not a fence alone, so nothing says it is closed until the message is done.
+test("a diff fence inside a streaming block shows its patch once the fence closes (fork scans fences)", () => {
+  // The fork's fence scan knows a closed fence even with text after it, as it does for diagrams
+  // (#2105); upstream's inline path only trusted a finished reply. An open fence stays a code block.
   const markdown = "Here is the fix:\n```diff\n" + PATCH + "\n```";
-  assert.ok(!splitGrid(toHtml(markdown, { isStreaming: true })));
+  assert.ok(splitGrid(toHtml(markdown, { isStreaming: true })));
+  assert.ok(!splitGrid(toHtml("Here is the fix:\n```diff\n" + PATCH, { isStreaming: true })));
   assert.ok(splitGrid(toHtml(markdown)));
 });
 

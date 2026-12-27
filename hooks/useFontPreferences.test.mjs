@@ -143,6 +143,22 @@ test("storage changes in another tab, including clear, update the current page",
   stop();
 });
 
+test("a write missed before the first subscriber attaches is picked up on subscribing", () => {
+  const store = fixture({ initial: { [fonts.FONT_STORAGE_KEYS.ui]: "Georgia" } });
+  assert.equal(store.useFontPreferences().ui, "Georgia");
+  // Another tab saves both preferences while this page has no storage listener yet.
+  store.stored.set(fonts.FONT_STORAGE_KEYS.ui, "Arial");
+  store.stored.set(fonts.FONT_STORAGE_KEYS.uiWeight, "500");
+  let notifications = 0;
+  const stop = store.subscribeFontPreferences(() => notifications++);
+  assert.equal(store.useFontPreferences().ui, "Arial");
+  assert.equal(store.useFontPreferences().uiWeight, 500);
+  assert.equal(store.applied.get("--font-ui"), '"Arial", var(--font-ui-default)');
+  assert.equal(store.applied.get("--font-ui-weight"), "500");
+  stop();
+  assert.equal(store.events.size, 0);
+});
+
 test("blocked storage and malformed saved values leave usable defaults and live editing", () => {
   const invalid = fixture({ initial: {
     [fonts.FONT_STORAGE_KEYS.ui]: "a".repeat(fonts.FONT_FAMILY_MAX_LENGTH + 1),

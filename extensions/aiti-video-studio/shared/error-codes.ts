@@ -1,0 +1,22 @@
+/** Chinese UI labels for common API error codes. Shared by server and client. */
+export const API_ERROR_ZH: Record<string, string> = {
+  project_required: "缺少工程参数",
+  project_not_found: "工程不存在",
+  workspace_invalid: "工作区无效或已达上限",
+  cache_dir_missing: "缓存目录未配置",
+  ffmpeg_missing: "未找到 ffmpeg；可下载 portable 版本",
+  ffprobe_missing: "未找到 ffprobe；可下载 portable 版本",
+  ffmpeg_download_failed: "ffmpeg 下载失败",
+  ffmpeg_unsupported_platform: "当前平台没有 portable ffmpeg，请手动安装",
+  desktop_display_missing: "未找到桌面显示环境",
+  desktop_window_missing: "未找到目标窗口",
+  desktop_window_invalid: "窗口几何信息无效",
+  desktop_capture_failed: "桌面捕获失败",
+  desktop_display_failed: "桌面显示不可用",
+  asset_too_large: "资产文件过大",
+  asset_not_found: "资产不存在",
+  asset_referenced: "资产仍被步骤引用",
+  tts_failed: "语音合成失败",
+  scene_invalid: "scene.json 校验失败",
+  unknown_action: "未知操作",
+};

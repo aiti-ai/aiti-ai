@@ -3,7 +3,12 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const os = require("node:os");
 
-const forwardedSignals = ["SIGINT", "SIGTERM"];
+// A Windows service manager stops a console app with CTRL_BREAK, which Node
+// reports as SIGBREAK. Listening for it keeps the launcher alive to wait for the
+// server instead of dying out from under it, which is how a service stop used to
+// leave every shell and background session running.
+const forwardedSignals =
+  process.platform === "win32" ? ["SIGINT", "SIGTERM", "SIGBREAK"] : ["SIGINT", "SIGTERM"];
 const shutdownTimeoutMs = 5_000;
 
 // The app or terminal that started pi-web may close its end of our stdout and
@@ -66,7 +71,11 @@ function wireChildProcessLifecycle(
       shuttingDown = true;
       shutdownTimer = setTimeout(forceKill, timeoutMs);
       shutdownTimer.unref();
-      child.kill(signal);
+      // Windows cannot deliver a signal to another process — child.kill() there
+      // always terminates — and the console has already sent this control to the
+      // child along with us. So the child's own cleanup runs (lib/server-process.ts)
+      // and the deadline is all that is left to enforce.
+      if (process.platform !== "win32") child.kill(signal);
     };
     signalHandlers.set(signal, handler);
     parentProcess.on(signal, handler);

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>draw.io preview</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #ffffff; }
+    html.dark, html.dark body { background: #1f1f1f; }
+    #host { width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+<div id="host"></div>
+<script>
+(function () {
+  var base = location.pathname.replace(/\/preview\.html$/, "");
+  // All viewer resources resolve against this extension's own static route.
+  window.STYLE_PATH = base + "/styles";
+  window.SHAPES_PATH = base + "/shapes";
+  window.STENCIL_PATH = base + "/stencils";
+  window.IMAGE_PATH = base + "/images";
+  window.GRAPH_IMAGE_PATH = base + "/img";
+  window.RESOURCES_PATH = base + "/resources";
+  window.RESOURCE_BASE = base + "/resources/grapheditor";
+  window.mxImageBasePath = "img";
+  window.mxBasePath = "mxgraph";
+  window.DRAW_MATH_URL = base + "/math4/es5";
+
+  var stencilLoaded = false;
+  var ready = false;
+  var pending = null;
+
+  function post(msg) {
+    try { parent.postMessage(JSON.stringify(msg), "*"); } catch (e) { /* ignore */ }
+  }
+
+  function render(xml, dark) {
+    document.documentElement.classList.toggle("dark", !!dark);
+    var old = document.getElementById("host");
+    var host = document.createElement("div");
+    host.id = "host";
+    host.className = "mxgraph";
+    if (old && old.parentNode) old.parentNode.replaceChild(host, old);
+    else document.body.appendChild(host);
+    var cfg = {
+      xml: xml,
+      border: 12,
+      "auto-fit": true,
+      resize: true,
+      nav: true,
+      toolbar: "pages zoom layers lightbox",
+      "show-link-icons": true
+    };
+    if (dark) cfg["dark-mode"] = "dark";
+    host.setAttribute("data-mxgraph", JSON.stringify(cfg));
+    try {
+      window.GraphViewer.createViewerForElement(host, function () { /* rendered */ });
+    } catch (e) {
+      post({ type: "drawio-preview-error", message: String(e && e.message || e) });
+    }
+  }
+
+  window.addEventListener("message", function (ev) {
+    if (ev.source !== parent) return;
+    var msg = ev.data;
+    if (typeof msg === "string") {
+      try { msg = JSON.parse(msg); } catch (e) { return; }
+    }
+    if (!msg || msg.type !== "drawio-preview-load") return;
+    if (typeof msg.xml !== "string" || !msg.xml.trim()) return;
+    if (!stencilLoaded) { pending = msg; return; }
+    render(msg.xml, msg.dark === true);
+  });
+
+  window.onDrawioViewerLoad = function () {
+    // Load the stencil dictionary override after the viewer core is available, then announce readiness.
+    var s = document.createElement("script");
+    s.src = "js/stencils.min.js";
+    s.onload = s.onerror = function () {
+      stencilLoaded = true;
+      ready = true;
+      post({ type: "drawio-preview-ready" });
+      if (pending) { var p = pending; pending = null; render(p.xml, p.dark === true); }
+    };
+    document.head.appendChild(s);
+  };
+})();
+</script>
+<script src="js/viewer-static.min.js"></script>
+</body>
+</html>

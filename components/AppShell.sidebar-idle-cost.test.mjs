@@ -52,7 +52,9 @@ test("C: the file tree does not refresh while the sidebar is closed, and reads o
   // The key still moves on every run: the file viewer's git refresh reads it too.
   const agentEnd = between(shell, "const handleAgentEnd = useCallback", "\n  // The badge is for an unseen tab");
   assert.match(agentEnd, /\n    setExplorerRefreshKey\(\(k\) => k \+ 1\);/);
-  assert.match(shell, /gitRefreshKey=\{explorerRefreshKey\}/);
+  // The fork passes it as an object property into the FileViewer props spread,
+  // not as a JSX attribute (same value, same consumer).
+  assert.match(shell, /gitRefreshKey: explorerRefreshKey,/);
   // The sidebar holds a refresh back while closed and reads once on the open.
   const deferred = between(sidebar, "const explorerKeySeenRef = useRef<number | undefined>(undefined);", "}, [explorerRefreshKey, visible]);");
   assert.match(deferred, /if \(explorerRefreshKey === undefined \|\| !visible\) return;/);
