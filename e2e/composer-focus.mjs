@@ -164,8 +164,10 @@ export async function checkComposerPageKeys(page, { base, sessionId }) {
   await page.keyboard.press("PageUp");
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const up = await scroll();
-  assert.ok(before.top - up.top > before.height / 2 && before.top - up.top < before.height,
-    `PageUp moved ${before.top - up.top}px in a ${before.height}px transcript`);
+  // [fork] transcript rows use content-visibility:auto, so scrollHeight changes while they lay out
+  // and the scrollTop delta can exceed a page; the distance from the tail is what the key controls.
+  assert.ok(up.tail > before.height / 2 && up.tail < before.height,
+    `PageUp left ${up.tail}px of tail in a ${before.height}px transcript (top ${before.top} -> ${up.top})`);
   await page.keyboard.press("PageDown");
   assert.ok((await scroll()).tail < 2, "PageDown goes back to the end");
   assert.equal(await input.evaluate(el => document.activeElement === el), true);
