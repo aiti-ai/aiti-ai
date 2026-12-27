@@ -5,7 +5,7 @@
  */
 import { Badge, Icon, StatusDot, toneColor, type Tone } from "../ui-kit";
 import { groupTunnelOptions, type TunnelGroupDef, type TunnelMetaLike } from "../tunnel-groups";
-import { easytierStatusMeta, tailscaleStatusMeta, type VpnStatusResponse } from "../vpn-status";
+import { easytierStatusMeta, tailscaleStatusMeta, useVpnStatus, type VpnStatusResponse } from "../vpn-status";
 import type { ParamSpec } from "../types-shim";
 
 export interface TunnelPickerProps {
@@ -26,7 +26,10 @@ function providerLabel(type: string, t: (k: string) => string): string {
   return type;
 }
 
-export function TunnelPicker({ value, onChange, types, schemas, metas, groups, vpnStatus, t, disabled }: TunnelPickerProps) {
+export function TunnelPicker({ value, onChange, types, schemas, metas, groups, vpnStatus: vpnStatusProp, t, disabled }: TunnelPickerProps) {
+  // Live VPN status unless the caller supplies one (both tabs render the picker without the prop).
+  const { status: liveVpnStatus } = useVpnStatus({ enabled: vpnStatusProp === undefined });
+  const vpnStatus = vpnStatusProp ?? liveVpnStatus;
   const counts: Record<string, number> = Object.fromEntries(types.map((k) => [k, (schemas?.[k] ?? []).length]));
   const grouped = groupTunnelOptions(types, metas, groups, counts);
   if (grouped.length === 0) return null;

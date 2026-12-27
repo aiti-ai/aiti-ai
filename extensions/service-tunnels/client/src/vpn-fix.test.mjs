@@ -35,6 +35,11 @@ test("fixCommandsFromText extracts quoted tailscale commands without duplicates"
     "sudo tailscale up --timeout=15s",
     "sudo tailscale set --operator=$USER",
   ]);
+  // Only commands the server accepts may surface as Run fix suggestions
+  assert.deepEqual(mod.fixCommandsFromText("Use 'sudo tailscale up --force-reauth'. Then 'tailscale down'."), []);
+  assert.deepEqual(mod.fixCommandsFromText("Use 'sudo tailscale up --force-reauth' or 'sudo tailscale set --operator=$USER'."), [
+    "sudo tailscale set --operator=$USER",
+  ]);
 });
 
 test("pickFixCommand prefers the one-time --operator grant", () => {
@@ -43,13 +48,21 @@ test("pickFixCommand prefers the one-time --operator grant", () => {
   assert.equal(mod.pickFixCommand([]), null);
 });
 
-test("openExternalUrl opens links in a new window (webviews ignore target=_blank)", () => {
+test("openExternalUrl opens links in a new window and leaves modified clicks alone", () => {
   const calls = [];
   let prevented = 0;
-  mod.openExternalUrl({ preventDefault: () => { prevented++; } }, "https://login.tailscale.com/a/x", (u, t, f) => calls.push([u, t, f]));
+  mod.openExternalUrl({ preventDefault: () => { prevented++; }, button: 0 }, "https://login.tailscale.com/a/x", (u, t, f) => calls.push([u, t, f]));
   assert.equal(prevented, 1);
   assert.deepEqual(calls, [["https://login.tailscale.com/a/x", "_blank", "noopener,noreferrer"]]);
-  // empty url: no-op, default action untouched
+  // Modified clicks / non-primary buttons: browser handles them natively
+  mod.openExternalUrl({ preventDefault: () => { prevented++; }, metaKey: true }, "https://x/y", (u) => calls.push(u));
+  mod.openExternalUrl({ preventDefault: () => { prevented++; }, button: 1 }, "https://x/y", (u) => calls.push(u));
+  assert.equal(prevented, 1);
+  assert.equal(calls.length, 1);
+  // open threw: leave the anchor's native target=_blank as fallback (no preventDefault)
+  mod.openExternalUrl({ preventDefault: () => { prevented++; } }, "https://x/y", () => { throw new Error("blocked"); });
+  assert.equal(prevented, 1);
+  // Empty url: no-op
   mod.openExternalUrl({ preventDefault: () => { prevented++; } }, "", (u) => calls.push(u));
   assert.equal(prevented, 1);
   assert.equal(calls.length, 1);

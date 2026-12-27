@@ -224,7 +224,7 @@ export function VpnProvidersCard({ t, onChanged, providers, authMetas }: {
               {t(tsMeta.key)}
             </span>
             {ts?.installed && (ts.needsLogin || ts.stopped) && (
-              <button type="button" style={btn("primary")} disabled={busy !== null} onClick={signIn} title={t("vpn.tailscale.notInstalledHint")}>
+              <button type="button" style={btn("primary")} disabled={busy !== null} onClick={signIn}>
                 {busy === "ts-login" ? t("vpn.action.signingIn") : t("vpn.action.signIn")}
               </button>
             )}

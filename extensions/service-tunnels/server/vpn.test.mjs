@@ -81,11 +81,13 @@ test("readVpnStatus: installed Running parses rules, marks managed tunnels, list
     },
     tunnels: {
       list: () => [
-        { name: "svc", type: "tailscale", running: true, url: "https://node.tailnet.ts.net", external: { provider: "tailscale", mode: "serve", httpsPort: 443 } },
+        { name: "svc", type: "tailscale", running: true, url: "https://node.tailnet.ts.net", external: { provider: "tailscale", mode: "funnel", httpsPort: 443 } },
+        { name: "off", type: "tailscale", running: false, url: null, external: { provider: "tailscale", mode: "serve", httpsPort: 8443 } },
         { name: "phone", type: "easytier", running: true, url: null, phoneAccess: { setupUrl: "http://127.0.0.1:9/tok/", phoneUrl: "http://127.0.0.1:4180", phonePort: 4180, gatePort: 24567, user: "alice", pairing: true, nodes: ["tcp://n:11010"] } },
       ],
       configs: () => [
-        { name: "svc", type: "tailscale", target: 3000, access: "serve", httpsPort: 443 },
+        { name: "svc", type: "tailscale", target: 3000, access: "funnel", httpsPort: 443 },
+        { name: "off", type: "tailscale", target: 4000, access: "serve", httpsPort: 8443 },
         { name: "phone", type: "easytier", target: 4180 },
       ],
     },
@@ -110,8 +112,8 @@ test("readVpnStatus: installed Running parses rules, marks managed tunnels, list
   assert.equal(r443.tunnelName, "svc");
   assert.equal(r443.tunnelRunning, true);
   assert.equal(out.tailscale.rules.find((r) => r.httpsPort === 8443).managed, false);
-  assert.equal(out.tailscale.tunnels.length, 1);
-  assert.equal(out.tailscale.tunnels[0].httpsPort, 443);
+  assert.equal(out.tailscale.tunnels.length, 2);
+  assert.equal(out.tailscale.tunnels.find((x) => x.name === "svc").httpsPort, 443);
   assert.equal(out.easytier.installed, true);
   assert.equal(out.easytier.canInstall, false);
   assert.equal(out.easytier.tunnels.length, 1);

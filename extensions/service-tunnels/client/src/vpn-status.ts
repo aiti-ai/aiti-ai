@@ -117,10 +117,10 @@ export function useVpnStatus(opts?: { enabled?: boolean }) {
     alive.current = true;
     return () => { alive.current = false; };
   }, []);
-  const reload = useCallback((silent = true) => {
-    if (!enabled) return;
+  const reload = useCallback((silent = true): Promise<void> => {
+    if (!enabled) return Promise.resolve();
     if (!silent) setLoading(true);
-    fetchVpnStatus()
+    return fetchVpnStatus()
       .then((d) => {
         if (!alive.current) return;
         setStatus(d);

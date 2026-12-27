@@ -61,13 +61,14 @@ export async function handleVpnApi(
         if (!FIX_COMMAND_RE.test(command)) {
           return json({ error: `unsupported fix command: ${command.slice(0, 120)}` }, 400);
         }
+        type RunResult = { ok?: boolean; sessionId?: string; error?: string };
         const runner = ctx.services?.get?.("aiti-cmd.runner") as {
-          run?: (opts: { command: string; name?: string; source?: string; sandbox?: string }) => { ok?: boolean; sessionId?: string; error?: string };
+          run?: (opts: { command: string; name?: string; source?: string; sandbox?: string }) => RunResult | Promise<RunResult>;
         } | undefined;
         if (!runner || typeof runner.run !== "function") {
           return json({ error: "aiti-cmd terminal extension is not available" }, 503);
         }
-        const r = runner.run({ command, name: "Tailscale fix", source: "service", sandbox: "none" });
+        const r = await Promise.resolve(runner.run({ command, name: "Tailscale fix", source: "service", sandbox: "none" }));
         if (!r?.ok || !r.sessionId) return json({ error: r?.error || "failed to start terminal session" }, 500);
         return json({ ok: true, sessionId: r.sessionId, command });
       }

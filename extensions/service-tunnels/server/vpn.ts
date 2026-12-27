@@ -263,6 +263,11 @@ function tunnelRows(st: ServiceTunnels, type: "tailscale" | "easytier"): VpnTunn
   }
 }
 
+/** True when a running panel-managed tailscale tunnel owns this Serve/Funnel rule. */
+function tunnelMatchesRule(t: VpnTunnelRow, httpsPort: number, mode?: TailscaleAccessMode): boolean {
+  return t.running && t.httpsPort === httpsPort && (!mode || !t.mode || t.mode === mode);
+}
+
 export interface VpnStatusOptions {
   toolStatus?: unknown;
   allowDownload?: boolean;
@@ -434,7 +439,7 @@ export async function readVpnStatus(st: ServiceTunnels, opts: VpnStatusOptions =
     }
     const rules = parseServeRules(serveRes.code === 0 ? serveRes.stdout : "", parsed);
     for (const rule of rules) {
-      const managed = tsTunnels.find((t) => t.httpsPort === rule.httpsPort);
+      const managed = tsTunnels.find((t) => tunnelMatchesRule(t, rule.httpsPort, rule.mode));
       if (managed) {
         rule.managed = true;
         rule.tunnelName = managed.name;
@@ -485,7 +490,7 @@ export async function stopTailscaleRule(
     throw new Error(`invalid Tailscale HTTPS port: ${httpsPort} (expected 443, 8443 or 10000)`);
   }
   if (mode !== "serve" && mode !== "funnel") throw new Error(`invalid Tailscale mode: ${String(mode)}`);
-  const managed = tunnelRows(st, "tailscale").find((t) => t.running && t.httpsPort === httpsPort && (!t.mode || t.mode === mode));
+  const managed = tunnelRows(st, "tailscale").find((t) => tunnelMatchesRule(t, httpsPort, mode));
   if (managed) {
     await stopExposeWithResources(managed.name);
     try { removeExposeStartedAt(managed.name); } catch { /* ignore */ }

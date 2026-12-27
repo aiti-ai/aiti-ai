@@ -19,6 +19,7 @@ export function VpnStatusBar({ t, onManage }: {
   const etMeta = easytierStatusMeta(et);
   const etRunning = (et?.tunnels ?? []).filter((x) => x.running).length;
   const msgFixes = msg ? fixCommandsFromText(msg.text) : [];
+  const tsErrorFixes = ts?.error ? fixCommandsFromText(ts.error) : [];
 
   useEffect(() => {
     if (ts?.connected) setMsg((m) => (m && m.tone === "warn" ? null : m));
@@ -131,6 +132,16 @@ export function VpnStatusBar({ t, onManage }: {
         </div>
       </div>
       {error && <Alert tone="danger" style={{ marginTop: 6 }}>{t("vpn.loadFailed")}: {error}</Alert>}
+      {ts?.error && (
+        <Alert tone="danger" style={{ marginTop: 6 }}>
+          {ts.error}
+          {tsErrorFixes.length > 0 && (
+            <button type="button" style={{ ...btnStyle("primary", true), marginLeft: 8 }} disabled={busy !== null} onClick={() => void runFix(tsErrorFixes)} title={pickFixCommand(tsErrorFixes) || undefined}>
+              {busy === "ts-fix" ? "…" : t("vpn.action.runFix")}
+            </button>
+          )}
+        </Alert>
+      )}
       {msg && (
         <Alert tone={msg.tone} style={{ marginTop: 6 }}>
           {msg.text}
