@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import net from "node:net";
-import { handleApi } from "./api.ts";
+import { handleApi, resetToolStatusCache } from "./api.ts";
 import { getInjectRegistry } from "./inject-registry.ts";
 
 // 自检端口钉死 3000：产品 getPiWebPort() 读 process.env.PORT（宿主实例的 shell 常导出
@@ -392,6 +392,31 @@ test("POST set-allow-tool-download / user-summary", async () => {
   const d = await json(sum);
   assert.ok(Array.isArray(d.rows));
   assert.ok(d.rows.some((r) => r.provider === "basic"));
+});
+
+test("POST set-allow-tool-download invalidates cached tool status", async () => {
+  let allow = true;
+  let listCalls = 0;
+  setSt(mockSt({
+    tools: {
+      allowDownload: () => allow,
+      list: () => { listCalls += 1; return []; },
+      setAllowDownload: (v) => { allow = !!v; },
+    },
+  }));
+  resetToolStatusCache();
+  try {
+    const ctxStatus = { ...ctx, path: ["status"], searchParams: new URLSearchParams("lang=en") };
+    const first = await json(await handleApi(new Request("http://x/api/extensions/service-tunnels/status?lang=en"), ctxStatus));
+    assert.equal(first.allowToolDownload, true);
+    const callsAfterFirst = listCalls;
+    await handleApi(new Request("http://x", { method: "POST", body: JSON.stringify({ action: "set-allow-tool-download", allowDownload: false }) }), { ...ctx, method: "POST", path: ["status"] });
+    const second = await json(await handleApi(new Request("http://x/api/extensions/service-tunnels/status?lang=en"), ctxStatus));
+    assert.equal(second.allowToolDownload, false);
+    assert.ok(listCalls > callsAfterFirst, "cache should be re-probed after toggling downloads");
+  } finally {
+    resetToolStatusCache();
+  }
 });
 
 test("POST preset-save/load/delete 往返 + 敏感值加密", async () => {

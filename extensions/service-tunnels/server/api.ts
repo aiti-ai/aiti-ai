@@ -877,6 +877,7 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
         }
         case "set-allow-tool-download": {
           st.tools.setAllowDownload(!!b.allowDownload);
+          resetToolStatusCache();
           return json({ allowToolDownload: st.tools.allowDownload() });
         }
         case "user-summary": {
