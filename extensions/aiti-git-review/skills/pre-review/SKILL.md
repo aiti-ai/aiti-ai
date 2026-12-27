@@ -1,5 +1,6 @@
 ---
 name: pre-review
+description: "AI pre-review for aiti-git-review tasks: review the change set file by file, read diffs and existing annotations, add severity-tagged review comments and summarize a final verdict for the human reviewer. Use when a git review task asks for an AI pre-review of uncommitted changes or a diff between two revisions; needs the aiti_review_* tools injected by the aiti-git-review review session."
 title: Git 代码审核 · AI 预审
 title.en: "Git review: AI pre-review"
 placeholder: 先预审一遍未提交变更，直接标问题…

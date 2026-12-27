@@ -1,5 +1,6 @@
 ---
 name: windows-virtual-display
+description: "Install or repair the IddCx virtual display on Windows (driver + device node) through aiti-ui-env; use when the panel install failed or the machine needs an extra virtual monitor."
 title: AI 帮我装 Windows 虚拟显示器
 title.en: "AI: install a Windows virtual display"
 placeholder: 描述你的显示器情况（如：无头服务器、没有物理显示器、想加一块副屏）…

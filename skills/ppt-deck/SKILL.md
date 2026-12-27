@@ -177,6 +177,13 @@ Narration lives in the deck itself, after the slides:
 - `audio`: optional recorded voice, `subtitle`: optional subtitle text;
 - never rendered into the slide - presentation and published pages do not show it.
 
+## Demo and docs
+
+- `demo/slides.html` — verified 4-slide demo (title / bullets / cards / table); `demo/screenshots/`
+  holds its preview PNGs and `demo/README.md` walks through validate → preview → export → import.
+- Docs: [extension page](https://aiti.pw/extensions/aiti-ppt.html) ·
+  [npm package](https://www.npmjs.com/package/@aiti-ai/ppt-deck)
+
 ## Quality loop
 
 1. Draft HTML.

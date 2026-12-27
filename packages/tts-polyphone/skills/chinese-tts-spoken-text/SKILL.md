@@ -1,7 +1,7 @@
 ---
 name: chinese-tts-spoken-text
 title: Convert Chinese text to TTS-friendly spoken text (polyphone disambiguation) / 中文文案转口播文本（多音字消歧）
-description: Convert Chinese text to TTS-friendly spoken text before speech synthesis or read-aloud: rewrite error-prone polyphones (行/重/长/率…) to same-sound stand-ins via the tts-polyphone CLI, so engines read 一行代码 as háng while the displayed text keeps 一行代码. 把中文文案转成 TTS/朗读友好的口播文本（多音字消歧）。Use when generating narration, captions-for-voice, read-aloud copy, or any text an AI/TTS voice will speak. 当你要生成会被语音合成/朗读念出来的中文文案时使用。
+description: "Convert Chinese text to TTS-friendly spoken text before speech synthesis or read-aloud: rewrite error-prone polyphones (行/重/长/率…) to same-sound stand-ins via the tts-polyphone CLI, so engines read 一行代码 as háng while the displayed text keeps 一行代码. 把中文文案转成 TTS/朗读友好的口播文本（多音字消歧）。Use when generating narration, captions-for-voice, read-aloud copy, or any text an AI/TTS voice will speak. 当你要生成会被语音合成/朗读念出来的中文文案时使用。"
 ---
 
 # chinese-tts-spoken-text · 文字 → 口播文字（多音字消歧）
@@ -62,6 +62,17 @@ those**. 内置默认表已覆盖常见纠错，**常见词无需自己写规则
    `to` 里不要放句读标点（会破坏按句分段的字幕/断句管线）。
 5. Spot-check with `--json`: compare input/output, confirm only the intended words changed.
    结果交付前用 `--json` 抽查：对比 input/output，确认只改了预期词。
+
+## Examples / 示例
+
+`examples/` ships a real before/after pair produced with this CLI:
+
+- `examples/input.txt` → `examples/spoken.txt` — copy in, exact built-in-table output out
+  （输入稿 → 实际口播输出；含 `下载` 保持不变这类对照）
+- `examples/custom-rules.json` — custom rule file for proper nouns (`--validate` passes)
+- `examples/README.md` — the before/after table and exact commands
+
+Docs: [npm README](https://www.npmjs.com/package/@aiti-ai/tts-polyphone) · [extension page](https://aiti.pw/extensions/tts-polyphone.html)
 
 ## Programmatic use / 编程接入
 

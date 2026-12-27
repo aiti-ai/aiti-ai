@@ -182,11 +182,19 @@ npx skills add aiti-ai/aiti-ai --skill ppt-deck -a claude-code
 
 | Skill | Purpose |
 |---|---|
-| `ppt-deck` | Author a 16:9 HTML slide deck and export it to editable or image PPTX |
-| `chinese-tts-spoken-text` | Rewrite Chinese copy into TTS-friendly spoken text (polyphone disambiguation) |
+| [`ppt-deck`](./skills/ppt-deck) | Author a 16:9 HTML slide deck and export it to editable or image PPTX |
+| [`chinese-tts-spoken-text`](./skills/chinese-tts-spoken-text) | Rewrite Chinese copy into TTS-friendly spoken text (polyphone disambiguation) |
 | `video-authoring` | Author `scene.json` demo scripts and record deterministic demo videos |
 | `extension-ui` | Operate the aiti-video-studio panel in the browser |
 | `media-transcribe` | Transcribe audio/video into timestamped text and `srt`/`vtt` sidecars |
+| `containers-ops` | Container troubleshooting with aiti-containers (docker / podman / nerdctl) |
+| `pre-review` | AI pre-review of git changes with aiti-git-review |
+| `model-wizard` | Search providers, fill tokens, test connectivity and write `models.json` |
+| `model-params-fill` | Look up authoritative model parameters and fill them back into the model wizard |
+| `ui-env-setup` | Pick the display mode (desktop / headless / virtual display) for UI work |
+| `windows-virtual-display` | Install or repair the IddCx virtual display on Windows |
+
+Full catalog (locations, examples, docs links): [`skills/README.md`](./skills/README.md).
 
 The npm package ships the standalone skills under `skills/`, so after `npm install @aiti-ai/pi-web` you can also run `npx skills sync`. Requires Node.js 22.20+ for the `skills` CLI.
 

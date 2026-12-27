@@ -73,6 +73,14 @@ node scripts/publish.mjs deck.html --target github-pages --push --repo <git-url>
 Dimensions are inches: `--width 10 --height 5.625` is 16:9. Other options:
 `--selector`, `--browser-width/height`, `--lang`, `--no-pseudo`, `--json`.
 
+## Examples and docs
+
+- `demo/slides.html` — verified 4-slide demo (title / bullets / cards / table); preview renders live
+  in `demo/screenshots/`, and `demo/README.md` walks through validate → preview → export → import
+- Authoring guide: `SKILL.md` · references: `references/design-guide.md`, `references/conversion-whitelist.md`
+- Extension page: [中文](https://aiti.pw/extensions/aiti-ppt.html) · [English](https://aiti.pw/en/extensions/aiti-ppt.html)
+- npm package: <https://www.npmjs.com/package/@aiti-ai/ppt-deck>
+
 ## Layout
 
 ```
@@ -89,7 +97,8 @@ scripts/publish.mjs             interactive static site + GitHub Pages / EdgeOne
 scripts/export.mjs              editable / image export + output self-check
 scripts/smoke.mjs                end-to-end self test (includes the round trip)
 demo/slides.html                4-slide verified demo
-demo/screenshots/              HTML vs exported PPTX comparison sheets
+demo/screenshots/              preview PNGs of the 4 demo slides
+demo/README.md                 demo walkthrough + docs links
 ```
 
 ## Known limits

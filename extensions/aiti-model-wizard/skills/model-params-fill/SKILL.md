@@ -1,5 +1,6 @@
 ---
 name: model-params-fill
+description: "Fill in missing model parameters when a model was saved as a bare entry: look up authoritative data online (official docs, the /models endpoint, models.dev), write it to the runtime model store and backfill context window, max tokens, reasoning, modalities and cost into the model wizard parameter panel. Use when a model in the model wizard has no parameters."
 title: AI 帮我补全模型参数（查权威数据 → 写 models-store → 回填参数）
 title.en: "AI: fill in missing model parameters (look up authoritative data → write models-store → backfill)"
 placeholder: 哪个模型缺参数？比如 provider 里的 glm-5、kimi-k3…（或贴模型 id 列表）…

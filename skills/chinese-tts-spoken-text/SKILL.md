@@ -63,6 +63,17 @@ those**. 内置默认表已覆盖常见纠错，**常见词无需自己写规则
 5. Spot-check with `--json`: compare input/output, confirm only the intended words changed.
    结果交付前用 `--json` 抽查：对比 input/output，确认只改了预期词。
 
+## Examples / 示例
+
+`examples/` ships a real before/after pair produced with this CLI:
+
+- `examples/input.txt` → `examples/spoken.txt` — copy in, exact built-in-table output out
+  （输入稿 → 实际口播输出；含 `下载` 保持不变这类对照）
+- `examples/custom-rules.json` — custom rule file for proper nouns (`--validate` passes)
+- `examples/README.md` — the before/after table and exact commands
+
+Docs: [npm README](https://www.npmjs.com/package/@aiti-ai/tts-polyphone) · [extension page](https://aiti.pw/extensions/tts-polyphone.html)
+
 ## Programmatic use / 编程接入
 
 - Node/浏览器（browser bundles）：`npm i @aiti-ai/tts-polyphone` → `applyPolyphone(text)`

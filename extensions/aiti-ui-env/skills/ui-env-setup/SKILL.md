@@ -1,5 +1,6 @@
 ---
 name: ui-env-setup
+description: "Choose the aiti-ui-env display mode (prefer-desktop / prefer-headless / always-desktop / always-headless) from the user's scenario description and switch aiti-ui-env to it. Use when UI automation needs the right display environment."
 title: AI 帮我选显示模式
 title.en: "AI: choose a display mode"
 placeholder: 描述你的场景（如：我在跑带界面的浏览器自动化，想从浏览器看）…

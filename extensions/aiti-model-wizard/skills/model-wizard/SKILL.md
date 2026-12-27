@@ -1,5 +1,6 @@
 ---
 name: model-wizard
+description: "Add an AI provider and its models with aiti-model-wizard: search the provider catalog, fill the API token, test connectivity, pick models and write models.json; supports a single key and multi-key rotation (apiKeys with name/rpm). Use when the user wants to add or configure a model provider."
 title: AI 帮我添加 AI 提供商/模型
 title.en: "AI: add an AI provider/model"
 placeholder: 想加哪个提供商/模型？比如 DeepSeek、智谱 GLM、Kimi、硅基流动…（或贴一个 API 地址）…

@@ -1,5 +1,6 @@
 ---
 name: containers-ops
+description: "Container troubleshooting with the aiti-containers extension agent tools (docker / podman / nerdctl): locate containers, read logs, exec inside a container to verify and propose executable fixes (ask before dangerous actions). Use when a container or service misbehaves and you need to inspect, read logs or repair it."
 title: 容器排障（aiti-containers 面板 / docker & podman）
 title.en: "Container troubleshooting (aiti-containers panel / docker & podman)"
 placeholder: 哪个容器/服务不正常？报什么错？最近改了什么…
