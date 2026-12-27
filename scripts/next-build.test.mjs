@@ -124,6 +124,9 @@ fs.writeFileSync(path.join(dist, "types", "routes.d.ts"), "export {};\\n");
 fs.writeFileSync(path.join(dist, "required-server-files.json"), JSON.stringify({ config: { distDir: dist } }));
 fs.mkdirSync(path.join(dist, "server"), { recursive: true });
 fs.writeFileSync(path.join(dist, "server", "chunk.js"), 'const c={distDir:"' + dist + '"};');
+// standalone output nests a copy of the dist dir under standalone/<distDir>
+fs.mkdirSync(path.join(dist, "standalone", dist, "server"), { recursive: true });
+fs.writeFileSync(path.join(dist, "standalone", dist, "server", "page.js"), 'require("' + dist + '/server/chunk.js");');
 // keep whatever cache seed was moved into the build dir
 `;
   writeFileSync(join(repo, "node_modules", "next", "dist", "bin", "next"), fakeNext);
@@ -181,6 +184,11 @@ test("npm run build flow: builds into .next.build, swaps on success, restores re
     assert.ok(existsSync(join(repo, ".next", "types", "routes.d.ts")));
     // the temp dist name was retargeted inside the built artifacts
     assert.match(readFileSync(join(repo, ".next", "server", "chunk.js"), "utf8"), /distDir:"\.next"/);
+    // and the nested standalone copy was renamed to the real dist dir too
+    const standalonePage = join(repo, ".next", "standalone", ".next", "server", "page.js");
+    assert.ok(existsSync(standalonePage), "standalone nested dist dir renamed to .next");
+    assert.ok(!existsSync(join(repo, ".next", "standalone", ".next.build")));
+    assert.match(readFileSync(standalonePage, "utf8"), /require\("\.next\/server\/chunk\.js"\)/);
     assert.equal(JSON.parse(readFileSync(join(repo, ".next", "required-server-files.json"), "utf8")).config.distDir, ".next");
     assert.ok(!existsSync(join(repo, ".next.build")), "temp build dir removed by the swap");
     assert.ok(!existsSync(join(repo, ".next.lock")), "lock released");

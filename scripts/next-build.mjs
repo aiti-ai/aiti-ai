@@ -133,6 +133,20 @@ export function rewriteDistDirRefs(rootAbs, fromDist, toDist) {
   return changed;
 }
 
+/** Next's standalone output nests a copy of the dist dir under `standalone/<distDir>`;
+ *  rename that copy from the temp name to the real target before the swap. */
+export function renameStandaloneDistDir(tmpAbs, tmpDist, targetDist) {
+  if (tmpDist === targetDist) return false;
+  const from = join(tmpAbs, "standalone", tmpDist);
+  const to = join(tmpAbs, "standalone", targetDist);
+  if (!existsSync(from)) return false;
+  // Tracing can leave a partial dist dir under the real name in the same output tree;
+  // the configured dist copy is the complete one, so it replaces that directory.
+  if (existsSync(to)) rmSync(to, { recursive: true, force: true });
+  renameSync(from, to);
+  return true;
+}
+
 /** Point next-env.d.ts at the real dist dir (Next wrote the temp one). */
 export function rewriteNextEnvText(text, tmpDist, targetDist) {
   const from = `./${tmpDist.replace(/\\/g, "/")}/`;
@@ -312,6 +326,9 @@ function main() {
     }
     if (ok) {
       try {
+        if (renameStandaloneDistDir(tmpAbs, tmpDist, targetDist)) {
+          console.log(`[build] standalone dist dir ${tmpDist} → ${targetDist}`);
+        }
         const retargeted = rewriteDistDirRefs(tmpAbs, tmpDist, targetDist);
         if (retargeted > 0) console.log(`[build] retargeted ${retargeted} built file(s) from ${tmpDist} to ${targetDist}`);
         swapBuiltDir(tmpAbs, targetAbs);
