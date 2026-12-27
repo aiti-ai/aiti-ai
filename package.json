@@ -42,6 +42,8 @@
     "!extensions/aiti-ppt/**",
     "!extensions/aiti-word-superdoc",
     "!extensions/aiti-word-superdoc/**",
+    "!extensions/aiti-drawio-selfhost",
+    "!extensions/aiti-drawio-selfhost/**",
     "!extensions/aiti-testagent",
     "!extensions/aiti-testagent/**",
     "!extensions/aiti-testagent-native",

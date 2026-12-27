@@ -37,8 +37,9 @@ mkdir -p "$BUILD_HOME" "$DEST"
 
 # Allow-list exclusions (design §8.1): dev samples / isolation-only / infrastructure stay out of the production image;
 # aiti-word-superdoc bundles SuperDoc (AGPL-3.0) and is excluded from every distribution channel (npm files, images, archives);
-# aiti-testagent / aiti-testagent-native are test tooling and are not shipped either (npm files, images, archives)
-EXCLUDE="^(_shared|shared|templates|ai-configs|sm-demo-source|demo|demo-lazy|aiti-crash-fatal|aiti-word-superdoc|aiti-testagent|aiti-testagent-native)$"
+# aiti-testagent / aiti-testagent-native are test tooling and are not shipped either (npm files, images, archives);
+# aiti-drawio-selfhost is a default standalone package (published independently, not bundled in the pi-web main package / images / archives)
+EXCLUDE="^(_shared|shared|templates|ai-configs|sm-demo-source|demo|demo-lazy|aiti-crash-fatal|aiti-word-superdoc|aiti-testagent|aiti-testagent-native|aiti-drawio-selfhost)$"
 
 for d in */; do
   ext="${d%/}"

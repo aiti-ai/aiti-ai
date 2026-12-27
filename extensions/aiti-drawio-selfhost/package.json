@@ -1,0 +1,68 @@
+{
+  "name": "@aiti-ai/aiti-drawio-selfhost",
+  "version": "0.1.0",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "description": "Self-hosted .drawio support for aiti-editor: read-only preview (draw.io viewer) + visual editing (self-hosted draw.io embed editor), fully offline without Docker",
+  "displayNameI18n": {
+    "en": "draw.io Diagrams"
+  },
+  "descriptionI18n": {
+    "zh-CN": "自托管 .drawio 支持：只读预览 + 可视化编辑（自托管 draw.io 静态版，完全离线，无需 Docker）"
+  },
+  "main": "index.ts",
+  "type": "commonjs",
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
+    "vendor": "node tools/vendor-drawio.mjs",
+    "deploy": "node tools/deploy.mjs",
+    "prepack": "node tools/vendor-drawio.mjs && node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs"
+  },
+  "files": [
+    "index.ts",
+    "server",
+    "web",
+    "dist",
+    "vendor/drawio",
+    "vendor/drawio.lock.json",
+    "icon.svg",
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-drawio-selfhost",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "keywords": [
+    "aiti-ext",
+    "aiti-editor",
+    "drawio",
+    "diagram",
+    "self-hosted"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-drawio-selfhost"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.61"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "license": "MIT",
+  "contentHash": "3683181ba0efaf4b"
+}

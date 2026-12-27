@@ -14,6 +14,7 @@ import { markdownPreviewHtml, markdownRenderHtml, preparePrintDocument, frontmat
 import { markdownToDocxBlob } from "./export-docx";
 import { renderMermaidForDocx } from "./mermaid-render";
 import { previewKindOf, defaultViewModeOf, previewModeItems } from "./preview";
+import { capabilityBadge, extOf } from "./arbiter";
 import { absPreviewBase, docDirRel, namespaceRootOf, previewBasePath, previewDocBase, resolvePreviewPath } from "./preview-resource";
 import { sameDiskSig, shouldAutoReload, sigOfFrame, mediaUrlWithBust, previewBudget, diffRange, DISK_RELOAD_QUIET_MS, DISK_RELOAD_MAX_MS, type DiskSig } from "./disk-refresh";
 import { createCoalescer, type Coalescer } from "./coalesce";
@@ -1060,7 +1061,7 @@ export function EditorApp(props: Record<string, any>) {
         loadFull();
       })
       .catch(() => { loadFull(); }); // stat unavailable (old host / blip) → fall back to the legacy path
-  }, [filePath, sourceSessionId, detectLanguage, language, openEncoding]);
+  }, [filePath, sourceSessionId, detectLanguage, language, openEncoding, thirdParty ? thirdParty.id : ""]);
 
   useEffect(() => {
     loadContent();
@@ -3143,6 +3144,18 @@ export function EditorApp(props: Record<string, any>) {
 <FileToolbar
         filePath={filePath}
         about={aboutProp}
+        openWith={arbChain.length > 1 ? {
+          items: arbChain.map((p: any) => ({
+            id: p.id,
+            displayName: p.displayName || p.id,
+            source: p.sourceExt,
+            badge: capabilityBadge(p),
+            active: p.id === activeProvider?.id,
+            isDefault: ((window as any).__aitiEditor?.getEditorPrefs?.() || {})[extOf(filePath)] === p.id,
+          })),
+          onPick: (id: string) => { (window as any).__aitiEditor?.setActiveProvider?.(filePath, id); },
+          onSetDefault: (id: string) => { (window as any).__aitiEditor?.setActiveProvider?.(filePath, id, { makeDefault: true }); },
+        } : undefined}
         onSave={!isReadOnly ? () => doSave(false) : undefined}
         onSaveAs={!isReadOnly ? () => doSaveAsText() : undefined}
         onReload={doReload}
