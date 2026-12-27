@@ -941,7 +941,6 @@ export const zhCNLocale: LocalePlugin = {
     "files.hiddenExcluded": "默认隐藏（生成或依赖目录）",
     "files.insertPath": "将路径插入聊天",
     "files.mention": "提及",
-    "files.pickElement": "点选元素",
     "files.contents": "目录",
     "files.download": "下载文件",
     "files.more": "更多操作",

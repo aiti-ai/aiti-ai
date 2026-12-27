@@ -872,7 +872,6 @@ export const zhTWLocale: LocalePlugin = {
     "files.hiddenExcluded": "預設隱藏（產生或相依目錄）",
     "files.insertPath": "將路徑插入聊天",
     "files.mention": "提及",
-    "files.pickElement": "點選元素",
     "files.contents": "目錄",
     "files.download": "下載檔案",
     "files.more": "更多操作",
