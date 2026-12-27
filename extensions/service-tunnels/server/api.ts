@@ -91,6 +91,7 @@ import { handleLoginApi } from "./api/login.ts";
 import { handleDdnsApi } from "./api/ddns.ts";
 import { handleDoctorApi, doctorMockEnabled } from "./api/doctor.ts";
 import { handleSelfRecoApi } from "./api/self-reco.ts";
+import { handleVpnApi } from "./api/vpn.ts";
 import { cachedCapabilities, detectCapabilities } from "./capabilities.ts";
 
 /** enrolled 列表：优先库 0.3.41+ 的 enrolled()，旧实例回退 bindings() 过滤
@@ -240,6 +241,11 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
     allowDownload: () => cachedToolStatus(getServiceTunnels()).allowDownload,
   });
   if (selfReco) return selfReco;
+  const vpnApi = await handleVpnApi(req, ctx, {
+    toolStatus: () => cachedToolStatus(getServiceTunnels()).toolStatus,
+    allowDownload: () => cachedToolStatus(getServiceTunnels()).allowDownload,
+  });
+  if (vpnApi) return vpnApi;
   for (const domain of [handleLoginApi, handleExtrasApi, handleDdnsApi, handleDoctorApi]) {
     const viaDomain = await domain(req, ctx);
     if (viaDomain) return viaDomain;

@@ -249,10 +249,10 @@ const launchAssistant = async (opts: { config?: string; exposeMode?: string; pla
     return () => { alive2 = false; };
   }, []);
 
-  const card: React.CSSProperties = { border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px", background: "var(--bg-panel)" };
-  const label: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: "var(--text-muted)", marginBottom: 8 };
+  const card: React.CSSProperties = { border: "1px solid var(--border)", borderRadius: 10, padding: "12px 14px", background: "var(--bg-panel)" };
+  const label: React.CSSProperties = { fontSize: 12.5, fontWeight: 600, color: "var(--text)", marginBottom: 8 };
   const kv: React.CSSProperties = { fontSize: 11.5, color: "var(--text-dim)" };
-  const btn: React.CSSProperties = { padding: "3px 9px", fontSize: 11.5, borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg-panel)", color: "var(--text)", cursor: busy ? "wait" : "pointer" };
+  const btn: React.CSSProperties = { height: 28, padding: "0 9px", display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11.5, borderRadius: 7, border: "1px solid var(--border)", background: "var(--bg-panel)", color: "var(--text)", cursor: busy ? "wait" : "pointer" };
   const danger: React.CSSProperties = { ...btn, color: "var(--danger, #f87171)", borderColor: "color-mix(in srgb, var(--danger, #f87171) 40%, var(--border))" };
   const primary: React.CSSProperties = { ...btn, background: "var(--accent)", borderColor: "var(--accent)", color: "var(--accent-contrast, #fff)", fontWeight: 600 };
 

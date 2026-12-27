@@ -6,9 +6,10 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useI18n, useIsMobile, apiUrl, BASE_PATH } from "../host-shim";
 import { UrlRow, SchemaForm, ConfirmDialog, providerDisplayLabel, MiniQr } from "../dialog/shared";
+import { TunnelPicker } from "../dialog/TunnelPicker";
+import { VpnStatusBar } from "../dialog/VpnStatusBar";
 import { CliLogin } from "../CliLogin";
 import { identityView, modeOf, ddnsBadge, portmapProbeView } from "../lib-shared";
-import { groupTunnelOptions } from "../tunnel-groups";
 import type { ExposeInfo, SelfState, ServicesResponse } from "../dialog/types";
 import type { ParamSpec } from "../types-shim";
 
@@ -29,6 +30,7 @@ export function PortsTab({
   scheme, pagePort,
   injectSources, caps,
   onGoManageUsers,
+  onOpenVpn,
   openContainer, containerByPort,
   setInfoModal,
   refresh,
@@ -68,6 +70,8 @@ export function PortsTab({
   injectSources: Array<{ id: string; label: string; description?: string; enabled?: boolean }>;
   caps: { portIdentity: boolean; exposeModes: string[] } | null;
   onGoManageUsers: () => void;
+  /** Switch to Pi-web tab (VPN providers card). */
+  onOpenVpn?: () => void;
   /** Deep link to aiti-containers (soft dep): open the panel focused on this container. */
   openContainer?: (name: string) => void;
   /** Published host port -> owning container (from aiti-containers via the host client
@@ -144,7 +148,7 @@ export function PortsTab({
           <>
             {/* Safety toggle — allow on-demand tool downloads */}
         {allowDownload !== null && (
-          <label style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 18px", borderBottom: "1px solid var(--border)", fontSize: 12, color: "var(--text)", cursor: "pointer", flexShrink: 0 }} title={t("services.allowToolDownloadHint")}>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", borderBottom: "1px solid var(--border)", fontSize: 11.5, color: "var(--text-muted)", cursor: "pointer", flexShrink: 0 }} title={t("services.allowToolDownloadHint")}>
             <input
               type="checkbox"
               checked={allowDownload}
@@ -170,6 +174,7 @@ export function PortsTab({
 
         {/* List */}
         <div style={{ flex: 1, overflowY: "auto", padding: "10px 12px" }}>
+          <VpnStatusBar t={t} onManage={onOpenVpn} />
           {(data?.exposes ?? []).some((e) => e.running) && (
             <div style={{ padding: "8px 10px", border: "1px solid var(--accent)", borderRadius: 8, background: "var(--bg-panel)", marginBottom: 10 }}>
               <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-muted)", marginBottom: 6 }}>{t("services.activeExposes")}</div>
@@ -258,7 +263,7 @@ export function PortsTab({
               }
               const primaryUrl = proxyUrls[0]?.url ?? directUrls[0]?.url ?? "";
               return (
-                <div key={s.port} id={`port-card-${s.port}`} style={{ marginBottom: 6, border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden" }}>
+                <div key={s.port} id={`port-card-${s.port}`} style={{ marginBottom: 7, border: "1px solid var(--border)", borderRadius: 10, overflow: "hidden", background: "var(--bg-panel, var(--bg))" }}>
                   {/* Collapsed row — click to expand */}
                   <div
                     onClick={() => toggleExpand(s.port)}
@@ -270,7 +275,7 @@ export function PortsTab({
                     onMouseEnter={(e) => { if (!isOpen) e.currentTarget.style.background = "var(--bg-hover)"; }}
                     onMouseLeave={(e) => { if (!isOpen) e.currentTarget.style.background = "none"; }}
                   >
-                    <span style={{ fontFamily: "var(--font-mono)", fontSize: 14, fontWeight: 600, color: "var(--accent)", minWidth: 52 }}>{s.port}</span>
+                    <span style={{ fontFamily: "var(--font-mono)", fontSize: 13, fontWeight: 600, color: "var(--accent)", minWidth: 52, textAlign: "center", padding: "4px 6px", borderRadius: 7, background: "color-mix(in srgb, var(--accent) 9%, transparent)", flexShrink: 0 }}>{s.port}</span>
                     {ctrByPort[s.port] && (
                       <button
                         key="ctr-badge"
@@ -1074,15 +1079,15 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
     onStopExpose(existing.name);
   };
 
-  const select = { padding: "5px 8px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg)", color: "var(--text)", fontSize: 12, minWidth: 0, boxSizing: "border-box" } as const;
-  const fieldRow = { display: "grid", gridTemplateColumns: "76px minmax(0, 1fr)", alignItems: "center", columnGap: 8, rowGap: 6 } as const;
-  const fieldLabel = { fontSize: 11.5, color: "var(--text-dim)", lineHeight: 1.35 } as const;
+  const select = { height: 30, padding: "0 8px", border: "1px solid var(--border)", borderRadius: 7, background: "var(--bg)", color: "var(--text)", fontSize: 12, minWidth: 0, boxSizing: "border-box", fontFamily: "inherit" } as const;
+  const fieldRow = { display: "grid", gridTemplateColumns: "84px minmax(0, 1fr)", alignItems: "center", columnGap: 8, rowGap: 6 } as const;
+  const fieldLabel = { fontSize: 11, color: "var(--text-muted)", lineHeight: 1.35, fontWeight: 500 } as const;
   const fieldControl = { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 } as const;
-  const card = { padding: "8px 10px", borderRadius: 8, background: "var(--bg)", border: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 6, boxSizing: "border-box" } as const;
-  const cardTitle = { fontSize: 11, color: "var(--text-dim)", fontWeight: 600 } as const;
+  const card = { padding: "10px 12px", borderRadius: 9, background: "var(--bg)", border: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 8, boxSizing: "border-box" } as const;
+  const cardTitle = { fontSize: 11, color: "var(--text-muted)", fontWeight: 600 } as const;
   const checkLabel = { display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, cursor: "pointer", minWidth: 0 } as const;
-  const smallBtn = { flexShrink: 0, padding: "6px 10px", background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", cursor: "pointer", fontSize: 11.5, lineHeight: 1.2 } as const;
-  const primaryBtn = { ...smallBtn, background: "var(--accent)", borderColor: "var(--accent)", color: "#fff", fontWeight: 600 } as const;
+  const smallBtn = { flexShrink: 0, height: 30, padding: "0 10px", background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 7, color: "var(--text)", cursor: "pointer", fontSize: 11.5, lineHeight: 1.2, display: "inline-flex", alignItems: "center", gap: 5 } as const;
+  const primaryBtn = { ...smallBtn, background: "var(--accent)", borderColor: "var(--accent)", color: "var(--accent-contrast, #fff)", fontWeight: 600 } as const;
   const subField = { display: "flex", flexDirection: "column", gap: 4, fontSize: 11, color: "var(--text-dim)", minWidth: 0 } as const;
 
   /** 当前表单选项 → 方案配置（保存/另存共用一份果照）。Base Path 跟端口走
@@ -1180,7 +1185,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   }, []);
 
   return (
-    <div style={{ borderTop: "1px solid var(--border)", padding: "10px 0 0", marginTop: 10, display: "flex", flexDirection: "column", gap: 8, background: "var(--bg-panel)" }}>
+    <div style={{ border: "1px solid var(--border)", borderRadius: 9, padding: "10px 12px", marginTop: 10, display: "flex", flexDirection: "column", gap: 8, background: "var(--bg)" }}>
       <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)", lineHeight: 1.3 }}>
         {t("services.exposeSection")}
       </div>
@@ -1287,24 +1292,26 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
               </select>
             </div>
           </div>
-          <div style={fieldRow}>
-            <span style={fieldLabel}>{t("services.exposeTunnelTool")}</span>
+          <div style={{ ...fieldRow, alignItems: "start" }}>
+            <span style={{ ...fieldLabel, paddingTop: 4 }}>{t("services.exposeTunnelTool")}</span>
             <div style={fieldControl}>
-              <select value={tunnel} onChange={(e) => setTunnel(e.target.value)} style={{ ...select, flex: "1 1 150px", width: "auto" }}>
-                {(() => {
-                  const entries = Object.entries(tunnelSchemas ?? {})
-                    .filter(([p]) => !tunnelMetas?.[p]?.dangerous && p !== "command")
-                    .filter(([p]) => protocol !== "tcp" || tcpTunnels.includes(p));
-                  const counts: Record<string, number> = Object.fromEntries(entries.map(([k, specs]) => [k, specs.length]));
-                  return groupTunnelOptions(entries.map(([k]) => k), tunnelMetas, tunnelGroups, counts).map((g) => (
-                    <optgroup key={g.id} label={g.label}>
-                      {g.types.map((k) => (
-                        <option key={k} value={k}>{k}{tunnelMetas?.[k]?.favorite ? " ★" : ""}</option>
-                      ))}
-                    </optgroup>
-                  ));
-                })()}
-              </select>
+              {(() => {
+                const types = Object.keys(tunnelSchemas ?? {})
+                  .filter((p) => !tunnelMetas?.[p]?.dangerous && p !== "command")
+                  .filter((p) => protocol !== "tcp" || tcpTunnels.includes(p));
+                return (
+                  <TunnelPicker
+                    value={tunnel}
+                    onChange={setTunnel}
+                    types={types}
+                    schemas={tunnelSchemas}
+                    metas={tunnelMetas}
+                    groups={tunnelGroups}
+                    t={t}
+                    disabled={busy}
+                  />
+                );
+              })()}
             </div>
           </div>
         </>

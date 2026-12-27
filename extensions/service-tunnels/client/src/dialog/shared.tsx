@@ -106,23 +106,26 @@ export function SchemaForm({ specs, values, onChange, t }: {
   if (!specs.length) return null;
   const inputStyle = {
     width: "100%",
-    padding: "3px 6px",
+    height: 30,
+    padding: "0 8px",
+    boxSizing: "border-box",
     border: "1px solid var(--border)",
-    borderRadius: 5,
+    borderRadius: 7,
     background: "var(--bg)",
     color: "var(--text)",
-    fontSize: 11,
+    fontSize: 11.5,
     fontFamily: "var(--font-mono)",
+    outline: "none",
   } as const;
   return (
-    <div style={{ marginTop: 6 }}>
+    <div style={{ marginTop: 4, display: "flex", flexDirection: "column", gap: 7 }}>
       {specs.map((s) => {
         // 预定义固定参数(变体 provider/scope/端点):只读展示,默认值已填入
         const fixed = (s as ParamSpec & { fixed?: boolean }).fixed === true;
         return (
         <div key={s.key}>
-          <label style={{ fontSize: 10, color: "var(--text-muted)", display: "block", marginTop: 5 }}>
-            {s.label ?? s.key}{s.required ? " *" : ""}{fixed ? " 🔒" : ""}
+          <label style={{ fontSize: 11, fontWeight: 500, color: "var(--text-muted)", display: "flex", alignItems: "center", gap: 4, marginBottom: 3 }}>
+            {s.label ?? s.key}{s.required ? <span style={{ color: "var(--accent)" }}>*</span> : null}{fixed ? " 🔒" : ""}
             {typeof s.link === "string" && (
               <a href={s.link} target="_blank" rel="noreferrer" style={{ color: "var(--accent)", marginLeft: 6, fontSize: 9 }}>
                 {s.linkTitle ?? t("services.docs")}
@@ -148,7 +151,7 @@ export function SchemaForm({ specs, values, onChange, t }: {
             <select
               value={values[s.key] ?? String(s.default ?? "")}
               onChange={(e) => onChange(s.key, e.target.value)}
-              style={inputStyle}
+              style={{ ...inputStyle, cursor: "pointer" }}
             >
               {s.options.map((o) => <option key={o.value} value={o.value}>{o.label ?? o.value}</option>)}
             </select>
@@ -162,7 +165,7 @@ export function SchemaForm({ specs, values, onChange, t }: {
             />
           )}
           {s.description && (
-            <div style={{ fontSize: 9, color: "var(--text-dim)", marginTop: 1 }}>{s.description}</div>
+            <div style={{ fontSize: 10.5, color: "var(--text-dim)", marginTop: 3, lineHeight: 1.45 }}>{s.description}</div>
           )}
         </div>
         );

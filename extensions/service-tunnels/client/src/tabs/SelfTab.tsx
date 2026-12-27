@@ -6,8 +6,9 @@ import { useI18n, useIsMobile, apiUrl, copyText } from "../host-shim";
 import { ConfirmDialog, NoAuthBadge, UrlRow, SchemaForm, providerDisplayLabel, MiniQr } from "../dialog/shared";
 import { CliLogin } from "../CliLogin";
 import { SvcManagerCard } from "./SvcManagerCard";
+import { VpnProvidersCard } from "../dialog/VpnProvidersCard";
+import { TunnelPicker } from "../dialog/TunnelPicker";
 import { portmapProbeView } from "../lib-shared";
-import { groupTunnelOptions } from "../tunnel-groups";
 import type { ExposeInfo, SelfState } from "../dialog/types";
 import type { ParamSpec } from "../types-shim";
 
@@ -116,21 +117,27 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
   const warnNonLoopback = exposing && !loopback;
 
   const btn: React.CSSProperties = {
-    padding: "5px 12px",
-    borderRadius: 5,
+    height: 30,
+    padding: "0 11px",
+    borderRadius: 7,
     cursor: "pointer",
     fontSize: 12,
     border: "1px solid var(--border)",
-    background: "none",
+    background: "var(--bg-panel, var(--bg))",
     color: "var(--text)",
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 5,
   };
   const select: React.CSSProperties = {
-    padding: "4px 6px",
-    borderRadius: 5,
+    height: 30,
+    padding: "0 8px",
+    borderRadius: 7,
     border: "1px solid var(--border)",
-    background: "var(--bg-panel)",
+    background: "var(--bg-panel, var(--bg))",
     color: "var(--text)",
     fontSize: 12,
+    fontFamily: "inherit",
   };
 
   // 隧道类型 schema 来自库(与 Ports 页同一数据源),默认 cloudflared;
@@ -459,10 +466,13 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
           backed by the aiti-updater extension; degrades to a hint when absent */}
       <SvcManagerCard t={t} onChanged={onChanged} applyEnvValue={envValue} onApplyEnv={applyEnvToService} />
 
+      {/* VPN providers: Tailscale Serve/Funnel + EasyTier status and actions */}
+      <VpnProvidersCard t={t} onChanged={onChanged} providers={providers} authMetas={authMetas} />
+
       {/* Access URLs */}
-      <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px", background: "var(--bg-panel)" }}>
-        <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)", marginBottom: 8 }}>
-          {t("services.selfAccessUrls")} <span style={{ fontWeight: 400, color: "var(--text-dim)" }}>· port {self?.port ?? "?"}</span>
+      <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "12px 14px", background: "var(--bg-panel)" }}>
+        <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text)", marginBottom: 8 }}>
+          {t("services.selfAccessUrls")} <span style={{ fontWeight: 400, color: "var(--text-dim)", fontSize: 11 }}>· port {self?.port ?? "?"}</span>
         </div>
         {!self?.urls?.length ? (
           <div style={{ fontSize: 12, color: "var(--text-dim)" }}>{t("services.none")}</div>
@@ -518,8 +528,8 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
       )}
 
       {/* Expose controls */}
-      <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px", background: "var(--bg-panel)" }}>
-        <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)", marginBottom: 6 }}>
+      <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "12px 14px", background: "var(--bg-panel)" }}>
+        <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text)", marginBottom: 8 }}>
           {t("services.selfExpose")}
           <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 400, color: exposing ? (self?.unauthenticated ? "var(--danger, #f87171)" : "#16a34a") : "var(--text-dim)" }}>
             ● {exposing ? t("services.selfExposing") : t("services.selfNotExposing")}
@@ -576,24 +586,26 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
             </select>
           </label>
           {(mode === "tunnel" || mode === "both") && (
-            <label style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              {t("services.selfTunnel")}:
-              <select value={tunnel} onChange={(e) => setTunnel(e.target.value)} style={{ ...select, marginLeft: 4 }}>
-                {(() => {
-                  const entries = Object.entries(tunnelSchemas ?? {})
-                    // Same filter as the Ports tab: dangerous types (e.g. command) are hidden
-                    .filter(([p]) => !tunnelMetas?.[p]?.dangerous && p !== "command");
-                  const counts: Record<string, number> = Object.fromEntries(entries.map(([k, specs]) => [k, specs.length]));
-                  return groupTunnelOptions(entries.map(([k]) => k), tunnelMetas, tunnelGroups, counts).map((g) => (
-                    <optgroup key={g.id} label={g.label}>
-                      {g.types.map((k) => (
-                        <option key={k} value={k}>{k}{tunnelMetas?.[k]?.favorite ? " ★" : ""}</option>
-                      ))}
-                    </optgroup>
-                  ));
-                })()}
-              </select>
-            </label>
+            <div style={{ flex: "1 1 100%", minWidth: 0 }}>
+              <div style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 500, marginBottom: 4 }}>{t("services.selfTunnel")}</div>
+              {(() => {
+                const types = Object.keys(tunnelSchemas ?? {})
+                  // Same filter as the Ports tab: dangerous types (e.g. command) are hidden
+                  .filter((p) => !tunnelMetas?.[p]?.dangerous && p !== "command");
+                return (
+                  <TunnelPicker
+                    value={tunnel}
+                    onChange={setTunnel}
+                    types={types}
+                    schemas={tunnelSchemas}
+                    metas={tunnelMetas}
+                    groups={tunnelGroups}
+                    t={t}
+                    disabled={busy}
+                  />
+                );
+              })()}
+            </div>
           )}
           {/* 注入源勾选（公开配置的一部分，随 self-expose 提交） */}
           {injectSources.length > 0 && (

@@ -10,6 +10,7 @@ import { useI18n, useIsMobile, apiUrl, BASE_PATH, copyText } from "./host-shim";
 /** dock v3 itemKey（= rightFileDock 注册复合 id "service-tunnels:ports"） */
 export const ST_KEY = "service-tunnels:ports";
 import { ExposeDetailModal, InfoModal } from "./dialog/shared";
+import { Icon } from "./ui-kit";
 import {
   normInjectEntries,
   normalizeExposeUrls,
@@ -218,12 +219,12 @@ export function ServicesDialog({ onClose, onOpenFile, initialTab = "ports", init
   // 右栏停靠时不渲染整条 Header，只留 TabBar 页签 + Tabs 行两层）
   const refreshControls = (
     <>
-      <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--text-dim)", cursor: "pointer" }}>
+      <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--text-muted)", cursor: "pointer", height: 26, padding: "0 7px", borderRadius: 7, background: "var(--bg-hover)" }}>
         <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)}
           style={{ accentColor: "var(--accent)", cursor: "pointer", margin: 0 }} />
         {autoRefresh ? t("services.auto") : t("services.autoOff")}
       </label>
-      <button onClick={() => refresh(true)} disabled={loading} title={t("services.refresh")} aria-label={t("services.refresh")} style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: loading ? "default" : "pointer", padding: 4, display: "flex" }}>
+      <button onClick={() => refresh(true)} disabled={loading} title={t("services.refresh")} aria-label={t("services.refresh")} style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: loading ? "default" : "pointer", padding: 5, display: "flex", borderRadius: 7 }}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ animation: loading ? "spin 0.8s linear infinite" : undefined }}>
           <path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" />
         </svg>
@@ -235,47 +236,50 @@ export function ServicesDialog({ onClose, onOpenFile, initialTab = "ports", init
     <div style={embedded
       ? { width: "100%", height: "100%", display: "flex", flexDirection: "column", background: "var(--bg)", overflow: "hidden", minHeight: 0 }
       : { position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-      <div {...(embedded ? {} : { "data-ext-float": "1", "data-ext-float-key": ST_KEY, "data-ext-float-dock": "right-panel", "data-ext-float-dock-default": "right-panel", "data-ext-float-w": 760, "data-ext-float-h": 620, "data-ext-float-full": "1" })} style={embedded
+      <div {...(embedded ? {} : { "data-ext-float": "1", "data-ext-float-key": ST_KEY, "data-ext-float-dock": "right-panel", "data-ext-float-dock-default": "right-panel", "data-ext-float-w": 820, "data-ext-float-h": 680, "data-ext-float-full": "1" })} style={embedded
         ? { width: "100%", flex: 1, minHeight: 0, background: "var(--bg)", display: "flex", flexDirection: "column", overflow: "hidden" }
         : {
-        width: 760, maxWidth: "calc(100vw - 16px)", height: "min(620px, 82vh)", background: "var(--bg)",
-        border: "1px solid var(--border)", borderRadius: 10, display: "flex", flexDirection: "column",
-        boxShadow: "0 8px 32px rgba(0,0,0,0.18)", overflow: "hidden",
+        width: 820, maxWidth: "calc(100vw - 16px)", height: "min(680px, 86vh)", background: "var(--bg)",
+        border: "1px solid var(--border)", borderRadius: 12, display: "flex", flexDirection: "column",
+        boxShadow: "0 12px 40px rgba(0,0,0,0.22)", overflow: "hidden",
       }}>
         {/* Header（仅浮窗；embedded 时控件并入下方 Tabs 行，标题/版本与页签重复） */}
         {!embedded && (
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 18px", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
-          <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
-            <span style={{ fontSize: 14, fontWeight: 600, color: "var(--text)" }}>{t("services.title")}</span>
-            {caps?.libVersion && <span title="service-tunnels lib" style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>v{caps.libVersion}</span>}
-            {refreshControls}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
+            <span style={{ width: 28, height: 28, borderRadius: 8, display: "inline-flex", alignItems: "center", justifyContent: "center", background: "color-mix(in srgb, var(--accent) 13%, transparent)", color: "var(--accent)", flexShrink: 0 }}>
+              <Icon name="globe" size={14} />
+            </span>
+            <span style={{ fontSize: 14, fontWeight: 650, color: "var(--text)" }}>{t("services.title")}</span>
+            {caps?.libVersion && (
+              <span title="service-tunnels lib" style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "var(--font-mono)", padding: "1px 6px", borderRadius: 999, background: "var(--bg-hover)" }}>v{caps.libVersion}</span>
+            )}
+            <span style={{ marginLeft: 4, display: "inline-flex", alignItems: "center", gap: 6 }}>{refreshControls}</span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-            <button onClick={onClose} title={t("services.close")} aria-label={t("services.close")} style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: 4 }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
+            <button onClick={onClose} title={t("services.close")} aria-label={t("services.close")} style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: 5, borderRadius: 7, display: "flex" }}>
+              <Icon name="x" size={15} />
             </button>
           </div>
         </div>
         )}
 
         {/* Tabs（registry 声明式 + capabilities 门控）；embedded 时右端挂刷新控件 */}
-        <div style={{ display: "flex", gap: 2, padding: "6px 14px 0", borderBottom: "1px solid var(--border)", flexShrink: 0, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 2, padding: "0 12px", borderBottom: "1px solid var(--border)", flexShrink: 0, alignItems: "center", minHeight: 36 }}>
           {tabs.map((d) => (
             <button key={d.id} onClick={() => setTab(d.id)}
               role="tab" aria-selected={activeTab === d.id}
               style={{
-                padding: "6px 14px", background: "none",
+                height: 36, padding: "0 12px", background: "none",
                 borderLeft: "none", borderRight: "none", borderTop: "none",
                 borderBottom: activeTab === d.id ? "2px solid var(--accent)" : "2px solid transparent",
                 color: activeTab === d.id ? "var(--text)" : "var(--text-muted)",
-                cursor: "pointer", fontSize: 13, fontWeight: activeTab === d.id ? 600 : 400,
+                cursor: "pointer", fontSize: 12.5, fontWeight: activeTab === d.id ? 600 : 400,
               }}>
               {t(d.labelKey)}
             </button>
           ))}
-          {embedded && <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8, paddingBottom: 4 }}>{refreshControls}</div>}
+          {embedded && <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>{refreshControls}</div>}
         </div>
 
         {activeTab === "ports" && (
@@ -293,6 +297,7 @@ export function ServicesDialog({ onClose, onOpenFile, initialTab = "ports", init
             scheme={scheme} pagePort={pagePort}
             injectSources={injectSources} caps={caps}
             onGoManageUsers={() => setTab("users")}
+            onOpenVpn={() => setTab("self")}
             openContainer={openContainer} containerByPort={containerByPort} setInfoModal={setInfoModal} refresh={refresh}
           />
         )}

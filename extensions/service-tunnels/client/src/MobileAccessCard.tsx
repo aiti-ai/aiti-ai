@@ -17,6 +17,8 @@ import { FaceCaptureModal } from "./face-capture";
 import { MOBILE_KEY, REMEMBER_KEY, tierParams, confirmNeeded, pickCandidate, pickTunnelTool, resolveReadyUrl, upgradeToPageProto, faceSelectable, schemeKey, groupCandidates, appendQuery, launchUrlSafe, exposeToUrls, loadSourceMemory, saveSourceMemory, pageReachability, type Source, type MobileLaunch, type Reco, type RecoCandidate, type PhoneAccessInfo } from "./mobile-logic";
 import { NoAuthBadge } from "./dialog/shared";
 import { BotChannelsColumn } from "./bot-channels";
+import { Alert, Icon, StatusDot, toneColor, type Tone } from "./ui-kit";
+import { easytierStatusMeta, tailscaleStatusMeta, useVpnStatus } from "./vpn-status";
 
 // ---------------------------------------------------------------------------
 // 组件
@@ -94,6 +96,7 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
     return () => ro.disconnect();
   }, []);
   const [reco, setReco] = useState<Reco | null>(null);
+  const { status: vpnStatus } = useVpnStatus();
   const [view, setView] = useState<View>("loading");
   const [candidate, setCandidate] = useState<RecoCandidate | null>(null);
   const [readyUrl, setReadyUrl] = useState<string | null>(null);
@@ -346,9 +349,9 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
   }, [post, load]);
 
   // ---- 渲染 ----
-  const row = { display: "flex", alignItems: "center", gap: 8, marginTop: 10 } as const;
-  const input = { flex: 1, height: 30, padding: "0 8px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontSize: 12 } as const;
-  const btn = { height: 30, padding: "0 12px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text)", fontSize: 12, cursor: busy ? "default" : "pointer", opacity: busy ? 0.6 : 1 } as const;
+  const row = { display: "flex", alignItems: "center", gap: 8, marginTop: 8 } as const;
+  const input = { flex: 1, height: 32, padding: "0 10px", borderRadius: 7, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontSize: 12, outline: "none" } as const;
+  const btn = { height: 30, padding: "0 12px", borderRadius: 7, border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text)", fontSize: 12, cursor: busy ? "default" : "pointer", opacity: busy ? 0.6 : 1, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 4 } as const;
   const badge = (b: string) => h_chip(t(`mobile.badge.${b}`));
 
   function h_chip(text: string, danger = false) {
@@ -360,18 +363,79 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
   const riskyNote = candidate ? confirmNeeded(candidate) : false; // 确认弹层单独渲染
   void riskyNote;
 
-  const schemeGroups = (list: RecoCandidate[]) => groupCandidates(list).map((g) => (
-    <div key={g.id} style={{ ...row, flexWrap: "wrap" }}>
-      <span style={{ color: "var(--text-muted)", fontSize: 11 }}>{g.id === "vpn" ? t("mobile.groupVpn") : t("mobile.scheme")}:</span>
-      {g.candidates.map((c) => (
-        <button key={c.id} type="button" disabled={busy}
-          onClick={() => { setCandidate(c); setTunnelTool(pickTunnelTool(c, tunnelTool)); setTier(faceSelectable(c, pageHttps()) ? "face" : "password"); }}
-          style={{ ...btn, fontSize: 11, padding: "0 8px", height: 26, background: candidate?.id === c.id ? "var(--accent)" : "var(--bg-hover)", color: candidate?.id === c.id ? "#fff" : "var(--text)", borderColor: candidate?.id === c.id ? "var(--accent)" : "var(--border)" }}>
-          {t(schemeKey(c.id))}
-        </button>
-      ))}
-    </div>
-  ));
+  const vpnCardStatus = (id: string): { tone: Tone; label: string } | null => {
+    if (id === "tailscale" && vpnStatus) {
+      const m = tailscaleStatusMeta(vpnStatus.tailscale);
+      return { tone: m.tone, label: t(m.key) };
+    }
+    if (id === "easytier" && vpnStatus) {
+      const m = easytierStatusMeta(vpnStatus.easytier);
+      return { tone: m.tone, label: t(m.key) };
+    }
+    return null;
+  };
+  const selectCandidate = (c: RecoCandidate) => {
+    setCandidate(c);
+    setTunnelTool(pickTunnelTool(c, tunnelTool));
+    setTier(faceSelectable(c, pageHttps()) ? "face" : "password");
+  };
+  const schemeGroups = (list: RecoCandidate[]) => groupCandidates(list).map((g) => {
+    if (g.id === "vpn") {
+      return (
+        <div key={g.id} style={{ marginTop: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 6 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 600, color: "var(--text-muted)" }}>
+              <Icon name="shield" size={12} /> {t("mobile.groupVpn")}
+            </span>
+            <span style={{ flex: 1, height: 1, background: "var(--border)", opacity: 0.8 }} />
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 8 }}>
+            {g.candidates.map((c) => {
+              const selected = candidate?.id === c.id;
+              const st = vpnCardStatus(c.id);
+              const isEasy = c.id === "easytier";
+              const title = isEasy ? t("vpn.easytier") : c.id === "tailscale" ? t("vpn.tailscale") : t(schemeKey(c.id));
+              const hint = isEasy ? t("mobile.vpnCardEasyTier") : c.id === "tailscale" ? t("mobile.vpnCardTailscale") : "";
+              return (
+                <button key={c.id} type="button" disabled={busy} role="radio" aria-checked={selected} aria-label={title}
+                  onClick={() => selectCandidate(c)}
+                  style={{
+                    display: "flex", alignItems: "center", gap: 9, textAlign: "left", padding: "9px 10px",
+                    borderRadius: 9, border: `1px solid ${selected ? "var(--accent)" : "var(--border)"}`,
+                    background: selected ? "color-mix(in srgb, var(--accent) 8%, var(--bg-panel, var(--bg)))" : "var(--bg-panel, var(--bg))",
+                    color: "var(--text)", cursor: busy ? "wait" : "pointer", opacity: busy ? 0.65 : 1, minWidth: 0,
+                    boxShadow: selected ? "0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent)" : "none",
+                  }}>
+                  <span style={{ width: 30, height: 30, borderRadius: 8, flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", background: selected ? "color-mix(in srgb, var(--accent) 16%, transparent)" : "var(--bg-hover)", color: selected ? "var(--accent)" : "var(--text-muted)" }}>
+                    <Icon name={isEasy ? "network" : c.id === "tailscale" ? "shield" : "globe"} size={15} />
+                  </span>
+                  <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
+                    <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, lineHeight: 1.35 }}>
+                      {title}
+                      {st && <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, fontWeight: 500, color: toneColor(st.tone) }}><StatusDot tone={st.tone} size={6} />{st.label}</span>}
+                    </span>
+                    {hint && <span style={{ fontSize: 10.5, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{hint}</span>}
+                  </span>
+                  {selected && <Icon name="check" size={15} style={{ color: "var(--accent)" }} />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div key={g.id} style={{ ...row, flexWrap: "wrap" }}>
+        <span style={{ color: "var(--text-muted)", fontSize: 11, fontWeight: 500 }}>{t("mobile.scheme")}</span>
+        {g.candidates.map((c) => (
+          <button key={c.id} type="button" disabled={busy} onClick={() => selectCandidate(c)}
+            style={{ ...btn, fontSize: 11, padding: "0 9px", height: 28, background: candidate?.id === c.id ? "var(--accent)" : "var(--bg-panel, var(--bg))", color: candidate?.id === c.id ? "var(--accent-contrast, #fff)" : "var(--text)", borderColor: candidate?.id === c.id ? "var(--accent)" : "var(--border)" }}>
+            {t(schemeKey(c.id))}
+          </button>
+        ))}
+      </div>
+    );
+  });
 
   // Tunnel tool picker row (only when the tunnel candidate has >1 usable tool —
   // trycloudflare.com is occasionally unreachable, so cloudflared/ngrok/frpc are switchable)
@@ -392,7 +456,7 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
   })() : null;
 
   return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+    <div style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,0.38)", display: "flex", alignItems: "center", justifyContent: "center" }}>
       <div
         data-ext-float="1"
         data-ext-float-key={MOBILE_KEY}
@@ -401,26 +465,31 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
         data-ext-float-full="1"
         style={{
           width: 860, maxWidth: "calc(100vw - 16px)", maxHeight: "min(86vh, 780px)", overflow: "auto",
-          background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 10,
-          boxShadow: "0 8px 32px rgba(0,0,0,0.18)",
+          background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 12,
+          boxShadow: "0 12px 40px rgba(0,0,0,0.24)",
         }}
       >
         {/* Header */}
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 14px", borderBottom: "1px solid var(--border)", position: "sticky", top: 0, background: "var(--bg)" }}>
-          <div>
-            <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text)" }}>{t("mobile.title")}</div>
-            <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>{t("mobile.subtitle")}</div>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "11px 15px", borderBottom: "1px solid var(--border)", position: "sticky", top: 0, background: "var(--bg)", zIndex: 2 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
+            <span style={{ width: 28, height: 28, borderRadius: 8, display: "inline-flex", alignItems: "center", justifyContent: "center", background: "color-mix(in srgb, var(--accent) 13%, transparent)", color: "var(--accent)", flexShrink: 0 }}>
+              <Icon name="phone" size={14} />
+            </span>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 14, fontWeight: 650, color: "var(--text)" }}>{t("mobile.title")}</div>
+              <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 1 }}>{t("mobile.subtitle")}</div>
+            </div>
           </div>
-          <button type="button" onClick={onClose} aria-label="close" style={{ background: "none", border: "none", color: "var(--text-muted)", fontSize: 16, cursor: "pointer", lineHeight: 1 }}>✕</button>
+          <button type="button" onClick={onClose} aria-label="close" style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", lineHeight: 1, padding: 5, borderRadius: 7, display: "flex" }}><Icon name="x" size={15} /></button>
         </div>
 
         <div ref={twoColRef} style={{ display: "flex", alignItems: "stretch", flexDirection: narrow ? "column" : "row" }}>
-          <div style={{ flex: 1, minWidth: 0, padding: "12px 14px 14px", fontSize: 12, color: "var(--text)" }}>
+          <div style={{ flex: 1, minWidth: 0, padding: "14px 16px 16px", fontSize: 12, color: "var(--text)" }}>
           {/* QR source switch (§3.1 v3): service entry / current page / exposed */}
-          <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+          <div style={{ display: "flex", gap: 2, padding: 2, borderRadius: 9, background: "var(--bg-hover)", marginBottom: 8 }}>
             {(["entry", "page", "ports"] as Source[]).map((s) => (
               <button key={s} type="button" onClick={() => switchSource(s)}
-                style={{ flex: 1, height: 28, borderRadius: 6, border: `1px solid ${source === s ? "var(--accent)" : "var(--border)"}`, background: source === s ? "var(--accent)" : "var(--bg-hover)", color: source === s ? "#fff" : "var(--text)", fontSize: 12, cursor: "pointer" }}>
+                style={{ flex: 1, height: 27, borderRadius: 7, border: "none", background: source === s ? "var(--bg-panel, var(--bg))" : "transparent", color: source === s ? "var(--text)" : "var(--text-muted)", fontSize: 12, fontWeight: source === s ? 600 : 400, cursor: "pointer", boxShadow: source === s ? "0 1px 2px rgba(0,0,0,0.08)" : "none" }}>
                 {s === "entry" ? t("mobile.tabEntry") : s === "page" ? t("mobile.tabPage") : t("mobile.tabPorts")}
               </button>
             ))}
@@ -442,7 +511,7 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
 
           {/* —— entry source: the original expose wizard, unchanged (§3.1 v3) —— */}
           {source === "entry" && (<>
-          {error && <div style={{ ...row, color: "var(--danger, #f87171)", fontSize: 11 }}>{error}</div>}
+          {error && <Alert tone="danger" style={{ marginTop: 8 }}>{error}</Alert>}
 
           {/* loading */}
           {view === "loading" && <div style={{ ...row, justifyContent: "center", padding: "24px 0", color: "var(--text-muted)" }}>…</div>}
@@ -615,16 +684,21 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
             <div>
               {groupCandidates(reco?.candidates ?? []).map((g) => (
                 <div key={g.id}>
-                  <div style={{ fontSize: 10, color: "var(--text-muted)", fontWeight: 600, marginTop: 6 }}>
-                    {g.id === "vpn" ? t("mobile.groupVpn") : t("mobile.groupOther")}
+                  <div style={{ display: "flex", alignItems: "center", gap: 7, marginTop: 10, marginBottom: 2 }}>
+                    <span style={{ fontSize: 10.5, color: "var(--text-muted)", fontWeight: 600 }}>
+                      {g.id === "vpn" ? t("mobile.groupVpn") : t("mobile.groupOther")}
+                    </span>
+                    <span style={{ flex: 1, height: 1, background: "var(--border)", opacity: 0.8 }} />
                   </div>
                   {g.candidates.map((c) => {
                     const label = t(`mobile.scheme${c.id.charAt(0).toUpperCase()}${c.id.slice(1)}`);
                     const deepPending = c.reason === "deep-only";
+                    const st = g.id === "vpn" ? vpnCardStatus(c.id) : null;
                     return (
-                      <div key={c.id} style={{ ...row, justifyContent: "space-between", borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+                      <div key={c.id} style={{ ...row, justifyContent: "space-between", borderTop: "1px solid var(--border)", paddingTop: 8, marginTop: 8 }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>
                           <strong>{label}</strong>
+                          {st && <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10.5, color: toneColor(st.tone) }}><StatusDot tone={st.tone} size={6} />{st.label}</span>}
                           {c.recommended && h_chip("★")}
                           {(c.badges ?? []).map((b) => h_chip(t(`mobile.badge.${b}`), b === "no-auth"))}
                           {!c.available && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{t(`mobile.reason.${c.reason}`)}</span>}
