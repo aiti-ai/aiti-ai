@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-video-studio",
-  "version": "0.18.5",
+  "version": "0.18.6",
   "type": "module",
   "description": "Video Studio — deterministic replay recording (CDP jpeg-stitch), cursor/overlays/effects/camera/transitions/speed-ramp/frame polish, edge-tts or OpenAI-compatible narration, ffmpeg subtitles/chapters/formats, generative media with dependency scheduling, subtitle review; produces demo videos (mp4/srt/vtt/report)",
   "scripts": {
@@ -92,5 +92,5 @@
     "THIRD-PARTY-NOTICES.md",
     "LICENSE"
   ],
-  "contentHash": "6a70e5b3517cf8d5"
+  "contentHash": "ca0f14cabb4e5eb3"
 }

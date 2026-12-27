@@ -1,6 +1,6 @@
 # aiti-video-studio
 
-**Video Studio / 视频工作室** — Demo-video production pipeline as a pi-web extension: AI-authored `scene.json` scripts →
+**Video Studio** — Demo-video production pipeline as a pi-web extension: AI-authored `scene.json` scripts →
 deterministic Playwright replay → CDP paint-time capture (jpeg-stitch) → edge-tts (or any
 OpenAI-compatible / vendor TTS) narration → ffmpeg composite with cursor/overlays/
 effects/camera/transitions/speed ramp/frame polish → `final.mp4` (embedded soft-subtitle
@@ -10,7 +10,7 @@ a separate caption-bar window and on-the-spot voice playback.
 
 English · [简体中文](./README.zh-CN.md)
 
-你打字，它出片。AI 创作期写脚本，运行时零 AI——确定性回放、逐帧对齐、一键成片。
+Write the script, get the film in one click. AI authors the script; runtime is zero-AI — deterministic replay, frame-exact pacing, finished video.
 
 ## About aiti
 
@@ -66,7 +66,7 @@ Two explicit AI trigger points (everything else is pure replay):
 | Transitions | `fade-through-black`, `dissolve`, `wipe-left`, `wipe-right` + ffmpeg-native **shader-lite** pack `flash-white`, `chromatic`, `glitch` at narration scene boundaries (duration preserving) |
 | Pacing | **scene-level `pacing`** (pre-step, settle, min step, narration hold scale, post-step, typing delay) with natural/relaxed/compact presets at creation + panel quick switch; strategy-A narration-duration pacing; per-step `pace.preMs/postMs`; `speedRamp.gapSpeed` gap compression; per-step `playbackSpeed` slow-mo/fast-forward (video + audio, subtitles/chapters remapped) |
 | Multilingual narration | `scene.baseLanguage` + `step.narrationI18n` translations; language selector in the panel; per-language TTS voice mapping, subtitle lang and user-confirm/overlay translations; one deterministic run per language (same script, separate recordings) |
-| Pronunciation | **Polyphone disambiguation** (`pronounce`): narration text is rewritten to same-sound stand-ins before TTS (`一行代码` reads háng, `中标` reads zhòng) via `@aiti-ai/tts-polyphone`; built-in defaults + scene/step-level rules; subtitles/SRT/timeline keep the original text |
+| Pronunciation | **Polyphone disambiguation** (`pronounce`): narration text is rewritten to same-sound stand-ins before TTS (resolving Chinese polyphone readings such as háng vs xíng, zhòng vs zhōng) via `@aiti-ai/tts-polyphone`; built-in defaults + scene/step-level rules; subtitles/SRT/timeline keep the original text |
 | Audio | narration mix + looped background music (volume, 2s fade-out, optional ducking under narration via `output.audio.duck`) + two-pass linear EBU R128 `loudnorm`; 48 kHz AAC; optional `musicCredit`/`musicTerms` rendered in the report `## Credits` section |
 | Subtitles | `subtitle.mode`: `post` (default, burn into frames during compose) / `overlay` (desktop caption window recorded on screen) / `off` (do not burn); `output.embedSubtitles` (default true) muxes the SRT as mov_text soft tracks independently; sidecar `final.srt` / `final.vtt` are always written |
 | Beat sync | `pi-web vs beat` (TypeScript port of Cinetic Studio rhythm.py): BPM candidates, beat phase estimate, per-beat frame table with attack/rise/RMS/bass for the project's `output.audio.music` or any audio/video (`beats.json` + `timing.csv`); `--fx` finds one-shot attack/peak candidates and placement seconds (`--frame`) for sound-effect placement; `--bpm`/`--zero` manual overrides |
@@ -140,12 +140,12 @@ the 12 block names, 6 placement zones, 3 motion presets), so imported cues work 
 [
   {
     "scene": "intro",
-    "text": "欢迎来到产品演示",
-    "voice": "zh-CN-XiaoxiaoNeural",          // optional per-scene voice
+    "text": "Welcome to the product demo",
+    "voice": "en-US-AriaNeural",              // optional per-scene voice
     "playbackSpeed": 1.0,
     "overlay": {
       "type": "headline-card",
-      "title": "Argo 兼容",
+      "title": "Argo compatible",
       "placement": "top-right",
       "motion": "slide-in",                    // or a GSAP object (mapped, see below)
       "autoBackground": true
@@ -153,7 +153,7 @@ the 12 block names, 6 placement zones, 3 motion presets), so imported cues work 
   },
   {
     "scene": "proof",
-    "text": "覆盖层与 Argo 完全一致",
+    "text": "Overlays match Argo exactly",
     "overlay": { "type": "block", "block": "x-post", "props": { "name": "Jane", "body": "works" } }
   }
 ]
@@ -161,7 +161,7 @@ the 12 block names, 6 placement zones, 3 motion presets), so imported cues work 
 
 Three ways to get it in:
 
-1. **Panel** → 场景 → `导入 ▾` → `Argo scenes.json（合并到当前场景）`；`导出 ▾` → `Argo scenes.json` 生成同格式文件。
+1. **Panel** → Scene → `Import ▾` → `Argo scenes.json (merge into current scene)`; `Export ▾` → `Argo scenes.json` writes the same format.
 2. **API** `POST /projects/import {name, scene: <bare array>}` — a bare Argo array (or
    `{scenes:[...]}`) is normalized into a runnable scene (narration + overlay become paced
    `wait` steps; add your real actions afterwards).
@@ -186,7 +186,7 @@ Field-level compatibility:
 | `export.speedRamp/audio/frame/sharpen/formats/crf/preset` | `output.*` | `formats` keeps 9:16 / 1:1 / gif |
 | `export.audio.music` | `output.audio.music` | path stays project-relative |
 
-Export (`GET /scene/export-argo?project=…` or panel `导出 Argo`) produces a bare Argo
+Export (`GET /scene/export-argo?project=…` or panel `Export Argo`) produces a bare Argo
 manifest: one cue per step that has narration or an overlay, with `scene` from the step id
 and the overlay fields above. Extensions degrade with warnings (`badge → callout`, custom
 HTML dropped).
@@ -196,7 +196,7 @@ HTML dropped).
 
 ## Import / export formats
 
-The scene panel's `导入 ▾ / 导出 ▾` buttons default to **our own format**: the project
+The scene panel's `Import ▾ / Export ▾` buttons default to **our own format**: the project
 bundle zip (scene.json + scripts/ + assets/ + blocks, `GET projects/bundle` /
 `POST projects/bundle-import`). The dropdown switches between:
 
@@ -206,11 +206,12 @@ bundle zip (scene.json + scripts/ + assets/ + blocks, `GET projects/bundle` /
 | Argo scenes.json | `POST scene/import-argo` | `GET scene/export-argo` | narration/overlay manifest, see above |
 | Excel / CSV step sheet | `POST scene/import-sheet` | `GET scene/export-sheet` | human-editable flow description; import runs through the host AI channel |
 
-The **step sheet** is a spreadsheet view of the scene (one row per step, Chinese headers
-步骤/动作/说明/旁白/目标/覆盖层/运镜/特效/时长ms/备注). Editing it in Excel/WPS is often
-easier for non-technical authors than editing scene.json directly. On import the parsed
-table is converted into **real scene steps by AI**: closest real action per row, required
-fields filled from 目标/备注, narration kept verbatim, narration/overlay-only rows become
+The **step sheet** is a spreadsheet view of the scene (one row per step; the exported sheet
+uses Chinese column headers for step / action / label / narration / target / overlay / camera /
+effects / duration ms / notes). Editing it in Excel/WPS is often easier for non-technical
+authors than editing scene.json directly. On import the parsed table is converted into
+**real scene steps by AI**: closest real action per row, required fields filled from the
+target / notes columns, narration kept verbatim, narration/overlay-only rows become
 `wait` steps — then the result goes through `validateScene` before it is written
 (`mode=merge|append|replace`, ≤400 rows). Needs the host `invokeAI` channel (same as
 script patch / subtitle translation); CSV is served with a UTF-8 BOM so Excel opens it
@@ -293,7 +294,7 @@ Message shape (the skills footer is a fixed trailing section):
 ```text
 [Video Studio] signup-demo · 12 steps · https://example.com
 scene.json: /abs/path/signup-demo/scene.json
-@ scene.json:42-58 → step #05 click · 点击开始       ← step reference
+@ scene.json:42-58 → step #05 click · Click to start   ← step reference
 @ scene.json:42-58 (selection) → "excerpt…"          ← editor selection reference
 run 2026… · live · playing                           ← live runs only
 mode: live · edits apply on the next run             ← live hint
@@ -337,7 +338,7 @@ A `user-confirm` step pauses the runner and shows a **floating card in the pi-we
 
 ```jsonc
 { "action": "user-confirm", "id": "login", "kind": "confirm",
-  "prompt": "请先在浏览器里完成登录，然后点「继续」", "detail": "登录后页面会跳到工作台",
+  "prompt": "Complete the login in the browser, then click Continue", "detail": "After login the page opens the dashboard",
   "timeout": 300, "onTimeout": "abort", "onCancel": "abort", "pauseCapture": true }
 ```
 
@@ -357,7 +358,7 @@ A `user-confirm` step pauses the runner and shows a **floating card in the pi-we
     to `true` when keeping, `false` when cutting.
   - Scene defaults: `"interaction": { "pauseCapture": false, "showInPage": true }`; a step's
     own `pauseCapture` / `showInPage` overrides it.
-  - Project template `guide` (教学引导) ships this configuration.
+  - Project template `guide` (teaching guide) ships this configuration.
 - The card is a plain top-level overlay (project · run, prompt, detail, optional input/
   options, countdown) rendered even when the panel is closed; it also recovers pending
   interactions after a page refresh via `GET /interactions/pending`.
@@ -388,15 +389,15 @@ SRT/VTT and timeline all keep the original wording):
   "pronounce": {
     "useDefaults": true,                  // built-in table from @aiti-ai/tts-polyphone (on by default)
     "rules": [
-      { "from": "杉山系统", "to": "山山系统", "note": "shan1 shan1" },
-      { "from": "杉山(?!银行)", "to": "山山", "regex": true }
+      { "from": "original phrase", "to": "same-sound stand-in", "note": "pinyin + tone" },
+      { "from": "phrase(?!exception)", "to": "same-sound stand-in", "regex": true }
     ]
   }
 }
 ```
 
-- Built-in defaults cover the common cases (`一行代码` reads háng, `一行人` reads xíng, `第3行` →
-  `第3航`, `中标` → zhòng, `刹车` → shā, `曝光` → bào …); per-project rules are only needed for
+- Built-in defaults from `@aiti-ai/tts-polyphone` cover common Chinese polyphone readings (for
+  example the readings háng vs xíng and zhòng vs zhōng); per-project rules are only needed for
   proper nouns and domain words. Set `"useDefaults": false` to disable them.
 - Project-level `scene.pronounce.rules` applies to every step; `step.pronounce.rules` appends
   after them (later rules rewrite earlier results).
@@ -412,21 +413,21 @@ A scene has one **base language** and optional translations keyed by BCP-47 lang
 
 ```jsonc
 {
-  "baseLanguage": "zh-CN",
-  "language": "en-US",                 // active language for the next run
-  "tts": { "voice": "en-US-AriaNeural", "lang": "en-US" },
-  "subtitle": { "lang": "en-US" },
+  "baseLanguage": "en-US",
+  "language": "fr-FR",                 // active language for the next run
+  "tts": { "voice": "fr-FR-DeniseNeural", "lang": "fr-FR" },
+  "subtitle": { "lang": "fr-FR" },
   "steps": [
     {
       "action": "goto",
       "url": "{{target.url}}",
-      "narration": "打开首页",
-      "narrationI18n": { "en-US": "Open the home page" }
+      "narration": "Open the home page",
+      "narrationI18n": { "fr-FR": "Ouvrir la page d'accueil" }
     },
     {
       "action": "user-confirm",
-      "prompt": "完成手动操作后继续",
-      "promptI18n": { "en-US": "Complete the manual step, then continue" }
+      "prompt": "Complete the manual step, then continue",
+      "promptI18n": { "fr-FR": "Terminez l'étape manuelle, puis continuez" }
     }
   ]
 }
@@ -434,8 +435,8 @@ A scene has one **base language** and optional translations keyed by BCP-47 lang
 
 - `baseLanguage` (default `zh-CN`) is the language of the base `narration`/`prompt`/`detail` fields.
 - `narrationI18n` / `promptI18n` / `detailI18n` hold translations. Missing translations fall back to the base text with a warning.
-- `language` is the active run language; the panel header and **导出 → 旁白引擎** both switch it.
-  Switching to a non-base language edits the translation fields in the step inspector; **复制源旁白** fills a new translation from the base.
+- `language` is the active run language; the panel header and **Export → Narration engine** both switch it.
+  Switching to a non-base language edits the translation fields in the step inspector; **Copy source narration** fills a new translation from the base.
 - Default edge voice is chosen per language (`en-US-AriaNeural`, `ja-JP-NanamiNeural`, …); an explicitly configured
   non-default voice is preserved. Vendor TTS receives `tts.lang`; subtitles get `subtitle.lang`.
 - Template/user-confirm overlay text uses `i18n`/`propsI18n` maps so the same scene renders in either language.
@@ -444,7 +445,7 @@ A scene has one **base language** and optional translations keyed by BCP-47 lang
 - New projects can choose the video language in the creation dialog (defaults to the UI locale).
 - Supported built-in presets: zh-CN, en-US, ja-JP, ko-KR, es-ES, fr-FR, de-DE, pt-BR; other BCP-47 tags can be
   entered in scene JSON and use a prefix-based default voice.
-- Scope: this feature localizes **video content**; the extension panel itself currently keeps its Chinese UI.
+- Scope: this feature localizes **video content**; the extension panel UI follows the host locale (see [UI language](#ui-language)).
 
 ## Recording pace
 
@@ -463,13 +464,13 @@ The visual rhythm is controlled by `scene.pacing` (defaults shown):
 
 These are the **natural** defaults written into new projects/templates; scenes created
 before `pacing` existed get the same effective defaults at record time (the runner fallback
-matches). The new-project dialog offers a starting preset (自然 / 舒缓 / 紧凑); the overview
-shows the active rhythm and the full six-field editor is in **导出 → 录制节奏** (plus per-step
+matches). The new-project dialog offers a starting preset (Natural / Relaxed / Compact); the overview
+shows the active rhythm and the full six-field editor is in **Export → Recording pace** (plus per-step
 `pace.preMs/postMs` in the step inspector). Preset `compact` ≈ the old fast behavior;
 `relaxed` is for teaching.
 
 - Git old behavior: `"pacing": { "minStepMs": 0, "settleMs": 0, "holdScale": 1 }`.
-- Presets in the panel **导出 → 录制节奏**: 自然（推荐） / 舒缓 / 紧凑 (also sets `speedRamp.gapSpeed`).
+- Presets in the panel **Export → Recording pace**: Natural (recommended) / Relaxed / Compact (also sets `speedRamp.gapSpeed`).
 - Narration speed (`tts.rate`) changes the voice length and therefore the hold automatically.
 - `speedRamp.gapSpeed` compresses **dead gaps**, not steps; per-step `playbackSpeed` is a creative
   slow-mo/fast-forward (video + audio), not the global rhythm.
@@ -490,7 +491,7 @@ the **aiti-ui-env** extension instead:
   `DISPLAY`, and pass `XAUTHORITY`/DBUS/XDG env to the Playwright child. `headless` is forced
   to `false` (a headless browser has no window to show or operate through VNC); validation
   emits a warning if the scene says otherwise.
-- Per-run override: the panel header **显示：本机桌面 / 虚拟 VNC** (record/live/dryrun) without
+- Per-run override: the panel header **Display: Desktop / Virtual VNC** (record/live/dryrun) without
   editing `scene.json`; the API accepts `display: "host"|"vnc"` on `POST /record`, `/live`,
   `/dryrun`.
 - While the virtual display is selected, **🖥 VNC** opens the noVNC viewer (ui-env panel must
@@ -521,7 +522,7 @@ The sidebar is two levels: **workspace folder → video project**.
 - Workspace config lives in `<configDir>/workspaces.json`; removing a workspace never deletes
   files, and project deletion still goes to the system trash.
 
-Create from the sidebar `＋` (current workspace), the workspace menu, or the New project
+Create from the sidebar `+` (current workspace), the workspace menu, or the New project
 dialog's workspace selector. `scene.json` imports go to the active workspace.
 
 **Add workspace** reuses the host `pathPicker` (recent projects / default directory / browse
@@ -695,9 +696,9 @@ A scene then names one entry and nothing else:
 - CLI: `gen-providers list | path | check | use-vault <provider> <alias> | set <file.json>`.
   - `check` prints one row per provider with **booleans only** (vault alias present / env var set / anonymous OK); exit 1 when something is not ready.
   - `use-vault` verifies the alias exists, then switches that provider to `apiKeyVault` and **removes `apiKeyEnv`** so exactly one credential source remains.
-- Panel: the `vault 别名` field suggests existing aliases (`GET /ai/vault-aliases`), and
+- Panel: the `vault alias` field suggests existing aliases (`GET /ai/vault-aliases`), and
   saving returns readiness warnings for providers that cannot run yet (dangling
-  alias / unset env). **Export → Generation models → 编辑** edits the same file (providers, baseUrl, credential source, models, adapters). Entries whose provider id is not a known adapter and whose model omits `adapter` cannot run — the panel lists them under "未生效" with the reason instead of hiding them.
+  alias / unset env). **Export → Generation models → Edit** edits the same file (providers, baseUrl, credential source, models, adapters). Entries whose provider id is not a known adapter and whose model omits `adapter` cannot run — the panel lists them under "inactive" with the reason instead of hiding them.
 
 ## Generative media (P0a)
 
@@ -716,12 +717,12 @@ A scene then names one entry and nothing else:
   "mode": "asr",          // explicit | asr | tts | off
   "asrEngine": "local",   // local (SenseVoice+fsmn-vad) | mock | cloud
   "segments": [
-    { "text": "第一句", "startMs": 0, "endMs": 1200 }
+    { "text": "First sentence", "startMs": 0, "endMs": 1200 }
   ]
 }
 ```
 
-- `mode:"tts"` splits the step narration into sentences (`。！？;|`), synthesizes one mp3 per part and emits one subtitle cue per part (e2e: 3 sentences → 3 consecutive SRT cues, `narration-XX-01.mp3`…).
+- `mode:"tts"` splits the step narration into sentences (CJK sentence enders plus `;` / `|`), synthesizes one mp3 per part and emits one subtitle cue per part (e2e: 3 sentences → 3 consecutive SRT cues, `narration-XX-01.mp3`…).
 - `mode:"asr"` transcribes the video audio at materialization time (`transcribeVideoSubtitles`): fsmn-vad timestamps + SenseVoiceSmall text via `server/asr-local.py` (aiti-ai-input asr-venv); mock engine is the test default; cloud (glm-asr-2512) is an optional fallback.
 - No audio track + `asr` → clear error (use `tts`/`explicit`).
 - `segments` flow into the existing static-subtitle SRT pipeline (multi-cue); segments win over `src` to avoid duplicates.
@@ -920,11 +921,11 @@ stays in the process module cache otherwise). Live mode requires a display (`DIS
   },
   "vars": {},
   "steps": [
-    { "action": "goto", "url": "{{target.url}}", "narration": "欢迎来到示例页" },
+    { "action": "goto", "url": "{{target.url}}", "narration": "Welcome to the demo page" },
     { "action": "waitFor", "selector": "h1" },
-    { "action": "highlight", "selector": "h1", "narration": "这是主标题",
-      "overlay": { "type": "headline-card", "title": "示例演示", "placement": "top-right", "motion": "slide-in" } },
-    { "action": "click", "selector": "#get-started", "narration": "点击开始",
+    { "action": "highlight", "selector": "h1", "narration": "This is the main heading",
+      "overlay": { "type": "headline-card", "title": "Demo walkthrough", "placement": "top-right", "motion": "slide-in" } },
+    { "action": "click", "selector": "#get-started", "narration": "Click to start",
       "fx": [{ "type": "spotlight", "selector": "#get-started", "dim": 0.55 }],
       "camera": { "selector": "#get-started", "scale": 1.25, "durationMs": 800, "holdMs": 1200 } },
     { "action": "screenshot", "name": "final" }
@@ -942,12 +943,12 @@ references and authoring guidance under `skills/video-authoring/` (entry `SKILL.
 
 A `live` run accepts presentation commands from the overview card:
 
-- **⏸ 暂停 / ▶ 继续** — pauses at the next safe point (between actions/waits); the runner
+- **⏸ Pause / ▶ Resume** — pauses at the next safe point (between actions/waits); the runner
   emits `control-state` so the panel shows the real state.
-- **⏭ 跳过当前** — skips the current step's remaining pause/hold and moves on.
-- **选择场景 / 步骤…** — jump to any step index in the scene (page state is not reset;
+- **⏭ Skip current** — skips the current step's remaining pause/hold and moves on.
+- **Choose scene / step…** — jump to any step index in the scene (page state is not reset;
   jump targets should be chosen with care).
-- **■ 停止** — ends the run.
+- **■ Stop** — ends the run.
 
 API: `POST /control { project, action: pause|resume|skip|jump, step? }`. The control channel
 is only enabled for `mode: "live"`; recorded runs remain deterministic. Commands sent while
@@ -1035,7 +1036,7 @@ re-renders immediately.
   "durationMs": 3000,
   "fit": "contain",            // contain | cover
   "background": "#0b1020",
-  "subtitle": { "text": "预先准备的讲解" }
+  "subtitle": { "text": "Pre-recorded commentary" }
 }
 ```
 
@@ -1250,7 +1251,7 @@ Every step can carry two gates, sharing one assertion engine (`runner/checks.mjs
 { "action": "click", "selector": "#save",
   "guard":  [ { "kind": "idle", "quietMs": 300 },
               { "kind": "selector", "selector": "#save", "state": "enabled" } ],
-  "expect": [ { "kind": "text", "any": ["Saved", "已保存"], "timeoutMs": 8000 },
+  "expect": [ { "kind": "text", "any": ["Saved", "Enregistré"], "timeoutMs": 8000 },
               { "kind": "idle", "onFail": "mark" } ] }
 ```
 
@@ -1280,7 +1281,7 @@ Items: `kind`, `timeoutMs` (default 10 s, max 120 s), `intervalMs`, `onFail`, `r
 
 - **Implicit gates** (`defaults: true`): browser mutating steps get `idle` before and after (enable `idle.network` to require network idle); desktop input steps with a `window` title get focused-window gates; `os-launch`/`os-focus`/`os-window` must reach their window state.
 - **`require: "error"`** (default): a step that is neither exempt nor covered by an explicit/implicit gate fails scene validation. Exempt: media/include/wait/waitFor/screenshot/user-confirm/ai-decide/dynamic/evaluate/verify/highlight/inspect and desktop wait/screenshot/overlay actions.
-- **Manual exceptions**: step `"checks": "off"` (explicit `guard`/`expect` still run), scene `"checks": { "defaults": false }` or `{ "require": "off" }`, and the runtime override `POST /record` `checks: "off"` / CLI `--no-checks` / panel **跳过校验** (skips **all** gates for the run, explicit included; `AITI_VS_CHECKS=off` is the env fallback).
+- **Manual exceptions**: step `"checks": "off"` (explicit `guard`/`expect` still run), scene `"checks": { "defaults": false }` or `{ "require": "off" }`, and the runtime override `POST /record` `checks: "off"` / CLI `--no-checks` / panel **Skip checks** (skips **all** gates for the run, explicit included; `AITI_VS_CHECKS=off` is the env fallback).
 
 **Panel.** The step inspector has a structured guard/expect editor (all kinds, per-item fields, `checks:"off"` exception) and the scene tab has a structured `checks` policy editor (defaults/require/aiFix/pauseCapture/maxWaitMs/onFail/idle).
 
@@ -1330,7 +1331,7 @@ lifecycle (launch / clean / postComplete / cleanup policy) is shared by both run
 | `setup.verify` | throwaway browser context | page-based asserts run in a **throwaway headless browser** (the recorded desktop has no DOM) and therefore need an explicit absolute `url`; `status`-only entries skip the browser entirely (node-side fetch) |
 | `verify` step action | asserts the recorded page | asserts the **hybrid visible browser window** — needs `scene.browser` or an absolute `url`, and `{{templates}}` are browser-surface only |
 
-- **Panel**: the scene tab has a collapsible **⚙ 环境准备 setup** section (launch services,
+- **Panel**: the scene tab has a collapsible **⚙ Environment setup** section (launch services,
   run-level `clean`, `postComplete`, pre-flight `verify`, cleanup policy) and the step inspector
   has a structured **verify** form (assert repeater: kind/selector/value/op/regex/contains/status);
   both write straight into `scene.json` through the same undo/redo path as the JSON pane.
@@ -1345,10 +1346,10 @@ lifecycle (launch / clean / postComplete / cleanup policy) is shared by both run
 When a run's `final.mp4` (or waveform preview) is open, the runs panel adds a control bar above
 the native video controls:
 
-- **播放 / 暂停** — same as the native play button.
+- **Play / pause** — same as the native play button.
 - **↺ 3s / ↻ 3s** — skip backward/forward.
 - **⏮ / ⏭** — previous/next scene (narration/step boundary).
-- **选择场景…** — jump to any step in `timeline.json`; selecting seeks and plays.
+- **Choose scene…** — jump to any step in `timeline.json`; selecting seeks and plays.
 - The current scene is derived from `timeupdate` events (no polling); `leadMs` is applied
   so the seek target matches the composed video. `speedRamp` remaps time in the final file,
   so scene seek targets are approximate for speed-ramped runs.
@@ -1377,8 +1378,8 @@ Fullscreen keeps the project sidebar (narrower at 230px) and fills the viewport
 (`100vw × 100vh`); normal floating size stays 1240×700. The host float owns maximize/drag,
 so the internal button delegates to it.
 
-The title bar **? 说明** opens a short glossary: 预演检查 vs 录制+合成 vs 实时演示,
-仅合成 (recompose an existing recording), 重生成旁白, VNC, 场景 vs 产物. Most action buttons
+The title bar **? Help** opens a short glossary: dry run vs record + compose vs live demo,
+recompose (reuse an existing recording), regenerate narration, VNC, scene vs run. Most action buttons
 also have hover titles.
 
 - **Sidebar**: search/filter projects, status dots, pin, per-project menu (rename/change id,
