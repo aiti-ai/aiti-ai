@@ -46,7 +46,7 @@ target instance with `--port` / `--base-path` / `--root` (run record → env →
 extension data root follows the target's data root, and `AITI_VS_DATA_ROOT` still overrides it.
 
 `plan <dir> --prompt "<goal>" --ai-url <url>` authors a scene.json with the AI (validated;
-`--dry-run` prints, `--force` overwrites). `gen-run/gen-list/gen-pick` manage P0a candidates from the CLI; `--json` is JSONL on stdout, `--auto` is for non-TTY, `--ai-url/--ai-model/--ai-key` connect `ai-decide`/`ai-fix` to an OpenAI-compatible endpoint. CLI claims the project with `.aiti-video-studio.lock` (stale PID detection) for the duration of a run; `doctor` prints ffmpeg/ffprobe/chromium/edge-tts/TTS/audio diagnostics; `audio-devices` lists PulseAudio/AVFoundation/DirectShow capture devices for `system.audio.device`; `"device":"auto"` picks a loopback/monitor when one exists. Data lives in the same root as pi-web (`AITI_VS_DATA_ROOT` overrides).
+`--dry-run` prints, `--force` overwrites). `gen-run/gen-list/gen-pick` manage P0a candidates from the CLI; `--json` is JSONL on stdout, `--auto` is for non-TTY, `--ai-url/--ai-model` connect `ai-decide`/`ai-fix` to an OpenAI-compatible endpoint (the bearer token is read from the `AITI_VS_AI_KEY` environment variable — never pass or store literal keys on the command line or in scene.json). CLI claims the project with `.aiti-video-studio.lock` (stale PID detection) for the duration of a run; `doctor` prints ffmpeg/ffprobe/chromium/edge-tts/TTS/audio diagnostics; `audio-devices` lists PulseAudio/AVFoundation/DirectShow capture devices for `system.audio.device`; `"device":"auto"` picks a loopback/monitor when one exists. Data lives in the same root as pi-web (`AITI_VS_DATA_ROOT` overrides).
 
 **放大自检 / 抽帧**（不需要跑 pi-web）：
 

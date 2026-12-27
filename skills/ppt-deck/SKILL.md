@@ -118,6 +118,10 @@ node scripts/publish.mjs deck.html --target github-pages --push --repo <git-url>
 node scripts/publish.mjs deck.html --target edgeone --deploy        # needs edgeone login
 ```
 
+Publishing with `--push` / `--deploy` changes a remote repository or hosted site — ask the
+user for confirmation before running those flags. Dependencies are pinned in
+`package-lock.json`; prefer `npm ci` in the skill directory so the locked versions are used.
+
 `import.mjs` renders slides from `pptxtojson` data (`scripts/render-slides.mjs`:
 text/shape geometry, custom & preset paths, gradients, clrMap colors, inherited
 placeholder text styles, tables, groups, images, bar/line/scatter charts,

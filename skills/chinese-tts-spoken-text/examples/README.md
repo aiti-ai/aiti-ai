@@ -11,7 +11,7 @@ Run every command from the skill directory (`skills/chinese-tts-spoken-text`).
 ## Before / after (`input.txt` → `spoken.txt`)
 
 ```bash
-npx -y @aiti-ai/tts-polyphone -f examples/input.txt -o examples/spoken.txt
+npx -y @aiti-ai/tts-polyphone@0.2.17 -f examples/input.txt -o examples/spoken.txt
 ```
 
 Only the spoken copy is rewritten — subtitles and screen text keep the original wording.
@@ -33,10 +33,10 @@ Only the spoken copy is rewritten — subtitles and screen text keep the origina
 
 ```bash
 # validate a rule file (exit 2 on errors)
-npx -y @aiti-ai/tts-polyphone --validate examples/custom-rules.json
+npx -y @aiti-ai/tts-polyphone@0.2.17 --validate examples/custom-rules.json
 
 # defaults plus your rule file; --json prints input/output/applied for review
-npx -y @aiti-ai/tts-polyphone -f examples/input.txt --rules examples/custom-rules.json --json
+npx -y @aiti-ai/tts-polyphone@0.2.17 -f examples/input.txt --rules examples/custom-rules.json --json
 ```
 
 `custom-rules.json` uses the `--rules` shape everywhere: `[{"from": ..., "to": ..., "note": ...}]`,

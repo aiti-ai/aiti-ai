@@ -96,6 +96,8 @@
 - 一次性准备步骤：`setup.launch` 的 `node`/`command`/`npx` 可设 `"wait": true`（与 `ready` 互斥，docker 不支持），等进程退出码 0 后才启动后续服务；失败/超时直接中止，适合重置缓存、复制配置、装依赖等准备脚本。
 - 信任面：`setup.launch`/`postComplete` 与 `script` 动作同门——项目必须开启 scripts trust；
   日志在 `<runDir>/setup/<name>.log` + `setup-log.json`，report.md 会带 Environment 节。
+  `setup.launch` 会启动进程 / Docker 容器（`docker rm -f` 清陈旧容器）：运行前先向用户说明并
+  取得确认，只操作工程内资源，不修改宿主服务。
 - 面板：场景页有「⚙ 环境准备 setup」折叠区（launch/clean/postComplete/verify/清理策略），
   步骤检查器有 verify 断言行编辑器；都直接写 scene.json，走同一条撤销/JSON 同步链。
 - 遗留服务：`pi-web vs setup-stop <project>` 停掉上次 run 保留的服务（含 docker rm -f），

@@ -21,26 +21,27 @@ description: "Convert Chinese text to TTS-friendly spoken text before speech syn
 
 ## How to run（npx，无需安装 / no install needed）
 
+Pin the reviewed CLI version: `@aiti-ai/tts-polyphone@0.2.17`（固定版本，升级时整篇同步改）。
+
 ```bash
 # stdin → stdout
-echo "一行代码快速演示，中标了。" | npx -y @aiti-ai/tts-polyphone
+echo "一行代码快速演示，中标了。" | npx -y @aiti-ai/tts-polyphone@0.2.17
 
 # 文件 → 文件（-o 输出；--json 看输入/输出对照；--no-defaults 关默认表）
-npx -y @aiti-ai/tts-polyphone input.txt -o spoken.txt --json
+npx -y @aiti-ai/tts-polyphone@0.2.17 input.txt -o spoken.txt --json
 
 # 自定义规则（专有名词读错时；同音同调替身字，注意声调也要一致）
-npx -y @aiti-ai/tts-polyphone --no-defaults --rules my-rules.json input.txt
+npx -y @aiti-ai/tts-polyphone@0.2.17 --no-defaults --rules my-rules.json input.txt
 
 # 四种输入方式：管道 / -i 内联 / -f 文件 / 位置参数；-o 写文件（省略则输出屏幕）
-npx -y @aiti-ai/tts-polyphone -i "一行代码快速演示"
-npx -y @aiti-ai/tts-polyphone -f input.txt -o spoken.txt
+npx -y @aiti-ai/tts-polyphone@0.2.17 -i "一行代码快速演示"
+npx -y @aiti-ai/tts-polyphone@0.2.17 -f input.txt -o spoken.txt
 
-# 加载映射库（-l，可重复；支持文件路径或 http(s) URL；三种形态：数组 / {rules:[]} / 扁平 {"原文":"替身"}）
-npx -y @aiti-ai/tts-polyphone -f input.txt -l ./my-mappings.json
-npx -y @aiti-ai/tts-polyphone -i "文案" -l https://example.com/lib.json
+# 加载本地映射库（-l，可重复；只读本机文件；三种形态：数组 / {rules:[]} / 扁平 {"原文":"替身"}）
+npx -y @aiti-ai/tts-polyphone@0.2.17 -f input.txt -l ./my-mappings.json
 
 # 校验规则文件（--rules 文件格式：[{"from":"杉山系统","to":"山山系统","note":"shan1"}]）
-npx -y @aiti-ai/tts-polyphone --validate my-rules.json
+npx -y @aiti-ai/tts-polyphone@0.2.17 --validate my-rules.json
 ```
 
 The built-in table already covers the common misreads (`一行代码→一航`, `一行人→一形`,
@@ -62,6 +63,11 @@ those**. 内置默认表已覆盖常见纠错，**常见词无需自己写规则
    `to` 里不要放句读标点（会破坏按句分段的字幕/断句管线）。
 5. Spot-check with `--json`: compare input/output, confirm only the intended words changed.
    结果交付前用 `--json` 抽查：对比 input/output，确认只改了预期词。
+6. **Pinned CLI + local rules only**: run the pinned version above and load mapping libraries only
+   from local files (`-l ./file.json` / `--rules`); never fetch rule libraries from arbitrary
+   URLs — remote rules rewrite spoken text and must be reviewed first.
+   **固定版本 + 只用本地规则**：映射库只读本机文件（`-l ./file.json` / `--rules`），不要从任意 URL
+   拉取规则；确需远程来源时，用户明确要求并确认可信后，先下载到本地再用。
 
 ## Examples / 示例
 

@@ -56,7 +56,8 @@ Scene refers to one entry only:
   `POST /ai/videos/generations`, `POST /ai/videos/status`, `GET|POST /ai/providers`.
 - CLI: `gen-providers list | path | check | use-vault <provider> <alias> | set <file.json>`.
   `check` reports credential readiness as booleans (never values); `use-vault` swaps a provider to
-  a vault alias and drops its env fallback.
+  a vault alias and drops its env fallback. `set` rewrites the host generation-provider config —
+  only run it after the user confirms; credentials are vault aliases or env names, never literal keys.
 
 ## Generation dependencies, parallelism and freshness
 
