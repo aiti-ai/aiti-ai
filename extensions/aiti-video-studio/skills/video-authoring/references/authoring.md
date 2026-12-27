@@ -28,7 +28,8 @@ resolver 返回 `{steps:[...]}`，步骤运行时插入当前位置之后；动�
 `"redact":[{...}]`（只在该步骤执行/停留/截图期间生效）。步骤加 `"name"` 供过滤。
 （region 0..1 表示元素内部百分比；省略=整元素；blur/cover 也支持区域）
 在 document start 注入、首帧前生效；mosaic 对 img/video 做像素化，blur/cover 为 CSS；规则始终生效。
-不是 DRM，只遮渲染输出；跨域 iframe/shadow DOM/静态媒体素材有边界。
+规则在主页面和所有同源 iframe 内同时生效（step 作用域切换、清理与 frame 导航后重应用都覆盖同源 iframe）；无需为 iframe 另写外层选择器。
+不是 DRM，只遮渲染输出；跨域 iframe/shadow DOM/静态媒体素材有边界（跨域 iframe 无法注入时跳过）。
 
 **音频段 media（P1b）**：`{"action":"media","kind":"audio","src":"assets/tone.mp3","durationMs":2000,"audioVolume":0.5}`
 源音频按 timeline 混入成片，不在浏览器里播放；原文件保留。图片/音频都支持本地 assets/ 或远程 URL。

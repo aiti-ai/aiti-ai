@@ -325,7 +325,7 @@ export interface SceneOutput {
 }
 
 export interface SceneRedaction {
-  /** CSS selector; matching elements are masked before/while captured. */
+  /** CSS selector; matching elements are masked before/while captured (main frame and same-origin iframes). */
   selector: string;
   /** Optional step names/ids; omit = always active at scene level. */
   steps?: string[];

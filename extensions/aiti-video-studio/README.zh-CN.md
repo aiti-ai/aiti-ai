@@ -76,7 +76,7 @@ skill 合集：[skills/README.zh-CN.md](skills/README.zh-CN.md)。
 | 人机交互 | `user-confirm` 步骤：pi-web 页面内浮动的 confirm/choose/input 卡，等待点击后再继续；**剪掉或保留等待**（`pauseCapture`）、可选页内提示横幅（`showInPage`）；超时/取消策略；API + agentTool 兜底 |
 | 播放导航 | 产物面板播放控制：播放/暂停、±3s、上一个/下一个**场景/章节**、由 `timeline.json` 构建的场景选择器（lead 校正）；原生视频控件仍可用；点任意场景跳转播放 |
 | 实时演示控制 | live 运行中：暂停/继续、跳过当前步、跳到任意场景/步、停止；runner stdin 控制通道（启动中也可排队命令）。录制模式保持确定性，拒绝这些控制 |
-| 隐私打码 | 场景级 `redact` 规则：CSS 选择器 + `mosaic` / `blur` / `cover`；省略 `steps` 为全局规则，列出步骤名/id 为步骤作用域。步骤也可局部定义 `redact`，仅在该步运行/停留/捕获期间生效。运行时在步骤边界与导航后切换方案。Mosaic 对 img/video 用低分辨率 canvas 叠加（普通节点 CSS blur 兜底），摄像头/自拍视频同样可遮 |
+| 隐私打码 | 场景级 `redact` 规则：CSS 选择器 + `mosaic` / `blur` / `cover`；省略 `steps` 为全局规则，列出步骤名/id 为步骤作用域。步骤也可局部定义 `redact`，仅在该步运行/停留/捕获期间生效。规则同时作用于主页面与同源 iframe；运行时在步骤边界与（含 iframe 的）导航后切换方案。Mosaic 对 img/video 用低分辨率 canvas 叠加（普通节点 CSS blur 兜底），摄像头/自拍视频同样可遮 |
 | **AI 集成** | 三档 **「@ AI」提问入口** — 顶部动作条（整个工程）、步骤检查器（单个步骤）、`scene.json` 编辑器选区（精确行 + 原文摘录）— 把引用上下文发给**按工程钉住的会话**：首用弹可搜索的会话选择器（选现有或在当前 workspace 新建，消息作为首条），pin 跨刷新持久，失效自动自愈，同 workspace 的钉住会话一键沿用。消息带磁盘行号、live 标记（`run <id> · live · playing` + `mode: live · edits apply on the next run`）和固定的相关 skills 尾注。**场景监听**把外部 `scene.json` 改动（agent 工具、ai-fix 写回、CLI、手改）事件驱动地流入打开中的编辑器——最小 diff 保住光标/滚动/选中，未保存的本地修改以非阻塞提示条保护。`ai.sceneAsk.steer`（默认关）改为打断钉住会话正在跑的 turn |
 
 ## @ AI 提问（钉住会话 · 三层入口 · 场景跟随）
