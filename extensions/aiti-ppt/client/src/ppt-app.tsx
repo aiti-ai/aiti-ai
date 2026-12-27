@@ -1,0 +1,2712 @@
+/**
+ * aiti-ppt · panel UI (JSX, built to dist/aiti-ppt.mjs by vite lib mode).
+ *
+ * Left: HTML source (paste / upload / load demo).
+ * Right: one-slide-at-a-time preview in a script-less same-origin iframe, scaled
+ *        to the panel width.
+ * Bottom: export (editable / image), optional .pptx template, download link and
+ *        the export summary returned by skills/ppt-deck/scripts/export.mjs.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { apiUrl, sendChatMessage } from "./host-shim";
+
+const API = "/api/extensions/aiti-ppt";
+
+type VoiceEngine = "auto" | "edge" | "local" | "browser";
+type MobileTab = "lib" | "edit" | "preview" | "export";
+type VoiceSettings = {
+  enabled: boolean;
+  engine: VoiceEngine;
+  edgeVoice: string;
+  localProvider: string;
+  localVoice: string;
+  browserVoice: string;
+  rate: string;
+  volume: number;
+  subtitles: boolean;
+};
+const VOICE_SETTINGS_KEY = "aiti-ppt:voice-settings";
+const VOICE_RATES = ["-50%", "-25%", "-10%", "+0%", "+10%", "+25%", "+50%", "+100%"];
+const LOCAL_PROVIDERS = [
+  { id: "hojo-40m", label: "Hojo 40M · CPU · 内置音色" },
+  { id: "hojo-80m", label: "Hojo 80M · 克隆音色" },
+  { id: "qwen3-0.6b", label: "Qwen3 0.6B · 需 torch" },
+  { id: "stub", label: "stub · 链路排障" },
+];
+const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
+  enabled: true,
+  engine: "auto",
+  edgeVoice: "zh-CN-XiaoxiaoNeural",
+  localProvider: "hojo-40m",
+  localVoice: "",
+  browserVoice: "",
+  rate: "+0%",
+  volume: 1,
+  subtitles: true,
+};
+
+function readVoiceSettings(): VoiceSettings {
+  try {
+    const raw = localStorage.getItem(VOICE_SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_VOICE_SETTINGS };
+    const v = JSON.parse(raw);
+    const engine: VoiceEngine = ["auto", "edge", "local", "browser"].includes(v?.engine) ? v.engine : "auto";
+    const legacyVoice = typeof v?.voice === "string" ? v.voice.trim() : "";
+    return {
+      enabled: v?.enabled !== false,
+      engine,
+      edgeVoice: typeof v?.edgeVoice === "string" && v.edgeVoice.trim() ? v.edgeVoice.trim() : (legacyVoice || DEFAULT_VOICE_SETTINGS.edgeVoice),
+      localProvider: typeof v?.localProvider === "string" && v.localProvider.trim() ? v.localProvider.trim() : DEFAULT_VOICE_SETTINGS.localProvider,
+      localVoice: typeof v?.localVoice === "string" ? v.localVoice.trim() : "",
+      browserVoice: typeof v?.browserVoice === "string" ? v.browserVoice.trim() : "",
+      rate: typeof v?.rate === "string" && /^[-+]?\d+(?:\.\d+)?%$/.test(v.rate) ? v.rate : DEFAULT_VOICE_SETTINGS.rate,
+      volume: typeof v?.volume === "number" && Number.isFinite(v.volume) ? Math.max(0, Math.min(1, v.volume)) : 1,
+      subtitles: v?.subtitles !== false,
+    };
+  } catch {
+    return { ...DEFAULT_VOICE_SETTINGS };
+  }
+}
+
+function rateMultiplier(rate: string): number {
+  const m = /^([-+]?\d+(?:\.\d+)?)%$/.exec(String(rate || ""));
+  if (!m) return 1;
+  return Math.min(2, Math.max(0.5, 1 + Number(m[1]) / 100));
+}
+
+const CSS = `
+.ppt-mask { position: fixed; inset: 0; z-index: 2147483000; background: rgba(0,0,0,.32); display: flex; align-items: center; justify-content: center; }
+.ppt-panel { width: 1100px; max-width: calc(100vw - 20px); height: min(780px, 92vh); display: flex; flex-direction: column; overflow: hidden; color-scheme: light;
+  background: #ffffff; color: #1a1a1a; border: 1px solid #e0e0e0; border-radius: 12px;
+  box-shadow: 0 16px 64px rgba(0,0,0,.25); font-size: 13px; line-height: 1.5; }
+.ppt-shell { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; max-height: 100vh; max-height: 100dvh; }
+.ppt-embedwrap { width: 100%; height: 100%; min-height: 0; display: flex; }
+.ppt-panel.embedded { width: 100%; height: 100%; max-width: none; border: none; border-radius: 0; box-shadow: none; }
+.ppt-body { flex: 1; min-height: 0; display: flex; }
+.ppt-work { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.ppt-lib { width: 270px; flex-shrink: 0; border-right: 1px solid #e0e0e0; background: #f8f9fb; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.ppt-lib-top { padding: 10px; display: flex; flex-direction: column; gap: 7px; border-bottom: 1px solid #e5e7eb; flex-shrink: 0; }
+.ppt-lib-row { display: flex; gap: 6px; align-items: center; }
+.ppt-lib-row .ppt-btn { padding: 4px 9px; font-size: 11.5px; }
+.ppt-lib-input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid #d8d8d8; border-radius: 6px; font-size: 12px; background: #fff; color: #1a1a1a; outline: none; }
+.ppt-lib-input:focus { border-color: #245bce; }
+.ppt-lib-filters { display: flex; gap: 5px; flex-wrap: wrap; }
+.ppt-lib-list { flex: 1; min-height: 0; overflow: auto; padding: 6px; }
+.ppt-lib-item { padding: 7px 9px; border-radius: 7px; cursor: pointer; border: 1px solid transparent; margin-bottom: 2px; }
+.ppt-lib-item:hover { background: #eef2f9; }
+.ppt-lib-item.on { background: #e3ecff; border-color: #b8ccf8; }
+.ppt-lib-name { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1a1a1a; }
+.ppt-lib-meta { font-size: 11px; color: #7b8494; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ppt-lib-foot { border-top: 1px solid #e5e7eb; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+.ppt-lib-chips { display: flex; gap: 5px; flex-wrap: wrap; }
+.ppt-cap { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; background: #f1f3f6; color: #9aa3b2; border: 1px solid #e5e7eb; }
+.ppt-cap.ok { background: #eaf7ee; color: #15803d; border-color: #c9ebd4; }
+.ppt-lib-err { display: none; }
+@media (max-width: 900px) {
+  .ppt-body { flex-direction: column; }
+  .ppt-lib { width: auto; max-height: 45vh; border-right: none; border-bottom: 1px solid #e0e0e0; }
+}
+.ppt-head { display: flex; align-items: center; gap: 10px; padding: 11px 16px; border-bottom: 1px solid #e0e0e0; flex-shrink: 0; background: #f7f7f7; flex-wrap: nowrap; }
+.ppt-title { font-size: 14px; font-weight: 700; white-space: nowrap; flex-shrink: 0; }
+.ppt-sub { color: #888; font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ppt-x { margin-left: auto; border: none; background: none; cursor: pointer; color: #888; font-size: 16px; line-height: 1; padding: 4px 6px; border-radius: 6px; }
+.ppt-head:has(> [data-ext-corner-group]) > .ppt-x { margin-left: 0; }
+.ppt-x:hover { background: #eee; color: #1a1a1a; }
+.ppt-bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid #e0e0e0; flex-wrap: wrap; flex-shrink: 0; }
+.ppt-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; border: 1px solid #d8d8d8; border-radius: 7px; cursor: pointer;
+  background: #ffffff; color: #1a1a1a; font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.ppt-btn:hover { background: #f0f0f0; }
+.ppt-btn:disabled { opacity: .5; cursor: not-allowed; }
+.ppt-btn.primary { background: #245bce; border-color: #245bce; color: #fff; }
+.ppt-btn.primary:hover { background: #1d4ed8; }
+.ppt-sel { padding: 5px 8px; border: 1px solid #d8d8d8; border-radius: 7px; background: #ffffff; color: #1a1a1a; font-size: 12.5px; }
+.ppt-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: #f1f3f8; border: 1px solid #e0e0e0; font-size: 11.5px; color: #666; }
+.ppt-chip b { color: #1a1a1a; font-weight: 600; }
+.ppt-chip button { border: none; background: none; cursor: pointer; color: inherit; padding: 0 0 0 2px; }
+.ppt-main { flex: 1; min-height: 0; display: flex; gap: 0; }
+.ppt-left { flex: 1 1 46%; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid #e0e0e0; }
+.ppt-right { flex: 1 1 54%; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: #f4f6fb; }
+.ppt-ta { flex: 1; min-height: 0; width: 100%; box-sizing: border-box; resize: none; padding: 12px 14px; border: none; outline: none;
+  background: #ffffff; color: #1a1a1a; font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.ppt-pvhead { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid #e0e0e0; flex-shrink: 0; }
+.ppt-pvhead .ppt-btn { padding: 2px 9px; }
+.ppt-pvhead .ppt-count { font-size: 11.5px; color: #777; }
+.ppt-framewrap { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; justify-content: center; align-items: flex-start; }
+.ppt-frame { display: block; max-width: 100%; flex-shrink: 0; border: 1px solid #d8d8d8; border-radius: 8px; background: #fff; }
+.ppt-foot { flex-shrink: 0; border-top: 1px solid #e0e0e0; padding: 8px 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 38px; }
+.ppt-msg { font-size: 12px; }
+.ppt-msg.ok { color: #16a34a; }
+.ppt-msg.err { color: #dc2626; white-space: pre-wrap; word-break: break-word; max-height: 72px; overflow: auto; }
+.ppt-msg.warn { color: #d97706; }
+.ppt-muted { color: #888; font-size: 11.5px; }
+.ppt-link { color: #245bce; font-weight: 600; text-decoration: none; }
+.ppt-link:hover { text-decoration: underline; }
+.ppt-spin { display: inline-block; width: 11px; height: 11px; border: 2px solid rgba(255,255,255,.4); border-top-color: #fff; border-radius: 50%; animation: ppt-spin .8s linear infinite; }
+@keyframes ppt-spin { to { transform: rotate(360deg); } }
+.ppt-present { position: fixed; inset: 0; z-index: 2147483600; background: #0b0d12; color: #e5e7eb; display: flex; flex-direction: column; }
+.ppt-present:fullscreen { width: 100vw; height: 100vh; }
+.ppt-present:-webkit-full-screen { width: 100vw; height: 100vh; }
+.ppt-present:focus { outline: none; }
+.ppt-present-top { height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: #11141b; border-bottom: 1px solid #232a36; flex-shrink: 0; }
+.ppt-present-count { font-size: 12px; color: #9aa4b2; font-variant-numeric: tabular-nums; }
+.ppt-present-hint { font-size: 11.5px; color: #68717f; }
+.ppt-present-hint-touch { display: none; }
+.ppt-present-lbl-short { display: none; }
+.ppt-present-actions { margin-left: auto; display: flex; gap: 8px; }
+.ppt-present-actions .ppt-btn { background: #1a202b; color: #e5e7eb; border-color: #2c3543; }
+.ppt-present-actions .ppt-btn:hover { background: #232c3a; }
+.ppt-present-actions .ppt-btn.exit { background: #3a1b22; border-color: #7f2a39; color: #fecdd3; }
+.ppt-present-actions .ppt-btn.exit:hover { background: #4c2029; }
+/* Hide chrome without removing it from flex layout: the slide stage must keep
+   the exact same size/position when controls toggle (no height/scale jump). */
+.ppt-present.chrome-hidden .ppt-present-top,
+.ppt-present.chrome-hidden .ppt-progress,
+.ppt-present.chrome-hidden .ppt-notes { visibility: hidden; pointer-events: none; }
+.ppt-present.chrome-hidden .ppt-nav { visibility: hidden; pointer-events: none; }
+.ppt-present-stage { flex: 1; min-height: 0; position: relative; touch-action: none; -webkit-user-select: none; user-select: none; }
+@media (hover: none) and (pointer: coarse) {
+  .ppt-present-hint-desktop { display: none; }
+  .ppt-present-hint-touch { display: inline; }
+  .ppt-present-actions .ppt-btn { padding: 9px 12px; font-size: 13px; }
+  .ppt-nav { width: 48px; height: 48px; }
+}
+@media (max-width: 720px) {
+  .ppt-present-top { height: auto; min-height: 44px; flex-wrap: wrap; padding: 6px 10px; gap: 6px; }
+  .ppt-present-hint { display: none !important; }
+  .ppt-present-actions { flex-wrap: wrap; }
+  .ppt-present-actions .ppt-btn { padding: 6px 10px; }
+}
+.ppt-present-stage iframe { display: block; width: 100%; height: 100%; border: none; background: #0b0d12; }
+.ppt-subtitle { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: 86%; padding: 8px 18px; border-radius: 8px;
+  background: rgba(0,0,0,.72); color: #fff; font-size: clamp(16px, 2.4vmin, 28px); line-height: 1.5; text-align: center;
+  white-space: pre-wrap; pointer-events: none; z-index: 2; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+.ppt-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 42px; height: 42px; border-radius: 50%; border: 1px solid rgba(255,255,255,.18); background: rgba(15,20,28,.75); color: #fff; font-size: 22px; line-height: 1; cursor: pointer; opacity: .55; }
+.ppt-nav:hover { opacity: 1; }
+.ppt-nav.left { left: 14px; }
+.ppt-nav.right { right: 14px; }
+.ppt-notes { flex-shrink: 0; max-height: 28vh; overflow: auto; padding: 10px 16px; background: #11141b; border-top: 1px solid #232a36; font-size: 13px; line-height: 1.6; white-space: pre-wrap; color: #c9d1dc; }
+.ppt-voice-mask { position: absolute; inset: 0; z-index: 20; background: rgba(0,0,0,.45); display: flex; align-items: flex-start; justify-content: center; padding-top: 56px; }
+.ppt-voice-pop { width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 80px); overflow: auto; background: #151a24; color: #e5e7eb; border: 1px solid #2c3543; border-radius: 12px; box-shadow: 0 18px 60px rgba(0,0,0,.5); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.ppt-voice-head { display: flex; align-items: center; justify-content: space-between; }
+.ppt-voice-head b { font-size: 14px; }
+.ppt-voice-x { border: none; background: none; color: #9aa4b2; cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 4px; }
+.ppt-voice-row, .ppt-voice-field { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ppt-voice-field > span { flex-shrink: 0; min-width: 60px; color: #b6c0ce; }
+.ppt-voice-field select { flex: 1; min-width: 0; background: #1e2530; color: #e5e7eb; border: 1px solid #2c3543; border-radius: 6px; padding: 5px 8px; font-size: 12.5px; }
+.ppt-voice-field input[type=range] { flex: 1; min-width: 0; accent-color: #4f8cff; }
+.ppt-voice-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.ppt-voice-foot .ppt-muted { flex: 1; min-width: 120px; color: #8b96a5; font-size: 11.5px; }
+.ppt-voice-box { border: 1px solid #2c3543; border-radius: 8px; padding: 9px 10px; display: flex; flex-direction: column; gap: 8px; background: #11161f; }
+.ppt-voice-boxhd { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: #cdd5e1; }
+.ppt-voice-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #2b3340; color: #b6c0ce; white-space: nowrap; }
+.ppt-voice-badge.ok { background: #163a27; color: #6ee7a8; }
+.ppt-voice-badge.warn { background: #3d2a15; color: #fbbf24; }
+.ppt-voice-mini { font-size: 11px; color: #8b96a5; line-height: 1.45; }
+.ppt-voice-mini.warn { color: #fbbf24; }
+.ppt-voice-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ppt-progress { height: 3px; background: #232a36; flex-shrink: 0; }
+.ppt-progress > div { height: 100%; background: #4f8cff; transition: width .25s ease; }
+.ppt-airow { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid #e0e0e0; background: #f8faff; flex-wrap: wrap; }
+.ppt-aiinput { flex: 1; min-width: 220px; padding: 6px 10px; border: 1px solid #d8d8d8; border-radius: 7px; font-size: 12.5px; outline: none; background: #fff; color: #1a1a1a; }
+.ppt-aiinput:focus { border-color: #245bce; box-shadow: 0 0 0 2px rgba(36,91,206,.15); }
+.ppt-aihint { font-size: 11.5px; color: #6b7280; }
+.ppt-tabs { display: flex; gap: 4px; padding: 6px 10px 0; border-bottom: 1px solid #e0e0e0; background: #fafafa; flex-shrink: 0; }
+.ppt-tab { padding: 5px 12px; border: 1px solid transparent; border-bottom: none; border-radius: 7px 7px 0 0; cursor: pointer; background: none; font-size: 12.5px; color: #666; }
+.ppt-tab.on { background: #fff; border-color: #e0e0e0; color: #1a1a1a; font-weight: 600; }
+.ppt-narr { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; background: #fff; }
+.ppt-narr-row { border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px; background: #fbfcfe; }
+.ppt-narr-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; font-size: 12px; }
+.ppt-narr-head input[type=number] { width: 64px; padding: 2px 6px; border: 1px solid #d8d8d8; border-radius: 5px; }
+.ppt-narr-row textarea { width: 100%; box-sizing: border-box; min-height: 52px; resize: vertical; padding: 6px 8px; border: 1px solid #d8d8d8; border-radius: 6px; font: 12px/1.6 inherit; color: #1a1a1a; background: #fff; }
+.ppt-narr-actions { display: flex; gap: 8px; align-items: center; padding-top: 2px; flex-wrap: wrap; }
+.ppt-btn.on { background: #245bce; border-color: #245bce; color: #fff; }
+.ppt-dock { flex-shrink: 0; border-top: 1px solid #e0e0e0; background: #fafbfd; display: flex; flex-direction: column; max-height: 320px; }
+.ppt-dock-tabs { display: flex; gap: 4px; align-items: center; padding: 4px 10px 0; }
+.ppt-dock-body { padding: 8px 12px 10px; display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; overflow: auto; min-height: 0; }
+.ppt-dock-body .ppt-aiinput { flex: 1; }
+.ppt-dock .ppt-narr-head, .ppt-dock .ppt-narr-actions { width: 100%; }
+.ppt-fixmask { position: fixed; inset: 0; z-index: 2147483500; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
+.ppt-fixbox { width: min(580px, calc(100vw - 24px)); background: #fff; color: #1a1a1a; border-radius: 12px; box-shadow: 0 16px 64px rgba(0,0,0,.3); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.ppt-fixhead { display: flex; align-items: center; gap: 8px; }
+.ppt-fixhead b { font-size: 14px; }
+.ppt-fixhead .ppt-x { margin-left: auto; }
+.ppt-fixopt { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
+.ppt-fixactions { display: flex; justify-content: flex-end; gap: 8px; }
+.ppt-narr-ta { flex: 1 1 100%; width: 100%; box-sizing: border-box; min-height: 70px; resize: vertical; padding: 7px 9px; border: 1px solid #d8d8d8; border-radius: 7px; font: 12px/1.6 inherit; color: #1a1a1a; background: #fff; }
+@media (max-width: 860px) { .ppt-main { flex-direction: column; } .ppt-left { border-right: none; border-bottom: 1px solid #e0e0e0; flex-basis: 45%; } }
+
+/* Small screens: one pane at a time via tabs (library / editor / preview / export) so
+   flex children never squeeze or overlap each other in a phone-sized viewport. */
+.ppt-mobile-tabs { display: none; }
+@media (max-width: 860px), (max-height: 560px) {
+  .ppt-mask { height: 100vh; height: 100dvh; }
+  .ppt-shell { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); box-sizing: border-box; }
+  .ppt-head { padding: 8px 10px; gap: 6px; }
+  .ppt-title { font-size: 14.5px; }
+  .ppt-sub { display: none; }
+  .ppt-x { padding: 6px 8px; font-size: 18px; }
+  .ppt-mobile-tabs { display: flex; flex-shrink: 0; background: #f7f7f7; border-bottom: 1px solid #e0e0e0; }
+  .ppt-mtab { flex: 1 1 0; min-width: 0; border: none; border-bottom: 2px solid transparent; background: none; padding: 10px 4px; font-size: 13px; font-weight: 500; color: #5b6472; cursor: pointer; }
+  .ppt-mtab.on { color: #245bce; border-bottom-color: #245bce; font-weight: 700; }
+  .ppt-body { flex-direction: column; }
+  .ppt-lib { display: none; width: auto; max-height: none; flex: 1 1 auto; min-height: 0; border-right: none; border-bottom: none; overflow: hidden; }
+  .ppt-panel.ppt-m-lib .ppt-lib { display: flex; }
+  .ppt-panel.ppt-m-lib .ppt-work { display: none; }
+  .ppt-work { flex: 1 1 auto; }
+  .ppt-main { flex-direction: column; flex: 1 1 auto; min-height: 0; }
+  .ppt-left, .ppt-right { flex: 1 1 auto; min-height: 0; }
+  .ppt-left { border-right: none; border-bottom: none; }
+  .ppt-panel.ppt-m-edit .ppt-right, .ppt-panel.ppt-m-preview .ppt-left { display: none; }
+  .ppt-panel.ppt-m-edit .ppt-ta { padding: 10px 12px; font-size: 12.5px; }
+  .ppt-bar { display: none; }
+  .ppt-panel.ppt-m-export .ppt-bar { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 8px; padding: 10px; overflow-y: auto; }
+  .ppt-panel.ppt-m-export .ppt-bar .ppt-btn, .ppt-panel.ppt-m-export .ppt-bar .ppt-sel { width: 100%; min-height: 40px; justify-content: center; box-sizing: border-box; font-size: 13.5px; }
+  .ppt-panel.ppt-m-export .ppt-bar .ppt-chip { align-self: flex-start; }
+  .ppt-panel.ppt-m-export .ppt-main, .ppt-panel.ppt-m-export .ppt-dock, .ppt-panel.ppt-m-lib .ppt-dock { display: none; }
+  .ppt-lib-top { padding: 8px; gap: 6px; }
+  .ppt-lib-foot { padding: 8px; }
+  .ppt-lib-item { padding: 10px; }
+  .ppt-lib-row .ppt-btn, .ppt-lib-filters .ppt-btn { padding: 7px 10px; font-size: 12.5px; }
+  .ppt-panel.ppt-m-lib .ppt-lib-err { display: block; }
+  .ppt-lib-input, .ppt-sel { min-height: 36px; box-sizing: border-box; font-size: 13px; }
+  .ppt-pvhead { flex-wrap: wrap; padding: 6px 8px; gap: 6px; }
+  .ppt-pvhead .ppt-btn { padding: 7px 12px; font-size: 13px; }
+  .ppt-pvhead .ppt-muted { display: none; }
+  .ppt-framewrap { padding: 8px; }
+  .ppt-dock { max-height: 46vh; }
+  .ppt-dock-tabs { padding: 4px 8px 0; }
+  .ppt-tab { padding: 8px 12px; }
+  .ppt-dock-body { padding: 8px; gap: 8px; }
+  .ppt-aiinput { min-width: 0; flex-basis: 100%; }
+  .ppt-foot { padding: 6px 10px; gap: 6px; max-height: 28vh; overflow-y: auto; font-size: 11.5px; }
+  .ppt-foot-tool { display: none; }
+  .ppt-present-top { height: auto; min-height: 44px; flex-wrap: nowrap; overflow-x: auto; gap: 8px; padding: 6px 8px; -webkit-overflow-scrolling: touch; }
+  .ppt-present-count { flex-shrink: 0; }
+  .ppt-present-hint { display: none !important; }
+  .ppt-present-actions { margin-left: 0; flex-wrap: nowrap; flex-shrink: 0; gap: 4px; }
+  .ppt-present-actions .ppt-btn { padding: 8px 8px; font-size: 12.5px; }
+  .ppt-present-lbl-full { display: none; }
+  .ppt-present-lbl-short { display: inline; }
+  .ppt-notes { max-height: 32vh; }
+  .ppt-voice-mask { padding-top: 12px; }
+  .ppt-voice-pop { max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); }
+  .ppt-fixactions { flex-wrap: wrap; }
+  .ppt-framewrap { align-items: center; }
+}
+@media (max-width: 350px) {
+  .ppt-present-top { flex-wrap: wrap; }
+  .ppt-present-actions { flex-wrap: wrap; }
+}
+`;
+
+const PREVIEW_CSS = `
+html, body { margin: 0 !important; padding: 0 !important; background: #eef1f7 !important; overflow: hidden !important; }
+.slide { visibility: hidden !important; position: absolute !important; left: 0 !important; top: 0 !important; }
+.slide.__ppt_sel__ { visibility: visible !important; transform-origin: top left !important; }
+`;
+
+const PRESENT_CSS = `
+html, body { margin: 0 !important; padding: 0 !important; background: #0b0d12 !important; overflow: hidden !important; touch-action: none !important; overscroll-behavior: none !important; -webkit-user-select: none !important; user-select: none !important; }
+.slide { visibility: hidden !important; position: absolute !important; left: 0 !important; top: 0 !important; }
+.slide.__ppt_sel__ { visibility: visible !important; transform-origin: top left !important; }
+@keyframes ppt-enter { from { opacity: 0; } to { opacity: 1; } }
+.slide.__ppt_anim__ { animation: ppt-enter .32s ease; }
+`;
+
+/** Fullscreen API helpers with the WebKit-prefixed fallback (iPad Safari). */
+function fsElement(): Element | null {
+  if (typeof document === "undefined") return null;
+  const d = document as any;
+  return d.fullscreenElement || d.webkitFullscreenElement || null;
+}
+
+function requestFullscreen(el: HTMLElement): Promise<void> {
+  const anyEl = el as any;
+  try {
+    if (typeof anyEl.requestFullscreen === "function") return anyEl.requestFullscreen();
+    if (typeof anyEl.webkitRequestFullscreen === "function") {
+      const r = anyEl.webkitRequestFullscreen();
+      return r && typeof r.then === "function" ? r : Promise.resolve();
+    }
+  } catch (e) {
+    return Promise.reject(e);
+  }
+  return Promise.reject(new Error("fullscreen unsupported"));
+}
+
+function exitFullscreen(): void {
+  if (typeof document === "undefined") return;
+  const d = document as any;
+  try {
+    if (typeof d.exitFullscreen === "function" && (d.fullscreenElement || d.webkitFullscreenElement)) {
+      const p = d.exitFullscreen();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    } else if (typeof d.webkitExitFullscreen === "function" && d.webkitFullscreenElement) {
+      d.webkitExitFullscreen();
+    }
+  } catch { /* ignore */ }
+}
+
+const STYLE_ID = "aiti-ppt-styles";
+function ensureStyles(): void {
+  if (typeof document === "undefined" || document.getElementById(STYLE_ID)) return;
+  const el = document.createElement("style");
+  el.id = STYLE_ID;
+  el.textContent = CSS;
+  document.head.appendChild(el);
+}
+
+const SAMPLE = `<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Noto Sans CJK SC", "Microsoft YaHei", Arial, sans-serif; }
+  .slide { width: 1920px; height: 1080px; position: relative; overflow: hidden; background: #fff; padding: 120px; }
+  .cover { background: linear-gradient(135deg, #1a1a2e, #0f3460); color: #fff; display: flex; flex-direction: column; justify-content: center; }
+  .cover h1 { font-size: 110px; line-height: 1.15; }
+  .cover p { font-size: 42px; color: #a8b2d1; margin-top: 40px; }
+  h2 { font-size: 72px; color: #0f3460; margin-bottom: 60px; }
+  li { font-size: 44px; line-height: 1.8; margin-left: 60px; }
+</style></head><body>
+  <section class="slide cover" data-pptx-notes="open"><h1>HTML → PPTX</h1><p>AI 写演示，工具链导出</p></section>
+  <section class="slide"><h2>一条流水线</h2><ul><li>写 1920x1080 的 .slide</li><li>校验溢出与越界</li><li>导出可编辑 PPTX</li></ul></section>
+</body></html>`;
+
+type Status = { skill: { dir: string; source: string } | null; versions: Record<string, string> | null };
+type ExportResult = { id: string; name: string; size: number; summary: { slides?: number; textRuns?: number; pictures?: number; tables?: number; mediaBytes?: number; durationMs?: number; mode?: string } | null };
+type DeckManifestLite = { path: string; bytes: number; mtimeMs: number; slideCount: number; notes?: string[]; textBriefs?: string[]; narration?: any };
+type LazyPage = { html: string; notes?: string; assets?: Array<{ hash: string }> };
+type LazyDeckState = { path: string; manifest: DeckManifestLite; prefix: string; suffix: string; shellReady?: boolean; pages: Map<number, LazyPage> };
+
+function fmtBytes(n?: number): string {
+  if (!n) return "0 B";
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  return (n / 1024 / 1024).toFixed(2) + " MB";
+}
+
+function countSlides(html: string): number {
+  try {
+    return new DOMParser().parseFromString(html, "text/html").querySelectorAll(".slide").length;
+  } catch {
+    return 0;
+  }
+}
+
+// ---------- narration (embedded in the deck HTML) ----------
+const NARRATION_ID = "aiti-ppt-narration";
+
+function readNarrationBlock(html: string): any | null {
+  const m = html.match(new RegExp(`<script[^>]*id=["']${NARRATION_ID}["'][^>]*>([\\s\\S]*?)</script>`, "i"));
+  if (!m) return null;
+  try { return JSON.parse(m[1]); } catch { return null; }
+}
+
+function writeNarrationBlock(html: string, narration: any): string {
+  const block = `<script type="application/json" id="${NARRATION_ID}">\n${JSON.stringify(narration, null, 2)}\n</script>`;
+  const re = new RegExp(`<script[^>]*id=["']${NARRATION_ID}["'][^>]*>[\\s\\S]*?</script>`, "i");
+  if (re.test(html)) return html.replace(re, block);
+  if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, `${block}\n</body>`);
+  return html + "\n" + block;
+}
+
+/** Plain narration draft from a slide's visible text; tables become per-row clauses instead of cell-by-cell reading. */
+function narrationTextFromSlide(slideEl: Element): string {
+  const clean = (v: unknown) => String(v || "").replace(/\s+/g, " ").trim();
+  const parts: string[] = [];
+  const push = (v: unknown) => {
+    const t = clean(v).replace(/[。．.!！?？；;]+$/, "");
+    if (t && !parts.includes(t)) parts.push(t);
+  };
+  const blocks = [...slideEl.querySelectorAll("h1, h2, h3, p, li, blockquote, figcaption, dt, dd")]
+    .filter((el) => !el.closest("table"))
+    .filter((el) => {
+      let p = el.parentElement;
+      while (p && p !== slideEl) {
+        if (/^(H1|H2|H3|P|LI|BLOCKQUOTE|FIGCAPTION|DT|DD)$/.test(p.tagName)) return false;
+        p = p.parentElement;
+      }
+      return true;
+    });
+  for (const el of blocks) push(el.textContent);
+  for (const table of slideEl.querySelectorAll("table")) {
+    const rows = [...table.querySelectorAll("tr")]
+      .map((tr) => [...tr.children].filter((c) => /^(TD|TH)$/i.test(c.tagName)).map((c) => clean(c.textContent)))
+      .filter((r) => r.some(Boolean));
+    if (!rows.length) continue;
+    const firstRow = table.querySelector("tr");
+    let headers: string[] = [];
+    if (firstRow && firstRow.querySelectorAll("th").length >= 2) headers = rows.shift() || [];
+    const phrases = rows.map((r) => {
+      if (!r.length) return "";
+      if (headers.length >= 2 && r.length >= 2) {
+        const pairs: string[] = [];
+        for (let i = 1; i < r.length; i++) {
+          const v = r[i];
+          if (!v) continue;
+          const h = headers[i] || "";
+          pairs.push(h ? `${h}：${v}` : v);
+        }
+        return r[0] ? `${r[0]}${pairs.length ? `（${pairs.join("，")}）` : ""}` : pairs.join("，");
+      }
+      return r.filter(Boolean).join("，");
+    }).filter(Boolean);
+    if (phrases.length) push(phrases.join("；"));
+  }
+  return (parts.length ? parts.join("。") + "。" : clean(slideEl.textContent)).slice(0, 600);
+}
+
+function autoNarration(html: string): any {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const slides = [...doc.querySelectorAll(".slide")];
+  return {
+    version: 1,
+    voice: "",
+    rate: 1,
+    slides: slides.map((s) => ({ text: narrationTextFromSlide(s), durationMs: 0 })),
+  };
+}
+
+function briefFromSlideEl(el: Element, idx: number, narration: any): any {
+  const clean = (v: unknown) => String(v || "").replace(/\s+/g, " ").trim();
+  const title = clean([...el.querySelectorAll("h1, h2, h3")].map((h) => h.textContent).join(" / "));
+  const paragraphs = [...el.querySelectorAll("p, figcaption, dt, dd")]
+    .filter((x) => !x.closest("table") && !x.closest("li") && !x.closest("blockquote"))
+    .map((x) => clean(x.textContent)).filter(Boolean).slice(0, 20);
+  const bullets = [...el.querySelectorAll("li, blockquote")]
+    .filter((x) => !x.closest("table"))
+    .map((x) => clean(x.textContent)).filter(Boolean).slice(0, 30);
+  const tables = [...el.querySelectorAll("table")].slice(0, 5).map((t) =>
+    [...t.querySelectorAll("tr")]
+      .map((tr) => [...tr.children].filter((c) => /^(TD|TH)$/i.test(c.tagName)).map((c) => clean(c.textContent)))
+      .filter((r) => r.some(Boolean)));
+  return {
+    index: idx + 1,
+    current: clean(narration?.slides?.[idx]?.text || ""),
+    title,
+    paragraphs,
+    bullets,
+    tables,
+    notes: clean(el.getAttribute("data-pptx-notes") || ""),
+  };
+}
+
+/** Compact per-slide brief for the AI narration optimizer (no images/base64, tables kept as rows). */
+function narrationBriefsForAi(html: string, indices: number[], narration: any): any[] {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const slides = [...doc.querySelectorAll(".slide")];
+  const out: any[] = [];
+  for (const idx of indices) {
+    const el = slides[idx] as Element | undefined;
+    if (el) out.push(briefFromSlideEl(el, idx, narration));
+  }
+  return out;
+}
+
+function normalizeNarration(n: any, count: number): any {
+  const slides = Array.isArray(n?.slides) ? n.slides : [];
+  return {
+    version: 1,
+    voice: typeof n?.voice === "string" ? n.voice : "",
+    rate: Number(n?.rate) > 0 ? Number(n.rate) : 1,
+    slides: Array.from({ length: count }, (_v, i) => {
+      const s = slides[i] || {};
+      return {
+        text: typeof s.text === "string" ? s.text : "",
+        durationMs: Number(s.durationMs) > 0 ? Math.round(Number(s.durationMs)) : 0,
+        ...(s.audio ? { audio: String(s.audio) } : {}),
+        ...(s.subtitle ? { subtitle: String(s.subtitle) } : {}),
+      };
+    }),
+  };
+}
+
+/** Split text at [[pause ...]] markers (same semantics as the toolkit). */
+function segmentText(text: string): Array<{ text?: string; pause?: number }> {
+  const re = /\[\[\s*pause(?:\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(ms|s)?)?\s*\]\]/gi;
+  const out: Array<{ text?: string; pause?: number }> = [];
+  let last = 0;
+  for (const m of String(text || "").matchAll(re)) {
+    if (m.index > last) out.push({ text: text.slice(last, m.index) });
+    let ms = 1000;
+    if (m[1] != null) { const v = Number(m[1]); const u = (m[2] || (v < 100 ? "s" : "ms")).toLowerCase(); ms = u === "s" ? v * 1000 : v; }
+    out.push({ pause: Math.round(ms) });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last) });
+  return out;
+}
+
+export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () => void; cwd?: string; filePath?: string; embedded?: boolean }) {
+  ensureStyles();
+  const [html, setHtml] = useState(SAMPLE);
+  const [lazy, setLazy] = useState<LazyDeckState | null>(null);
+  const [lazyVer, setLazyVer] = useState(0);
+  const lazyRef = useRef<LazyDeckState | null>(null);
+  const lazyFetchingRef = useRef<Set<number>>(new Set());
+  const [slideSrc, setSlideSrc] = useState<{ index: number; html: string; dirty: boolean; saving?: boolean; msg?: string } | null>(null);
+  const slideSrcRef = useRef<{ index: number; html: string; dirty: boolean; saving?: boolean; msg?: string } | null>(null);
+  const [lazyPageSize, setLazyPageSize] = useState(0);
+  const [mode, setMode] = useState<"editable" | "image">("editable");
+  const [slideIndex, setSlideIndex] = useState(0);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [result, setResult] = useState<ExportResult | null>(null);
+  const [error, setError] = useState("");
+  const [template, setTemplate] = useState<{ name: string; base64: string } | null>(null);
+  const [aiText, setAiText] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [deckPath, setDeckPath] = useState(String(filePath || ""));
+  const [dirty, setDirty] = useState(false);
+  const [stale, setStale] = useState(false);
+  const [dockTab, setDockTab] = useState<"" | "narration" | "ai">("");
+  const [narration, setNarration] = useState<any | null>(null);
+  const [narrMsg, setNarrMsg] = useState("");
+  const [narrAiBusy, setNarrAiBusy] = useState(false);
+  const [asrAsk, setAsrAsk] = useState<{ index: number; rel: string } | null>(null);
+  const [asrBusy, setAsrBusy] = useState(false);
+  const [autoPlay, setAutoPlay] = useState(false);
+  const [videoBusy, setVideoBusy] = useState(false);
+  const [videoMsg, setVideoMsg] = useState("");
+  const [pubTarget, setPubTarget] = useState<"local" | "github-pages" | "edgeone">("local");
+  const [pubBusy, setPubBusy] = useState(false);
+  const [pubMsg, setPubMsg] = useState("");
+  const [pubConfirm, setPubConfirm] = useState(false);
+  const [fixDialog, setFixDialog] = useState<null | { kind: "import" | "export"; sourcePath?: string; sourceBase64?: string; sourceName?: string; outputPath: string; useAi?: boolean }>(null);
+  const [workspaces, setWorkspaces] = useState<string[]>([]);
+  const [wsDir, setWsDir] = useState("");
+  const [decks, setDecks] = useState<any[]>([]);
+  const [libSearch, setLibSearch] = useState("");
+  const [libFilter, setLibFilter] = useState<"all" | "narration" | "audio">("all");
+  const [caps, setCaps] = useState<any>(null);
+  const [wsAdding, setWsAdding] = useState(false);
+  const [wsPath, setWsPath] = useState("");
+  const [libBusy, setLibBusy] = useState(false);
+  const [libMsg, setLibMsg] = useState("");
+  const [batchMsg, setBatchMsg] = useState("");
+  const [mobileTab, setMobileTab] = useState<MobileTab>(embedded || filePath ? "preview" : "lib");
+  const autoTokenRef = useRef(0);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playResolveRef = useRef<(() => void) | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const autoPlayingRef = useRef(false);
+  const presentIndexRef = useRef(0);
+  const presentNavigateRef = useRef<(target: number) => void>(() => {});
+  const dirtyRef = useRef(false);
+  const esRef = useRef<EventSource | null>(null);
+  const taRef = useRef<HTMLTextAreaElement | null>(null);
+  const [previewW, setPreviewW] = useState(0);
+  const [presenting, setPresenting] = useState(false);
+  const [presentFs, setPresentFs] = useState(false);
+  const [chromeHidden, setChromeHidden] = useState(false);
+  const [presentSubtitle, setPresentSubtitle] = useState("");
+  const [showNotes, setShowNotes] = useState(false);
+  const [presentNotes, setPresentNotes] = useState("");
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(readVoiceSettings());
+  const [voiceList, setVoiceList] = useState<Array<{ id: string; label?: string; sample?: string }>>([]);
+  const [voiceListMsg, setVoiceListMsg] = useState("");
+  const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false);
+  const [voicePreviewBusy, setVoicePreviewBusy] = useState(false);
+  const [browserVoices, setBrowserVoices] = useState<Array<{ id: string; label: string }>>([]);
+  const [localVoices, setLocalVoices] = useState<Array<{ id: string; label: string }>>([]);
+  const [speekStatus, setSpeekStatus] = useState<any>(null);
+  const [localPrepare, setLocalPrepare] = useState<any>(null);
+  const [localRunning, setLocalRunning] = useState(false);
+  const [localBusy, setLocalBusy] = useState(false);
+  const localEsRef = useRef<EventSource | null>(null);
+  const voicePreviewBrowserRef = useRef(false);
+  const speechResolveRef = useRef<(() => void) | null>(null);
+  const voicePreviewRef = useRef<HTMLAudioElement | null>(null);
+  const voiceSettingsRef = useRef<VoiceSettings>(voiceSettings);
+  const presentRootRef = useRef<HTMLDivElement | null>(null);
+  const presentFrameRef = useRef<HTMLIFrameElement | null>(null);
+  const presentStageRef = useRef<HTMLDivElement | null>(null);
+  const presentingRef = useRef(false);
+  const pendingFsRef = useRef(false);
+  const suppressFsExitRef = useRef(false);
+  const toggleAutoRef = useRef<() => void>(() => {});
+  const applyPresentRef = useRef<() => void>(() => {});
+  const touchRef = useRef<{ x: number; y: number; t: number; moved: boolean } | null>(null);
+  const wheelLockRef = useRef(0);
+  const slideCountRef = useRef(0);
+
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  const slideIndexRef = useRef(0);
+  const slideCount = useMemo(() => (lazy ? lazy.manifest.slideCount : countSlides(html)), [lazy, html]);
+  const current = Math.min(slideIndex, Math.max(0, slideCount - 1));
+  presentIndexRef.current = current;
+  slideIndexRef.current = current;
+  slideSrcRef.current = slideSrc;
+  useEffect(() => { slideCountRef.current = slideCount; }, [slideCount]);
+
+  /** Lazy shell document (prefix + empty slot + suffix + viewer css); reused across pages. */
+  const lazyShellDoc = (extraCss: string): string | null => {
+    const lz = lazyRef.current;
+    if (!lz || !lz.shellReady) return null;
+    return `${lz.prefix}<div id="__ppt_lazy_slot__"></div>${lz.suffix}${extraCss}`;
+  };
+
+  /** Put the current slide's HTML (or a loading hint) into the iframe's slot. */
+  const fillLazySlot = (doc: Document | null | undefined, index: number): boolean => {
+    const lz = lazyRef.current;
+    if (!lz || !doc) return false;
+    const slot = doc.getElementById("__ppt_lazy_slot__");
+    if (!slot) return false;
+    const page = lz.pages.get(index);
+    slot.innerHTML = page
+      ? page.html
+      : `<div style="padding:24px;font:14px sans-serif;color:#8a94a8">加载第 ${index + 1} 页…</div>`;
+    return true;
+  };
+
+  /** Fetch split large-image assets of a slide and substitute placeholders in its HTML. */
+  async function hydratePageAssets(lz: LazyDeckState, i: number) {
+    const page = lz.pages.get(i);
+    if (!page?.assets?.length) return;
+    for (const a of page.assets.slice()) {
+      const token = `__PPT_ASSET_${a.hash}__`;
+      const p = lz.pages.get(i);
+      if (!p || !p.html.includes(token)) continue;
+      try {
+        const r = await fetch(apiUrl(API + "/deck/asset"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: lz.path, index: i, hash: a.hash }) });
+        const d = await r.json().catch(() => null);
+        if (!d || !d.ok || typeof d.dataUrl !== "string") continue;
+        const cur = lazyRef.current;
+        if (!cur || cur.path !== lz.path) return;
+        const p2 = cur.pages.get(i);
+        if (!p2) continue;
+        p2.html = p2.html.split(token).join(d.dataUrl);
+        p2.assets = (p2.assets || []).filter((x) => x.hash !== a.hash);
+        setLazyVer((v) => v + 1);
+      } catch { /* keep placeholder */ }
+    }
+  }
+
+  /** Compact per-slide briefs fetched in lite batches (no full HTML loaded). */
+  async function lazyBriefsForAi(indices: number[], base: any): Promise<any[]> {
+    const lz = lazyRef.current;
+    if (!lz) return [];
+    const htmlBy = new Map<number, string>();
+    const sorted = [...new Set(indices)].sort((a, b) => a - b);
+    for (let k = 0; k < sorted.length;) {
+      let j = k;
+      while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1 && j - k + 1 < 12) j++;
+      const from = sorted[k];
+      const count = j - k + 1;
+      try {
+        const r = await fetch(apiUrl(API + "/deck/slides"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: lz.path, from, count, lite: true }) });
+        const d = await r.json().catch(() => null);
+        if (d && d.ok) for (const sl of d.slides || []) htmlBy.set(Number(sl.i), String(sl.html || ""));
+      } catch { /* skip batch */ }
+      k = j + 1;
+    }
+    const out: any[] = [];
+    for (const idx of indices) {
+      const html = htmlBy.get(idx);
+      if (!html) continue;
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const el = doc.querySelector(".slide");
+      if (el) out.push(briefFromSlideEl(el, idx, base));
+    }
+    return out;
+  }
+
+  /** Save the current slide's raw HTML (byte-span replace on the server). */
+  async function saveSlideSrc() {
+    const lz = lazyRef.current;
+    const src = slideSrcRef.current;
+    if (!lz || !src || !src.dirty) return;
+    setSlideSrc({ ...src, saving: true, msg: "" });
+    try {
+      const r = await fetch(apiUrl(API + "/deck/slide"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: lz.path, index: src.index, html: src.html }) });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `保存失败 (HTTP ${r.status})`);
+      const mr = await fetch(apiUrl(API + "/deck/manifest"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: lz.path }) });
+      const md = await mr.json().catch(() => null);
+      const cur = lazyRef.current;
+      if (md && md.ok && cur && cur.path === lz.path) {
+        cur.manifest = md;
+        cur.prefix = "";
+        cur.suffix = "";
+        cur.shellReady = false;
+        cur.pages.clear();
+        lazyFetchingRef.current.clear();
+        setLazy({ ...cur, manifest: md });
+        setLazyVer((v) => v + 1);
+        setNarration(normalizeNarration(md.narration || lazyAutoNarration(md), md.slideCount));
+        await ensureSlides(src.index, 3);
+      }
+      setSlideSrc({ index: src.index, html: src.html, dirty: false, msg: "已保存" });
+    } catch (e) {
+      setSlideSrc((p) => (p ? { ...p, saving: false, msg: "保存失败：" + ((e as Error).message || e) } : p));
+    }
+  }
+
+  /** Load the current slide's raw HTML for the lazy per-slide source editor. */
+  useEffect(() => {
+    if (!lazy) { setSlideSrc(null); return; }
+    const path = lazy.path;
+    const idx = current;
+    const keepDirty = slideSrcRef.current && slideSrcRef.current.dirty && slideSrcRef.current.index === idx;
+    if (!keepDirty) setSlideSrc((prev) => (prev && prev.index === idx && prev.dirty ? prev : { index: idx, html: "", dirty: false }));
+    if (keepDirty) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const r = await fetch(apiUrl(API + "/deck/slide-raw"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path, index: idx }) });
+        const d = await r.json().catch(() => null);
+        if (cancelled || !d || !d.ok) return;
+        setSlideSrc((prev) => (prev && prev.dirty && prev.index === idx ? prev : { index: idx, html: String(d.html || ""), dirty: false }));
+      } catch { /* editor stays empty */ }
+    })();
+    return () => { cancelled = true; };
+  }, [lazy, current]);
+
+  async function ensureSlides(from: number, count = 3) {
+    const lz = lazyRef.current;
+    if (!lz) return;
+    const total = lz.manifest.slideCount;
+    const start = Math.max(0, Math.min(total, Math.floor(from)));
+    const want = Math.max(0, Math.min(8, count, total - start));
+    if (want <= 0) return;
+    let need = false;
+    for (let i = start; i < start + want; i++) if (!lz.pages.has(i) && !lazyFetchingRef.current.has(i)) { need = true; break; }
+    if (!need) return;
+    for (let i = start; i < start + want; i++) lazyFetchingRef.current.add(i);
+    try {
+      const r = await fetch(apiUrl(API + "/deck/slides"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: lz.path, from: start, count: want }) });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) return;
+      const cur = lazyRef.current;
+      if (!cur || cur.path !== lz.path) return;
+      if (typeof d.prefix === "string") {
+        cur.prefix = d.prefix;
+        cur.suffix = String(d.suffix || "");
+        cur.shellReady = true;
+      }
+      const assets = Array.isArray(d.assets) ? d.assets : [];
+      for (const sl of d.slides || []) {
+        const i = Number(sl.i);
+        const mine = assets.filter((a: any) => Number(a.slide) === i).map((a: any) => ({ hash: String(a.hash) }));
+        cur.pages.set(i, { html: String(sl.html || ""), notes: String(sl.notes || ""), assets: mine });
+      }
+      const center = slideIndexRef.current;
+      for (const k of [...cur.pages.keys()]) if (k < center - 2 || k > center + 3) cur.pages.delete(k);
+      setLazyPageSize(cur.pages.size);
+      setLazyVer((v) => v + 1);
+      for (const sl of d.slides || []) {
+        const i = Number(sl.i);
+        if (cur.pages.get(i)?.assets?.length) void hydratePageAssets(cur, i);
+      }
+    } finally {
+      for (let i = start; i < start + want; i++) lazyFetchingRef.current.delete(i);
+    }
+  }
+
+  useEffect(() => {
+    if (!lazy) return;
+    void ensureSlides(current, 3);
+    if (current > 0) void ensureSlides(current - 1, 1);
+  }, [lazy, current]);
+
+  function lazyAutoNarration(m: DeckManifestLite): any {
+    return { version: 1, voice: "", rate: 1, slides: (m.textBriefs || []).map((t) => ({ text: String(t || ""), durationMs: 0 })) };
+  }
+
+  async function readFullHtmlFromServer(path: string): Promise<string> {
+    const r = await fetch(apiUrl(API + "/deck/read"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path }) });
+    const d = await r.json().catch(() => null);
+    if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+    return String(d.html || "");
+  }
+
+  async function ensureFullHtml(): Promise<string> {
+    if (!lazyRef.current) return html;
+    return await readFullHtmlFromServer(lazyRef.current.path);
+  }
+
+  async function editFullHtml() {
+    const lz = lazyRef.current;
+    if (!lz) return;
+    setError("");
+    try {
+      const full = await readFullHtmlFromServer(lz.path);
+      lazyRef.current = null;
+      lazyFetchingRef.current.clear();
+      setLazy(null);
+      setHtml(full);
+      setDirty(false);
+      setSlideIndex(0);
+    } catch (e) {
+      setError("加载完整源码失败：" + ((e as Error).message || e));
+    }
+  }
+
+  useEffect(() => {
+    fetch(apiUrl(API + "/status")).then((r) => r.json()).then(setStatus).catch(() => setStatus(null));
+  }, []);
+
+  // Browser Web Speech voices (browser engine option in the voice settings).
+  useEffect(() => {
+    const synth = typeof speechSynthesis !== "undefined" ? speechSynthesis : null;
+    if (!synth) return;
+    const load = () => {
+      try {
+        const rows = (synth.getVoices() || [])
+          .map((v) => ({ id: String(v.name || v.voiceURI || ""), label: `${v.name}${v.lang ? " · " + v.lang : ""}` }))
+          .filter((v) => v.id);
+        setBrowserVoices(rows);
+      } catch { /* ignore */ }
+    };
+    load();
+    try { synth.addEventListener?.("voiceschanged", load); } catch { /* ignore */ }
+    return () => { try { synth.removeEventListener?.("voiceschanged", load); } catch { /* ignore */ } };
+  }, []);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const measure = () => {
+      const cw = el.clientWidth;
+      const ch = el.clientHeight;
+      if (cw <= 0 || ch <= 0) return;
+      const cs = getComputedStyle(el);
+      const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      const availW = Math.max(120, cw - padX);
+      const availH = ch - padY;
+      const byH = availH > 80 ? Math.floor(availH * 16 / 9) : availW;
+      setPreviewW(Math.max(120, Math.min(availW, byH)));
+    };
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", measure);
+    return () => { ro?.disconnect(); window.removeEventListener("resize", measure); };
+  }, []);
+
+  const applyPreview = useCallback(() => {
+    const doc = iframeRef.current?.contentDocument;
+    if (!doc) return;
+    const slides = doc.querySelectorAll(".slide");
+    // Decks can be 1920x1080 (authored) or 960x540 (imported from PPTX): scale by the
+    // first slide's real width, measured with transforms temporarily disabled.
+    let baseW = 1920;
+    const first = slides[0] as HTMLElement | undefined;
+    if (first) {
+      const prev = first.style.transform;
+      first.style.transform = "none";
+      const w = first.getBoundingClientRect().width;
+      first.style.transform = prev;
+      if (w > 0) baseW = w;
+    }
+    const scale = previewW > 0 ? previewW / baseW : 1;
+    slides.forEach((node, i) => {
+      const el = node as HTMLElement;
+      const on = slides.length === 1 ? true : i === current;
+      el.classList.toggle("__ppt_sel__", on);
+      el.style.transform = on ? `scale(${scale})` : "";
+    });
+  }, [current, previewW]);
+
+  useEffect(() => { applyPreview(); }, [applyPreview, html]);
+  useEffect(() => {
+    if (!lazy) return;
+    const doc = iframeRef.current?.contentDocument;
+    if (fillLazySlot(doc, current)) applyPreview();
+  }, [lazy, current, lazyVer, previewW, applyPreview]);
+
+  /** Start/stop the presentation overlay. Entering tries to go fullscreen like a PPT show. */
+  const startPresent = useCallback(() => {
+    suppressFsExitRef.current = false;
+    pendingFsRef.current = true;
+    presentingRef.current = true;
+    setChromeHidden(false);
+    setShowNotes(false);
+    setPresentSubtitle("");
+    setVoiceSettingsOpen(false);
+    stopVoicePreview();
+    stopLocalProgress();
+    setPresenting(true);
+  }, []);
+
+  const closePresent = useCallback(() => {
+    stopAuto();
+    presentingRef.current = false;
+    const fsEl = fsElement();
+    const root = presentRootRef.current;
+    if (fsEl && root && (fsEl === root || root.contains(fsEl))) {
+      suppressFsExitRef.current = true;
+      exitFullscreen();
+    }
+    setPresenting(false);
+    setChromeHidden(false);
+    setPresentSubtitle("");
+    setVoiceSettingsOpen(false);
+    stopVoicePreview();
+    stopLocalProgress();
+  }, []);
+
+  const togglePresentFullscreen = useCallback(() => {
+    const root = presentRootRef.current;
+    if (!root) return;
+    const fsEl = fsElement();
+    if (fsEl && (fsEl === root || root.contains(fsEl))) {
+      // Explicit toggle out of fullscreen keeps the slideshow overlay open.
+      suppressFsExitRef.current = true;
+      exitFullscreen();
+      return;
+    }
+    suppressFsExitRef.current = false;
+    requestFullscreen(root).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    presentingRef.current = presenting;
+    if (!presenting) {
+      setPresentFs(false);
+      setChromeHidden(false);
+      return;
+    }
+    const root = presentRootRef.current;
+    if (root) {
+      // Keep keyboard focus in the host window: F/Esc need top-level user activation.
+      root.focus?.({ preventScroll: true });
+      if (pendingFsRef.current) {
+        pendingFsRef.current = false;
+        requestFullscreen(root).catch(() => {});
+      }
+    }
+  }, [presenting]);
+
+  // Browser-initiated fullscreen exit (Esc, system back, gesture): end the show like PowerPoint.
+  // An explicit "exit fullscreen" toggle sets suppressFsExitRef and only leaves fullscreen.
+  useEffect(() => {
+    const onChange = () => {
+      const fsEl = fsElement();
+      const root = presentRootRef.current;
+      const owned = !!(fsEl && root && (fsEl === root || root.contains(fsEl)));
+      setPresentFs(owned);
+      if (owned) {
+        applyPresentRef.current?.();
+        return;
+      }
+      if (suppressFsExitRef.current) {
+        suppressFsExitRef.current = false;
+        return;
+      }
+      if (presentingRef.current) {
+        presentingRef.current = false;
+        stopAuto();
+        setPresenting(false);
+        setChromeHidden(false);
+      }
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    document.addEventListener("webkitfullscreenchange", onChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      document.removeEventListener("webkitfullscreenchange", onChange);
+    };
+  }, []);
+
+  // Release fullscreen if the panel unmounts mid-show.
+  useEffect(() => () => {
+    const fsEl = fsElement();
+    if (fsEl && fsEl.classList && fsEl.classList.contains("ppt-present")) {
+      suppressFsExitRef.current = true;
+      exitFullscreen();
+    }
+  }, []);
+
+  /** Keyboard navigation shared by the parent window and the presentation iframe. */
+  const presentKey = useCallback((e: KeyboardEvent) => {
+    const k = e.key;
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // leave browser shortcuts alone
+    setChromeHidden(false);
+    if (k === "Escape") { e.preventDefault(); closePresent(); return; }
+    if (k === "f" || k === "F") { e.preventDefault(); togglePresentFullscreen(); return; }
+    if (k === "ArrowRight" || k === "ArrowDown" || k === "PageDown" || (k === " " && !e.shiftKey)) {
+      e.preventDefault();
+      presentNavigateRef.current(presentIndexRef.current + 1);
+      return;
+    }
+    if (k === "ArrowLeft" || k === "ArrowUp" || k === "PageUp" || k === "Backspace" || (k === " " && e.shiftKey)) {
+      e.preventDefault();
+      presentNavigateRef.current(presentIndexRef.current - 1);
+      return;
+    }
+    if (k === "Home") { e.preventDefault(); presentNavigateRef.current(0); return; }
+    if (k === "End") { e.preventDefault(); presentNavigateRef.current(slideCountRef.current - 1); return; }
+    if (k.toLowerCase() === "n") { e.preventDefault(); setShowNotes((v) => !v); return; }
+    if (k.toLowerCase() === "a") { e.preventDefault(); toggleAutoRef.current(); }
+  }, [closePresent, togglePresentFullscreen]);
+
+  useEffect(() => {
+    if (!presenting) return;
+    window.addEventListener("keydown", presentKey);
+    return () => window.removeEventListener("keydown", presentKey);
+  }, [presenting, presentKey]);
+
+  useEffect(() => { if (!presenting) stopAuto(); }, [presenting]);
+
+  /** Wheel navigation in presentation mode (debounced trackpad gestures). */
+  const presentWheel = useCallback((e: WheelEvent) => {
+    const dy = e.deltaY || e.deltaX;
+    if (!dy || Math.abs(dy) < 6) return;
+    e.preventDefault();
+    const now = Date.now();
+    if (now - wheelLockRef.current < 420) return;
+    wheelLockRef.current = now;
+    setChromeHidden(false);
+    presentNavigateRef.current(presentIndexRef.current + (dy > 0 ? 1 : -1));
+  }, []);
+
+  useEffect(() => {
+    if (!presenting) return;
+    window.addEventListener("wheel", presentWheel, { passive: false });
+    return () => window.removeEventListener("wheel", presentWheel);
+  }, [presenting, presentWheel]);
+
+  /** Touch navigation: horizontal swipe flips slides, a tap toggles the control chrome. */
+  const presentTouchStart = useCallback((e: TouchEvent) => {
+    presentRootRef.current?.focus?.({ preventScroll: true });
+    if (e.touches.length !== 1) { touchRef.current = null; return; }
+    const t = e.touches[0];
+    touchRef.current = { x: t.clientX, y: t.clientY, t: Date.now(), moved: false };
+  }, []);
+
+  const presentTouchMove = useCallback((e: TouchEvent) => {
+    const st = touchRef.current;
+    if (!st) return;
+    if (e.touches.length !== 1) { touchRef.current = null; return; }
+    const t = e.touches[0];
+    const dx = t.clientX - st.x;
+    const dy = t.clientY - st.y;
+    if (Math.abs(dx) > 10 || Math.abs(dy) > 10) st.moved = true;
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
+      try { e.preventDefault(); } catch { /* passive listener */ }
+    }
+  }, []);
+
+  const presentTouchCancel = useCallback(() => { touchRef.current = null; }, []);
+
+  const presentTouchEnd = useCallback((e: TouchEvent) => {
+    presentRootRef.current?.focus?.({ preventScroll: true });
+    const st = touchRef.current;
+    touchRef.current = null;
+    if (!st) return;
+    const t = e.changedTouches && e.changedTouches[0];
+    if (!t) return;
+    const dx = t.clientX - st.x;
+    const dy = t.clientY - st.y;
+    if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      try { e.preventDefault(); } catch { /* ignore */ }
+      presentNavigateRef.current(presentIndexRef.current + (dx < 0 ? 1 : -1));
+      return;
+    }
+    const target = e.target as Element | null;
+    if (target && typeof target.closest === "function" && target.closest("button,a,input,select,textarea,label")) return;
+    if (!st.moved && Date.now() - st.t < 600 && Math.abs(dx) < 16 && Math.abs(dy) < 16) {
+      setChromeHidden((v) => !v);
+    }
+  }, []);
+
+  /** Mouse clicks inside the script-less iframe must not steal keyboard focus from the host window. */
+  const presentFrameMouseDown = useCallback((e: MouseEvent) => {
+    e.preventDefault();
+    presentRootRef.current?.focus?.({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    if (!presenting) return;
+    const stage = presentStageRef.current;
+    if (!stage) return;
+    stage.addEventListener("touchstart", presentTouchStart as EventListener, { passive: true });
+    stage.addEventListener("touchmove", presentTouchMove as EventListener, { passive: false });
+    stage.addEventListener("touchend", presentTouchEnd as EventListener, { passive: false });
+    stage.addEventListener("touchcancel", presentTouchCancel as EventListener, { passive: true });
+    return () => {
+      stage.removeEventListener("touchstart", presentTouchStart as EventListener);
+      stage.removeEventListener("touchmove", presentTouchMove as EventListener);
+      stage.removeEventListener("touchend", presentTouchEnd as EventListener);
+      stage.removeEventListener("touchcancel", presentTouchCancel as EventListener);
+    };
+  }, [presenting, presentTouchStart, presentTouchMove, presentTouchEnd, presentTouchCancel]);
+
+  /** One slide at a time in the presentation iframe, scaled to fit and centered. */
+  const applyPresent = useCallback(() => {
+    const doc = presentFrameRef.current?.contentDocument;
+    const stage = presentStageRef.current;
+    if (!doc || !stage) return;
+    const slides = doc.querySelectorAll(".slide");
+    if (!slides.length) return;
+    const availW = stage.clientWidth;
+    const availH = stage.clientHeight;
+    let baseW = 1920;
+    let baseH = 1080;
+    const first = slides[0] as HTMLElement;
+    const prevTransform = first.style.transform;
+    first.style.transform = "none";
+    const fr = first.getBoundingClientRect();
+    first.style.transform = prevTransform;
+    if (fr.width > 0) { baseW = fr.width; baseH = fr.height; }
+    const scale = Math.min(availW / baseW, availH / baseH);
+    const left = Math.max(0, Math.round((availW - baseW * scale) / 2));
+    const top = Math.max(0, Math.round((availH - baseH * scale) / 2));
+    slides.forEach((node, i) => {
+      const el = node as HTMLElement;
+      const on = slides.length === 1 ? true : i === current;
+      el.classList.toggle("__ppt_sel__", on);
+      if (on) {
+        el.style.transform = `scale(${scale})`;
+        el.style.left = left + "px";
+        el.style.top = top + "px";
+        el.classList.remove("__ppt_anim__");
+        void el.offsetWidth;
+        el.classList.add("__ppt_anim__");
+        setPresentNotes(el.getAttribute("data-pptx-notes") || "");
+      } else {
+        el.style.transform = "";
+        el.style.left = "";
+        el.style.top = "";
+      }
+    });
+  }, [current]);
+  applyPresentRef.current = applyPresent;
+
+  useEffect(() => {
+    if (!presenting) return;
+    const stage = presentStageRef.current;
+    if (!stage) return;
+    const ro = new ResizeObserver(() => applyPresent());
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, [presenting, applyPresent]);
+
+  useEffect(() => {
+    if (!presenting || !lazy) return;
+    const doc = presentFrameRef.current?.contentDocument;
+    if (fillLazySlot(doc, current)) applyPresent();
+  }, [presenting, lazy, current, lazyVer, applyPresent]);
+
+  const readFile = (file: File, as: "text" | "data"): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || ""));
+      r.onerror = () => reject(r.error);
+      if (as === "text") r.readAsText(file);
+      else r.readAsDataURL(file);
+    });
+
+  async function loadDemo() {
+    setError("");
+    try {
+      const d = await fetch(apiUrl(API + "/demo")).then((r) => r.json());
+      if (!d.ok) throw new Error(d.error || "demo unavailable");
+      lazyRef.current = null;
+      lazyFetchingRef.current.clear();
+      setLazy(null);
+      setNarration(null);
+      setHtml(d.html);
+      setSlideIndex(0);
+      setMobileTab("preview");
+    } catch (e) {
+      setError("加载示例失败：" + ((e as Error).message || e));
+    }
+  }
+
+  async function importPptx(file: File) {
+    setImporting(true);
+    setError("");
+    setResult(null);
+    try {
+      const dataUrl = await readFile(file, "data");
+      const base64 = dataUrl.split(",")[1] || "";
+      const r = await fetch(apiUrl(API + "/import"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ base64, name: file.name, cwd: wsDir || cwd || "" }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `import failed (HTTP ${r.status})`);
+      if (d.path) {
+        await loadDeck(String(d.path));
+        setMobileTab("preview");
+        if (wsDir || cwd) { try { await refreshLibrary(); } catch { /* ignore */ } }
+        setFixDialog({ kind: "import", sourceBase64: base64, sourceName: file.name, outputPath: String(d.path), useAi: false });
+      } else {
+        lazyRef.current = null;
+        setLazy(null);
+        setHtml(String(d.html || ""));
+        setSlideIndex(0);
+        setMobileTab("preview");
+      }
+    } catch (e) {
+      setError("导入失败：" + ((e as Error).message || e));
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  /** Persist the deck to its project file, creating a visible *.ppt.html in CWD when needed. */
+  async function persistDeck(): Promise<string | null> {
+    if (lazyRef.current && !dirty) return lazyRef.current.path;
+    if (deckPath) {
+      const r = await fetch(apiUrl(API + "/deck"), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: deckPath, html }) });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `save failed (HTTP ${r.status})`);
+      setDirty(false);
+      return deckPath;
+    }
+    if (!cwd) return null;
+    const r = await fetch(apiUrl(API + "/deck"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ html, cwd }) });
+    const d = await r.json().catch(() => null);
+    if (!d || !d.ok) throw new Error((d && d.error) || `create failed (HTTP ${r.status})`);
+    setDeckPath(String(d.path));
+    void watchDeck(String(d.path));
+    return String(d.path);
+  }
+
+  /** Hand the instruction to the chat agent (same outlet as the user's input). */
+  async function sendToAi() {
+    const instruction = aiText.trim();
+    if (!instruction) return;
+    setAiBusy(true);
+    setError("");
+    try {
+      // Save first so the agent always edits the current version.
+      const target = await persistDeck();
+      const context = target
+        ? `文件：${target}`
+        : `HTML：\n\`\`\`html\n${html.slice(0, 120000)}\n\`\`\``;
+      const scope = `整份演示（共 ${slideCount} 页；如果要求里指定了页码，只改那页）`;
+      const message = `[aiti-ppt] 调整演示文稿\n${context}\n范围：${scope}\n要求：${instruction}\n\n如果有文件路径，请直接编辑并保存该文件，完成后回复 done；否则请返回完整的新 HTML。`;
+      sendChatMessage(message, "followUp");
+      setAiText("");
+
+    } catch (e) {
+      setError("AI 发送失败：" + ((e as Error).message || e));
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  /** Follow the project file: the AI saves it, the panel updates (SSE over fs.watch). */
+  async function watchDeck(p: string) {
+    esRef.current?.close();
+    try {
+      // Opaque token in the SSE URL: a real filesystem path must never enter a URL.
+      const tr = await fetch(apiUrl(API + "/deck/watch-token"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: p }) });
+      const td = await tr.json().catch(() => null);
+      if (!td || !td.ok) return;
+      const es = new EventSource(apiUrl(API + "/deck/events?token=" + encodeURIComponent(td.token)));
+      es.onmessage = (ev: MessageEvent) => {
+        try {
+          const d = JSON.parse(ev.data);
+          if (!d || !d.ok) return;
+          // Never clobber unsaved edits or text being typed right now.
+          if (document.activeElement === taRef.current || dirtyRef.current || slideSrcRef.current?.dirty) { setStale(true); return; }
+          const lz = lazyRef.current;
+          if (lz) {
+            // initial SSE frame repeats the state we just loaded: skip the duplicate reload
+            if (Number(d.mtimeMs) === Number(lz.manifest.mtimeMs) && Number(d.bytes) === Number(lz.manifest.bytes)) return;
+            // meta-only frame: refresh manifest + current page window (no full HTML push)
+            void (async () => {
+              try {
+                const mr = await fetch(apiUrl(API + "/deck/manifest"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: lz.path }) });
+                const md = await mr.json().catch(() => null);
+                const cur = lazyRef.current;
+                if (!md || !md.ok || !cur || cur.path !== lz.path) return;
+                cur.manifest = md;
+                cur.prefix = "";
+                cur.suffix = "";
+                cur.pages.clear();
+                lazyFetchingRef.current.clear();
+                setLazy({ ...cur, manifest: md });
+                setNarration(normalizeNarration(md.narration || lazyAutoNarration(md), md.slideCount));
+                setLazyVer((v) => v + 1);
+                void ensureSlides(slideIndexRef.current, 3);
+                setStale(false);
+              } catch { /* keep stale */ }
+            })();
+            return;
+          }
+          if (!d.html) {
+            // legacy full mode still accepts new meta frames by refetching the full html
+            void (async () => {
+              try {
+                const full = await readFullHtmlFromServer(p);
+                setHtml(full);
+                setStale(false);
+              } catch { /* ignore */ }
+            })();
+            return;
+          }
+          setHtml(String(d.html));
+          setStale(false);
+        } catch { /* ignore malformed frame */ }
+      };
+      esRef.current = es;
+    } catch { /* watch unavailable: the manual reload button remains */ }
+  }
+
+  useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
+  useEffect(() => () => { esRef.current?.close(); esRef.current = null; }, []);
+
+  async function loadDeck(p: string) {
+    setError("");
+    try {
+      // Lazy path: fetch a lightweight manifest, then only the current page window.
+      const mr = await fetch(apiUrl(API + "/deck/manifest"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: p }) });
+      const md = await mr.json().catch(() => null);
+      if (md && md.ok && Number(md.slideCount) > 0) {
+        const lz: LazyDeckState = { path: String(md.path || p), manifest: md, prefix: "", suffix: "", shellReady: false, pages: new Map() };
+        lazyFetchingRef.current.clear();
+        lazyRef.current = lz;
+        setLazy(lz);
+        setLazyVer((v) => v + 1);
+        setHtml("");
+        setDeckPath(lz.path);
+        setSlideIndex(0);
+        slideIndexRef.current = 0;
+        setDirty(false);
+        setStale(false);
+        setNarration(normalizeNarration(md.narration || lazyAutoNarration(md), md.slideCount));
+        setMobileTab("preview");
+        await ensureSlides(0, 3);
+        if (lazyRef.current && lazyRef.current.pages.size === 0) {
+          // the page chunk API failed: fall back to the full read path below
+          lazyRef.current = null;
+          lazyFetchingRef.current.clear();
+          setLazy(null);
+        } else {
+          void watchDeck(lz.path);
+          return;
+        }
+      }
+      // Fallback: small/legacy deck (no .slide manifest) - read full HTML as before.
+      lazyRef.current = null;
+      lazyFetchingRef.current.clear();
+      setLazy(null);
+      const r = await fetch(apiUrl(API + "/deck/read"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: p }) });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      setNarration(null);
+      setHtml(d.html);
+      setDeckPath(d.path);
+      setSlideIndex(0);
+      setDirty(false);
+      setStale(false);
+      setMobileTab("preview");
+      void watchDeck(d.path);
+    } catch (e) {
+      setError("打开失败：" + ((e as Error).message || e));
+    }
+  }
+
+  useEffect(() => { if (filePath) loadDeck(filePath); }, [filePath]);
+
+  // ---------- workspace / deck library ----------
+  async function loadWorkspaces() {
+    try {
+      const r = await fetch(apiUrl(API + "/workspaces/list"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ current: cwd }) });
+      const d = await r.json().catch(() => null);
+      const dirs: string[] = (d && d.dirs) || (cwd ? [cwd] : []);
+      setWorkspaces(dirs);
+      setWsDir((cur) => cur || dirs[0] || "");
+    } catch { /* no library */ }
+  }
+
+  async function refreshLibrary(dir?: string) {
+    const target = dir || wsDir;
+    if (!target) return;
+    setLibBusy(true);
+    try {
+      const r = await fetch(apiUrl(API + "/library"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ dir: target }) });
+      const d = await r.json().catch(() => null);
+      if (d && d.ok) setDecks(d.decks || []);
+      else setLibMsg((d && d.error) || `HTTP ${r.status}`);
+    } finally {
+      setLibBusy(false);
+    }
+  }
+
+  async function addWorkspace() {
+    const dir = wsPath.trim();
+    if (!dir) return;
+    const r = await fetch(apiUrl(API + "/workspaces"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ dir }) });
+    const d = await r.json().catch(() => null);
+    if (!d || !d.ok) { setLibMsg((d && d.error) || "添加失败"); return; }
+    setWorkspaces(d.dirs || []);
+    setWsDir(dir);
+    setWsAdding(false);
+    setWsPath("");
+    setLibMsg("");
+  }
+
+  useEffect(() => {
+    void loadWorkspaces();
+    fetch(apiUrl(API + "/capabilities")).then((r) => r.json()).then(setCaps).catch(() => setCaps(null));
+  }, [cwd]);
+
+  useEffect(() => { if (wsDir) void refreshLibrary(wsDir); }, [wsDir]);
+
+  const filteredDecks = useMemo(() => decks.filter((d) => {
+    const q = libSearch.trim().toLowerCase();
+    if (q && !String(d.name).toLowerCase().includes(q) && !String(d.path).toLowerCase().includes(q)) return false;
+    if (libFilter === "narration" && !d.narration) return false;
+    if (libFilter === "audio" && !d.audio) return false;
+    return true;
+  }), [decks, libSearch, libFilter]);
+
+  /** Create a visible *.ppt.html in the workspace from raw HTML and open it. */
+  async function createDeckFromHtml(content: string, name?: string) {
+    const dir = wsDir || cwd;
+    if (!dir) { setHtml(content); return; }
+    const r = await fetch(apiUrl(API + "/deck"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ html: content, cwd: dir, name }) });
+    const d = await r.json().catch(() => null);
+    if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+    await loadDeck(d.path);
+    await refreshLibrary();
+    return String(d.path);
+  }
+
+  async function exportAll() {
+    const list = filteredDecks.map((d) => d.path);
+    if (!list.length) return;
+    setBatchMsg(`导出 ${list.length} 份…`);
+    try {
+      const r = await fetch(apiUrl(API + "/export-batch"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPaths: list }) });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) {
+        const ok = (d && d.results ? d.results.filter((x: any) => x.ok).length : 0);
+        setBatchMsg(`批量导出失败（${ok}/${list.length} 成功）`);
+        return;
+      }
+      setBatchMsg(`批量导出完成：${list.length} 份 → 各自目录下的 .pptx`);
+      await refreshLibrary();
+    } catch (e) {
+      setBatchMsg("批量导出失败：" + ((e as Error).message || e));
+    }
+  }
+
+
+  async function saveNow() {
+    setError("");
+    try { await persistDeck(); } catch (e) { setError("保存失败：" + ((e as Error).message || e)); }
+  }
+
+  async function reloadDeck() {
+    if (deckPath) await loadDeck(deckPath);
+  }
+
+  // ---------- narration editor ----------
+  function openNarration() {
+    setNarration((n: any) => n || (lazyRef.current
+      ? normalizeNarration(lazyRef.current.manifest.narration || lazyAutoNarration(lazyRef.current.manifest), slideCount)
+      : normalizeNarration(readNarrationBlock(html) || autoNarration(html), slideCount)));
+    setDockTab("narration");
+    setNarrMsg("");
+  }
+
+  function patchNarr(i: number, patch: Record<string, unknown>) {
+    setNarration((n: any) => (n ? { ...n, slides: n.slides.map((s: any, j: number) => (j === i ? { ...s, ...patch } : s)) } : n));
+  }
+
+  async function saveNarration() {
+    if (!narration) return;
+    const norm = normalizeNarration(narration, slideCount);
+    if (lazyRef.current) {
+      try {
+        const r = await fetch(apiUrl(API + "/deck/narration"), {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ path: lazyRef.current.path, narration: norm }),
+        });
+        const d = await r.json().catch(() => null);
+        if (!d || !d.ok) throw new Error((d && d.error) || `保存失败 (HTTP ${r.status})`);
+        lazyRef.current.manifest.narration = d.narration || norm;
+        setNarrMsg("已写入文件（分页模式）");
+      } catch (e) {
+        setNarrMsg("保存失败：" + ((e as Error).message || e));
+      }
+      return;
+    }
+    setHtml(writeNarrationBlock(html, norm));
+    setDirty(true);
+    setNarrMsg("已写入 HTML · 点底部「保存」写回文件");
+  }
+
+  async function aiOptimizeNarration(scope: "current" | "all") {
+    if (narrAiBusy) return;
+    const lz = lazyRef.current;
+    const base = narration || normalizeNarration(
+      lz
+        ? (lz.manifest.narration || lazyAutoNarration(lz.manifest))
+        : (readNarrationBlock(html) || autoNarration(html)),
+      slideCount,
+    );
+    const indices = scope === "current" ? [current] : base.slides.map((_: unknown, i: number) => i);
+    const slides = lz ? await lazyBriefsForAi(indices, base) : narrationBriefsForAi(html, indices, base);
+    if (!slides.length) { setNarrMsg("没有可优化的页面"); return; }
+    setNarrAiBusy(true);
+    setNarrMsg(scope === "current" ? `AI 正在优化第 ${current + 1} 页解说词…` : `AI 正在优化全部 ${slides.length} 页解说词…`);
+    try {
+      const r = await fetch(apiUrl(API + "/narration/ai"), {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slides }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      const byIndex = new Map<number, string>();
+      for (const item of d.slides || []) {
+        const idx = Number(item?.index) - 1;
+        const text = typeof item?.text === "string" ? item.text.trim() : "";
+        if (Number.isInteger(idx) && idx >= 0 && text) byIndex.set(idx, text);
+      }
+      if (!byIndex.size) throw new Error("AI 没有返回可用解说词");
+      setNarration({ ...base, slides: base.slides.map((s: any, i: number) => byIndex.has(i) ? { ...s, text: byIndex.get(i) } : s) });
+      setNarrMsg(`AI 已优化 ${byIndex.size} 页（${d.model || d.provider || "AI"}）· 点「保存到 HTML」再「保存」写回文件`);
+    } catch (e) {
+      setNarrMsg("AI 优化失败：" + ((e as Error).message || e));
+    } finally {
+      setNarrAiBusy(false);
+    }
+  }
+
+  async function uploadAudio(i: number, file: File) {
+    setNarrMsg("");
+    try {
+      const target = deckPath || (await persistDeck());
+      if (!target) throw new Error("需要工作区才能保存语音文件");
+      const dataUrl = await readFile(file, "data");
+      const r = await fetch(apiUrl(API + "/audio"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ deckPath: target, name: file.name, mime: file.type, base64: dataUrl.split(",")[1] || "" }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      patchNarr(i, { audio: d.rel });
+      setAsrAsk({ index: i, rel: d.rel });
+    } catch (e) {
+      setNarrMsg("语音上传失败：" + ((e as Error).message || e));
+    }
+  }
+
+  async function runAsr() {
+    if (!asrAsk || !deckPath) return;
+    setAsrBusy(true);
+    try {
+      const r = await fetch(apiUrl(API + "/asr"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ deckPath, rel: asrAsk.rel }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      const text = String(d.text || "").trim();
+      const cur = narration?.slides?.[asrAsk.index] || {};
+      patchNarr(asrAsk.index, { subtitle: text, ...(cur.text ? {} : { text }) });
+      setNarrMsg(`ASR 完成（${d.label || d.provider || "asr"}）：${text.slice(0, 80)}`);
+      setAsrAsk(null);
+    } catch (e) {
+      setNarrMsg("ASR 失败：" + ((e as Error).message || e));
+    } finally {
+      setAsrBusy(false);
+    }
+  }
+
+  // ---------- auto presentation ----------
+  async function fetchAudioUrl(rel: string): Promise<string | null> {
+    if (!deckPath) return null;
+    try {
+      const r = await fetch(apiUrl(API + "/audio/read"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPath, rel }) });
+      if (!r.ok) return null;
+      return URL.createObjectURL(await r.blob());
+    } catch {
+      return null;
+    }
+  }
+
+  /** Split narration text into short subtitle captions (sentence boundaries; split long ones on commas). */
+  function splitCaption(text: string): string[] {
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    if (!clean) return [];
+    const sentences = clean.match(/[^。！？!?；;|]+[。！？!?；;|]*/g) || [clean];
+    const out: string[] = [];
+    for (const raw of sentences) {
+      const s = raw.trim();
+      if (!s) continue;
+      if (s.length <= 42) { out.push(s); continue; }
+      const pieces = s.match(/[^，,、：:]+[，,、：:]*/g) || [s];
+      let buf = "";
+      for (const piece of pieces) {
+        if (buf && (buf + piece).trim().length > 42) { out.push(buf.trim()); buf = piece; }
+        else buf += piece;
+      }
+      if (buf.trim()) out.push(buf.trim());
+    }
+    return out.length ? out : [clean];
+  }
+
+  /** Play one audio clip while advancing subtitle captions proportionally to its duration. */
+  function playUrl(url: string, caption = "", token = 0, ttsEngine = ""): Promise<void> {
+    return new Promise((resolve) => {
+      if (token && token !== autoTokenRef.current) { resolve(); return; }
+      const a = new Audio(url);
+      const vs = voiceSettingsRef.current;
+      a.volume = vs.volume;
+      // Local TTS caches natural-speed audio; apply the chosen speech rate at playback time.
+      if (ttsEngine === "local") {
+        try { a.playbackRate = rateMultiplier(vs.rate); a.preservesPitch = true; } catch { /* ignore */ }
+      }
+      audioRef.current = a;
+      const chunks = splitCaption(caption);
+      let shown = -2;
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (playResolveRef.current === finish) playResolveRef.current = null;
+        if (audioRef.current === a) audioRef.current = null;
+        resolve();
+      };
+      playResolveRef.current = finish;
+      const showAt = (t: number, dur: number) => {
+        if (!chunks.length) return;
+        if (token && token !== autoTokenRef.current) return;
+        const total = chunks.reduce((n, c) => n + c.length, 0) || 1;
+        const frac = dur > 0 ? Math.max(0, Math.min(0.999, t / dur)) : 0;
+        let acc = 0;
+        let want = chunks.length - 1;
+        for (let i = 0; i < chunks.length; i++) {
+          acc += chunks[i].length / total;
+          if (frac < acc) { want = i; break; }
+        }
+        if (want !== shown) { shown = want; showCaption(chunks[want] || ""); }
+      };
+      if (chunks.length) { shown = 0; showCaption(chunks[0]); }
+      a.onloadedmetadata = () => showAt(0, a.duration);
+      a.ontimeupdate = () => showAt(a.currentTime, a.duration);
+      a.onended = () => { if (!token || token === autoTokenRef.current) setPresentSubtitle(""); finish(); };
+      a.onerror = () => finish();
+      a.play().catch(() => finish());
+    });
+  }
+
+  /** Speak one caption-sized chunk with browser Web Speech and resolve when it ends. */
+  function speakBrowserChunk(text: string, token: number): Promise<void> {
+    return new Promise((resolve) => {
+      if (typeof speechSynthesis === "undefined" || typeof SpeechSynthesisUtterance === "undefined") {
+        setTimeout(resolve, Math.max(800, text.length * 180));
+        return;
+      }
+      const s = voiceSettingsRef.current;
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = rateMultiplier(s.rate);
+      u.volume = s.volume;
+      try {
+        const v = speechSynthesis.getVoices().find((x) => x.name === s.browserVoice || x.voiceURI === s.browserVoice);
+        if (v) u.voice = v;
+      } catch { /* ignore */ }
+      let done = false;
+      let timer: any = null;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        if (speechResolveRef.current === finish) speechResolveRef.current = null;
+        resolve();
+      };
+      speechResolveRef.current = finish;
+      u.onend = finish;
+      u.onerror = finish;
+      timer = setTimeout(finish, Math.max(5000, Math.round((text.length * 360) / Math.max(0.5, rateMultiplier(s.rate))) + 4000));
+      try { speechSynthesis.speak(u); } catch { finish(); }
+    });
+  }
+
+  async function speakBrowserText(text: string, token: number): Promise<void> {
+    for (const seg of segmentText(text)) {
+      if (token !== autoTokenRef.current) return;
+      if (seg.pause) { setPresentSubtitle(""); await new Promise((r) => setTimeout(r, seg.pause)); continue; }
+      for (const chunk of splitCaption(seg.text || "")) {
+        if (token !== autoTokenRef.current) return;
+        showCaption(chunk);
+        await speakBrowserChunk(chunk, token);
+        if (token !== autoTokenRef.current) return;
+      }
+    }
+    if (token === autoTokenRef.current) setPresentSubtitle("");
+  }
+
+  async function speakText(text: string, token: number): Promise<void> {
+    if (voiceSettingsRef.current.engine === "browser") {
+      await speakBrowserText(text, token);
+      return;
+    }
+    for (const seg of segmentText(text)) {
+      if (token !== autoTokenRef.current) return;
+      if (seg.pause) { setPresentSubtitle(""); await new Promise((r) => setTimeout(r, seg.pause)); continue; }
+      const t = (seg.text || "").trim();
+      if (!t) continue;
+      const chunks = splitCaption(t);
+      const vs = voiceSettingsRef.current;
+      // Show the first caption right away; TTS synthesis can take a couple of seconds.
+      if (chunks.length) showCaption(chunks[0]);
+      let objectUrl = "";
+      const ctrl = new AbortController();
+      try { ttsAbortRef.current?.abort(); } catch { /* ignore */ }
+      ttsAbortRef.current = ctrl;
+      try {
+        const engine = vs.engine === "edge" || vs.engine === "local" ? vs.engine : "auto";
+        const payload: Record<string, unknown> = { text: t, engine };
+        if (vs.rate) payload.rate = vs.rate;
+        if (engine !== "local" && vs.edgeVoice) payload.voice = vs.edgeVoice;
+        if (engine !== "edge") {
+          if (vs.localVoice) payload.localVoice = vs.localVoice;
+          if (vs.localProvider) payload.provider = vs.localProvider;
+        }
+        const r = await fetch(apiUrl(API + "/tts"), {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload), signal: ctrl.signal,
+        });
+        if (token !== autoTokenRef.current) return;
+        if (r.ok) {
+          const blob = await r.blob();
+          if (token !== autoTokenRef.current) return;
+          objectUrl = URL.createObjectURL(blob);
+          const actualEngine = String(r.headers.get("x-tts-engine") || (engine === "auto" ? "edge" : engine));
+          await playUrl(objectUrl, t, token, actualEngine);
+          if (token !== autoTokenRef.current) return;
+          continue;
+        }
+      } catch {
+        // Aborted by a slide switch / stop: drop this segment silently.
+        if (token !== autoTokenRef.current) return;
+      } finally {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        if (ttsAbortRef.current === ctrl) ttsAbortRef.current = null;
+      }
+      if (token !== autoTokenRef.current) return;
+      // Server engine unavailable -> browser Web Speech fallback, spoken caption by caption.
+      for (const chunk of chunks) {
+        if (token !== autoTokenRef.current) return;
+        showCaption(chunk);
+        await speakBrowserChunk(chunk, token);
+        if (token !== autoTokenRef.current) return;
+      }
+      if (token === autoTokenRef.current) setPresentSubtitle("");
+    }
+  }
+
+  /** Cancel whatever the auto presenter is speaking/synthesizing right now. */
+  function stopSpeech() {
+    autoTokenRef.current++;
+    setPresentSubtitle("");
+    try { ttsAbortRef.current?.abort(); } catch { /* ignore */ }
+    ttsAbortRef.current = null;
+    const finish = playResolveRef.current;
+    playResolveRef.current = null;
+    const speechFinish = speechResolveRef.current;
+    speechResolveRef.current = null;
+    try { audioRef.current?.pause(); } catch { /* ignore */ }
+    audioRef.current = null;
+    try { speechSynthesis?.cancel(); } catch { /* ignore */ }
+    if (speechFinish) speechFinish();
+    if (finish) finish();
+  }
+
+  /** Show a subtitle chunk only while auto voice + subtitles are both enabled. */
+  function showCaption(text: string) {
+    const s = voiceSettingsRef.current;
+    if (s.enabled && s.subtitles) setPresentSubtitle(text);
+    else setPresentSubtitle("");
+  }
+
+  function patchVoiceSettings(patch: Partial<VoiceSettings>) {
+    const cur = voiceSettingsRef.current;
+    const next: VoiceSettings = { ...cur, ...patch };
+    if (typeof next.volume === "number" && Number.isFinite(next.volume)) {
+      next.volume = Math.max(0, Math.min(1, Math.round(next.volume * 100) / 100));
+    }
+    if (!["auto", "edge", "local", "browser"].includes(next.engine)) next.engine = DEFAULT_VOICE_SETTINGS.engine;
+    if (typeof next.edgeVoice !== "string" || !next.edgeVoice.trim()) next.edgeVoice = DEFAULT_VOICE_SETTINGS.edgeVoice;
+    if (typeof next.localProvider !== "string" || !next.localProvider.trim()) next.localProvider = DEFAULT_VOICE_SETTINGS.localProvider;
+    if (typeof next.localVoice !== "string") next.localVoice = "";
+    if (typeof next.browserVoice !== "string") next.browserVoice = "";
+    if (typeof next.rate !== "string" || !/^[-+]?\d+(?:\.\d+)?%$/.test(next.rate)) next.rate = DEFAULT_VOICE_SETTINGS.rate;
+    if (cur.engine !== next.engine) stopVoicePreview();
+    voiceSettingsRef.current = next;
+    setVoiceSettings(next);
+    try { localStorage.setItem(VOICE_SETTINGS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+    if (audioRef.current) { try { audioRef.current.volume = next.volume; } catch { /* ignore */ } }
+    if (!next.subtitles) setPresentSubtitle("");
+    if (cur.enabled !== next.enabled) {
+      stopVoicePreview();
+      if (autoPlayingRef.current) {
+        // Toggling voice mid-show takes effect immediately: cancel the current speech
+        // (TTS request / audio / browser TTS) and restart this slide in the new mode.
+        const idx = presentIndexRef.current;
+        stopSpeech();
+        const n = narration || (lazyRef.current ? (lazyRef.current.manifest.narration || normalizeNarration(lazyAutoNarration(lazyRef.current.manifest), slideCount)) : (readNarrationBlock(html) || normalizeNarration(autoNarration(html), slideCount)));
+        setNarration(n);
+        const token = ++autoTokenRef.current;
+        setAutoPlay(true);
+        autoPlayingRef.current = true;
+        void autoRun(idx, token, n);
+      }
+    }
+  }
+
+  function stopVoicePreview() {
+    try { voicePreviewRef.current?.pause(); } catch { /* ignore */ }
+    voicePreviewRef.current = null;
+    if (voicePreviewBrowserRef.current) {
+      voicePreviewBrowserRef.current = false;
+      try { speechSynthesis?.cancel(); } catch { /* ignore */ }
+    }
+  }
+
+  function stopLocalProgress() {
+    try { localEsRef.current?.close(); } catch { /* ignore */ }
+    localEsRef.current = null;
+  }
+
+  function closeVoiceSettings() {
+    stopVoicePreview();
+    stopLocalProgress();
+    setLocalBusy(false);
+    setVoiceSettingsOpen(false);
+  }
+
+  /** Fetch aiti-ai-speek engine availability + the selected local provider's voices/status. */
+  async function refreshLocal(provider?: string) {
+    const p = provider || voiceSettingsRef.current.localProvider || "hojo-40m";
+    try {
+      const [stRes, lvRes] = await Promise.all([
+        fetch(apiUrl("/api/extensions/aiti-ai-speek/engine-status")),
+        fetch(apiUrl("/api/extensions/aiti-ai-speek/tts/voices?model=" + encodeURIComponent(p))),
+      ]);
+      const st = await stRes.json().catch(() => null);
+      const lv = await lvRes.json().catch(() => null);
+      if (st && st.ok) {
+        setSpeekStatus(st);
+        if (st.local?.prepare) setLocalPrepare(st.local.prepare);
+      }
+      if (lv && lv.ok) {
+        setLocalVoices((Array.isArray(lv.voices) ? lv.voices : []).map((v: any) => ({
+          id: String(v?.id || v?.name || ""),
+          label: String(v?.label || v?.id || v?.name || ""),
+        })).filter((v: any) => v.id));
+        setLocalRunning(!!lv.running);
+      }
+    } catch { /* ignore */ }
+  }
+
+  async function startLocalTts(action: "start" | "restart" = "start", providerOverride?: string) {
+    const provider = providerOverride || voiceSettingsRef.current.localProvider;
+    setLocalBusy(true);
+    setVoiceListMsg(action === "restart" ? "正在重启本地 TTS 服务…" : "正在启动本地 TTS 服务…");
+    try {
+      const r = await fetch(apiUrl("/api/extensions/aiti-ai-speek/tts/control"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action, provider }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      if (d.running) {
+        setLocalRunning(true);
+        setLocalBusy(false);
+        setLocalPrepare(null);
+        setVoiceListMsg("本地 TTS 服务已就绪");
+        await refreshLocal(provider);
+        return;
+      }
+      setLocalRunning(false);
+      if (d.prepare) setLocalPrepare(d.prepare);
+      setVoiceListMsg(d.error ? "本地 TTS 启动失败：" + d.error : "本地 TTS 正在准备…");
+      stopLocalProgress();
+      try {
+        const es = new EventSource(apiUrl("/api/extensions/aiti-ai-speek/tts/progress"));
+        localEsRef.current = es;
+        es.addEventListener("prepare", (ev: any) => {
+          try {
+            const pf = JSON.parse(ev.data || "{}");
+            setLocalPrepare(pf);
+            const phase = String(pf?.phase || "");
+            const pct = typeof pf?.percent === "number" ? ` ${pf.percent}%` : "";
+            if (["ready", "failed", "idle-stop"].includes(phase)) {
+              es.close();
+              if (localEsRef.current === es) localEsRef.current = null;
+              setLocalBusy(false);
+              setLocalRunning(phase === "ready");
+              setVoiceListMsg(phase === "ready" ? "本地 TTS 服务已就绪" : phase === "failed" ? "本地 TTS 准备失败：" + String(pf?.message || "") : "本地 TTS 服务已退出");
+              void refreshLocal(provider);
+            } else {
+              setVoiceListMsg(`本地 TTS 准备中：${phase}${pct}${pf?.message ? " · " + String(pf.message) : ""}`);
+            }
+          } catch { /* ignore frame */ }
+        });
+        es.onerror = () => {
+          es.close();
+          if (localEsRef.current === es) localEsRef.current = null;
+          setLocalBusy(false);
+        };
+      } catch { setLocalBusy(false); }
+    } catch (e) {
+      setLocalBusy(false);
+      setVoiceListMsg("启动本地 TTS 失败：" + ((e as Error).message || e));
+    }
+  }
+
+  async function applyLocalProvider(provider: string) {
+    patchVoiceSettings({ localProvider: provider, localVoice: "" });
+    try {
+      await fetch(apiUrl("/api/extensions/aiti-ai-speek/feature"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: "tts.local.provider", value: provider }),
+      });
+    } catch { /* ignore */ }
+    if (localRunning || speekStatus?.local?.up) {
+      await startLocalTts("restart", provider);
+    } else {
+      setLocalVoices([]);
+      setLocalPrepare(null);
+      await refreshLocal(provider);
+    }
+  }
+
+  function openVoiceSettings() {
+    setVoiceSettingsOpen(true);
+    setVoiceListMsg("");
+    fetch(apiUrl(API + "/voices"))
+      .then((r) => r.json())
+      .then((d) => {
+        if (d && d.ok && Array.isArray(d.voices)) {
+          setVoiceList(d.voices);
+          if (!d.voices.length) setVoiceListMsg("音色列表为空，将使用默认音色");
+        } else {
+          setVoiceListMsg((d && d.error) || "音色列表加载失败，使用默认音色");
+        }
+      })
+      .catch((e) => setVoiceListMsg("音色列表加载失败：" + ((e as Error).message || e)));
+    void refreshLocal();
+  }
+
+  async function previewVoice() {
+    if (autoPlayingRef.current) stopAuto();
+    stopVoicePreview();
+    setVoiceListMsg("");
+    setVoicePreviewBusy(true);
+    try {
+      const s = voiceSettingsRef.current;
+      const sample = "这是一段语音试听，用来确认音色和语速。";
+      if (s.engine === "browser") {
+        if (typeof speechSynthesis === "undefined" || typeof SpeechSynthesisUtterance === "undefined") {
+          throw new Error("当前浏览器不支持 Web Speech");
+        }
+        await new Promise<void>((resolve) => {
+          const u = new SpeechSynthesisUtterance(sample);
+          u.rate = rateMultiplier(s.rate);
+          u.volume = s.volume;
+          try {
+            const v = speechSynthesis.getVoices().find((x) => x.name === s.browserVoice || x.voiceURI === s.browserVoice);
+            if (v) u.voice = v;
+          } catch { /* ignore */ }
+          let done = false;
+          let timer: any = null;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            if (timer) clearTimeout(timer);
+            voicePreviewBrowserRef.current = false;
+            resolve();
+          };
+          voicePreviewBrowserRef.current = true;
+          u.onend = finish;
+          u.onerror = finish;
+          timer = setTimeout(finish, Math.max(5000, Math.round((sample.length * 360) / Math.max(0.5, rateMultiplier(s.rate))) + 4000));
+          try { speechSynthesis.speak(u); } catch { finish(); }
+        });
+        return;
+      }
+      const payload: Record<string, unknown> = { text: sample, engine: s.engine };
+      if (s.rate) payload.rate = s.rate;
+      if (s.engine !== "local" && s.edgeVoice) payload.voice = s.edgeVoice;
+      if (s.engine !== "edge") {
+        if (s.localVoice) payload.localVoice = s.localVoice;
+        if (s.localProvider) payload.provider = s.localProvider;
+      }
+      const r = await fetch(apiUrl(API + "/tts"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!r.ok) {
+        const d = await r.json().catch(() => null);
+        throw new Error((d && d.error) || ("HTTP " + r.status));
+      }
+      const actualEngine = String(r.headers.get("x-tts-engine") || (s.engine === "auto" ? "edge" : s.engine));
+      const url = URL.createObjectURL(await r.blob());
+      const a = new Audio(url);
+      a.volume = s.volume;
+      if (actualEngine === "local") {
+        try { a.playbackRate = rateMultiplier(s.rate); a.preservesPitch = true; } catch { /* ignore */ }
+      }
+      voicePreviewRef.current = a;
+      const done = () => { URL.revokeObjectURL(url); if (voicePreviewRef.current === a) voicePreviewRef.current = null; };
+      a.onended = done;
+      a.onerror = done;
+      await a.play().catch(() => {});
+    } catch (e) {
+      setVoiceListMsg("试听失败：" + ((e as Error).message || e));
+    } finally {
+      setVoicePreviewBusy(false);
+    }
+  }
+
+  function stopAuto() {
+    stopSpeech();
+    autoPlayingRef.current = false;
+    setAutoPlay(false);
+  }
+
+  async function autoRun(i: number, token: number, narr: any): Promise<void> {
+    if (token !== autoTokenRef.current) return;
+    if (i >= slideCount) { autoPlayingRef.current = false; setAutoPlay(false); setPresentSubtitle(""); return; }
+    setSlideIndex(i);
+    const n = (narr?.slides || [])[i] || {};
+    const t0 = Date.now();
+    const voiceOn = voiceSettingsRef.current.enabled;
+    if (n.audio) {
+      if (voiceOn) {
+        const url = await fetchAudioUrl(n.audio);
+        if (token !== autoTokenRef.current) { if (url) URL.revokeObjectURL(url); return; }
+        if (url) { await playUrl(url, String(n.subtitle || n.text || ""), token); URL.revokeObjectURL(url); }
+      }
+    } else if (n.text) {
+      if (voiceOn) await speakText(n.text, token);
+    }
+    if (token !== autoTokenRef.current) return;
+    setPresentSubtitle("");
+    const captionText = String(n.subtitle || n.text || "");
+    const silentDur = Math.max(2500, Math.round(captionText.length * 180) + 1000);
+    const dur = Number(n.durationMs) || (voiceOn ? (n.text || n.audio ? 500 : 5000) : silentDur);
+    const left = dur - (Date.now() - t0);
+    if (left > 0) await new Promise((r) => setTimeout(r, left));
+    if (token !== autoTokenRef.current) return;
+    await autoRun(i + 1, token, narr);
+  }
+
+  /** Slide switch during a show: cancel the old voice immediately; if auto-play is on,
+   *  continue auto narration from the new slide instead of letting stale audio leak. */
+  function presentNavigate(target: number) {
+    const max = Math.max(0, slideCountRef.current - 1);
+    const t = Math.max(0, Math.min(max, Math.round(target)));
+    if (t === presentIndexRef.current) return;
+    const wasAuto = autoPlayingRef.current;
+    stopSpeech();
+    presentIndexRef.current = t;
+    setSlideIndex(t);
+    if (!wasAuto) { autoPlayingRef.current = false; setAutoPlay(false); return; }
+    const n = narration || (lazyRef.current ? (lazyRef.current.manifest.narration || normalizeNarration(lazyAutoNarration(lazyRef.current.manifest), slideCount)) : (readNarrationBlock(html) || normalizeNarration(autoNarration(html), slideCount)));
+    setNarration(n);
+    const token = ++autoTokenRef.current;
+    setAutoPlay(true);
+    autoPlayingRef.current = true;
+    void autoRun(t, token, n);
+  }
+  presentNavigateRef.current = presentNavigate;
+
+  function toggleAuto() {
+    if (autoPlay) { stopAuto(); return; }
+    // Pass the freshly computed narration into autoRun: state updates are async, and a deck
+    // without an embedded narration block relies on this auto-generated draft for voice/subs.
+    const n = narration || (lazyRef.current ? (lazyRef.current.manifest.narration || normalizeNarration(lazyAutoNarration(lazyRef.current.manifest), slideCount)) : (readNarrationBlock(html) || normalizeNarration(autoNarration(html), slideCount)));
+    setNarration(n);
+    const token = ++autoTokenRef.current;
+    setAutoPlay(true);
+    autoPlayingRef.current = true;
+    void autoRun(current, token, n);
+  }
+  toggleAutoRef.current = toggleAuto;
+
+  // ---------- video / publish ----------
+  async function exportVideo() {
+    setVideoBusy(true);
+    setVideoMsg("");
+    try {
+      const target = deckPath || (await persistDeck());
+      if (!target) throw new Error("需要工作区来保存项目文件");
+      const r = await fetch(apiUrl(API + "/video"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPath: target }) });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      setVideoMsg("视频已生成：" + d.video);
+    } catch (e) {
+      setVideoMsg("视频导出失败：" + ((e as Error).message || e));
+    } finally {
+      setVideoBusy(false);
+    }
+  }
+
+  async function publishDeck(deploy: boolean) {
+    setPubBusy(true);
+    setPubMsg("");
+    try {
+      const target = deckPath || (await persistDeck());
+      if (!target) throw new Error("需要工作区来保存项目文件");
+      const r = await fetch(apiUrl(API + "/publish"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPath: target, target: pubTarget, deploy }) });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      setPubMsg((deploy ? "已发布：" : "站点已生成：") + d.dir);
+      setPubConfirm(false);
+    } catch (e) {
+      setPubMsg("发布失败：" + ((e as Error).message || e));
+    } finally {
+      setPubBusy(false);
+    }
+  }
+
+  async function exportDeck() {
+    setExporting(true);
+    setError("");
+    setResult(null);
+    try {
+      const lz = lazyRef.current;
+      const sourceHtml = lz ? null : await ensureFullHtml();
+      const r = await fetch(apiUrl(API + "/export"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...(sourceHtml != null ? { html: sourceHtml } : {}),
+          mode,
+          deckPath: (lz?.path || deckPath) || undefined,
+          template: template ? { name: template.name, base64: template.base64 } : undefined,
+        }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `export failed (HTTP ${r.status})`);
+      setResult(d);
+      if (d.savedPath && deckPath) setFixDialog({ kind: "export", sourcePath: deckPath, outputPath: String(d.savedPath), useAi: false });
+    } catch (e) {
+      setError((e as Error).message || String(e));
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  /** Optional post-import/export repair: @ both files to the chat agent. */
+  async function runFixAi() {
+    if (!fixDialog) return;
+    setError("");
+    try {
+      let sourcePath = fixDialog.sourcePath || "";
+      if (!sourcePath && fixDialog.sourceBase64) {
+        const r = await fetch(apiUrl(API + "/source"), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ deckPath: fixDialog.outputPath, name: fixDialog.sourceName, base64: fixDialog.sourceBase64 }),
+        });
+        const d = await r.json().catch(() => null);
+        if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+        sourcePath = String(d.path);
+      }
+      if (!sourcePath) throw new Error("缺少源文件路径");
+      const skill = status?.skill?.dir || "";
+      const refs = skill
+        ? `@${skill}/SKILL.md @${skill}/references/conversion-whitelist.md`
+        : "skills/ppt-deck/SKILL.md（转换白名单见 references/conversion-whitelist.md）";
+      const message = fixDialog.kind === "import"
+        ? `[aiti-ppt] 导入后修复\n源文件（原始 PPTX）：@${sourcePath}\n结果文件（由该 PPTX 导入生成的 HTML，可编辑）：@${fixDialog.outputPath}\n请对比两者，修复 HTML 中丢失/错位的格式（字体、行距、表格填充与边框、颜色、位置、图片）。规范与转换白名单：${refs}\n只修改 HTML，不要改 PPTX；改完保存 HTML 并回复 done。`
+        : `[aiti-ppt] 导出后修复\n源文件（HTML 演示，可编辑）：@${sourcePath}\n结果文件（由该 HTML 导出的 PPTX）：@${fixDialog.outputPath}\n请对比两者，找出导出丢失/错位的格式，并修改 HTML 源文件使其导出更接近原设计。规范与转换白名单：${refs}\n只修改 HTML；改完保存并回复 done。`;
+      sendChatMessage(message, "followUp");
+      setFixDialog(null);
+    } catch (e) {
+      setError("AI 修复发送失败：" + ((e as Error).message || e));
+    }
+  }
+
+  const frameHeight = previewW > 0 ? Math.round(previewW * 9 / 16) : 360;
+  void lazyVer; // subscribed for lazy page cache updates
+  void lazyPageSize;
+  const lazyPreviewShell = lazy ? lazyShellDoc(`<style id="__ppt_preview__">${PREVIEW_CSS}</style>`) : null;
+  const lazyPresentShell = lazy ? lazyShellDoc(`<style id="__ppt_present__">${PRESENT_CSS}</style>`) : null;
+  const localUp = !!(localRunning || speekStatus?.local?.up || String(speekStatus?.local?.status || "") === "ready");
+  const localPrep = localPrepare || speekStatus?.local?.prepare || null;
+  const localPhase = String(localPrep?.phase || "");
+  const localPreparing = localBusy || (!!localPhase && !["ready", "failed", "idle-stop"].includes(localPhase));
+  const localStatusLabel = localPreparing
+    ? `准备中 ${localPhase}${typeof localPrep?.percent === "number" ? " " + localPrep.percent + "%" : ""}`.trim()
+    : localUp ? `运行中${speekStatus?.local?.provider ? " · " + speekStatus.local.provider : ""}` : "未运行";
+  const localHint = localPreparing
+    ? String(localPrep?.message || "正在准备环境/加载模型…")
+    : localUp
+      ? String(localPrep?.message || "本地服务已就绪，可直接试听或自动演示")
+      : "未运行：点击启动会自动准备环境并加载模型（首次需下载）";
+  const edgeAvailable = speekStatus ? !!speekStatus.edge?.available : true;
+  const edgeFeatureOn = speekStatus ? !!speekStatus.edge?.featureOn : true;
+  const ns = (narration?.slides && narration.slides[current]) || {};
+  const floatProps = embedded ? {} : {
+    "data-ext-float": "1",
+    "data-ext-float-key": "aiti-ppt:panel",
+    "data-ext-float-dock": "right-panel",
+    "data-ext-float-dock-default": "right-panel",
+    "data-ext-float-w": 1280,
+    "data-ext-float-h": 820,
+    "data-ext-float-full": "1",
+  };
+
+  return (
+    <>
+    <div className={embedded ? "ppt-embedwrap" : "ppt-mask"} onClick={embedded ? undefined : onClose}>
+      <div
+        className={"ppt-panel" + (embedded ? " embedded" : "") + " ppt-m-" + mobileTab}
+        {...floatProps}
+        onClick={(e: any) => e.stopPropagation()}
+        style={{ fontFamily: "inherit" }}
+      >
+        <div className="ppt-shell">
+        <div className="ppt-head" data-ext-float-drag="1">
+          <span className="ppt-title">PPT 导出</span>
+          <span className="ppt-sub">HTML ⇄ PPTX · 可编辑 / 高保真图片</span>
+          {onClose ? <button className="ppt-x" aria-label="关闭" title="关闭" onClick={onClose}>✕</button> : null}
+        </div>
+
+        <div className="ppt-mobile-tabs" role="tablist" aria-label="PPT 面板">
+          {embedded ? null : (
+            <button type="button" role="tab" aria-selected={mobileTab === "lib"} className={"ppt-mtab" + (mobileTab === "lib" ? " on" : "")} onClick={() => setMobileTab("lib")}>演示库</button>
+          )}
+          <button type="button" role="tab" aria-selected={mobileTab === "edit"} className={"ppt-mtab" + (mobileTab === "edit" ? " on" : "")} onClick={() => setMobileTab("edit")}>编辑</button>
+          <button type="button" role="tab" aria-selected={mobileTab === "preview"} className={"ppt-mtab" + (mobileTab === "preview" ? " on" : "")} onClick={() => setMobileTab("preview")}>预览</button>
+          <button type="button" role="tab" aria-selected={mobileTab === "export"} className={"ppt-mtab" + (mobileTab === "export" ? " on" : "")} onClick={() => setMobileTab("export")}>导出</button>
+        </div>
+
+        <div className="ppt-body">
+          {embedded ? null : (
+            <aside className="ppt-lib">
+              <div className="ppt-lib-top">
+                <input className="ppt-lib-input" placeholder="搜索演示…" value={libSearch} onChange={(e: any) => setLibSearch((e.target as HTMLInputElement).value)} />
+                <div className="ppt-lib-row">
+                  <select className="ppt-sel" value={wsDir} onChange={(e: any) => setWsDir((e.target as HTMLSelectElement).value)} title={wsDir}>
+                    {workspaces.map((d) => <option key={d} value={d}>{d.split("/").filter(Boolean).pop() || d}</option>)}
+                  </select>
+                  <button className="ppt-btn" title="添加工作区" onClick={() => setWsAdding((v) => !v)}>+</button>
+                </div>
+                {wsAdding ? (
+                  <div className="ppt-lib-row">
+                    <input className="ppt-lib-input" placeholder="/绝对路径" value={wsPath} onChange={(e: any) => setWsPath((e.target as HTMLInputElement).value)} onKeyDown={(e: any) => { if (e.key === "Enter") addWorkspace(); }} />
+                    <button className="ppt-btn" onClick={addWorkspace}>添加</button>
+                  </div>
+                ) : null}
+                <div className="ppt-lib-filters">
+                  <button className={"ppt-btn" + (libFilter === "all" ? " on" : "")} onClick={() => setLibFilter("all")}>全部</button>
+                  <button className={"ppt-btn" + (libFilter === "narration" ? " on" : "")} onClick={() => setLibFilter("narration")}>有解说</button>
+                  <button className={"ppt-btn" + (libFilter === "audio" ? " on" : "")} onClick={() => setLibFilter("audio")}>有语音</button>
+                </div>
+                <div className="ppt-lib-row">
+                  <label className="ppt-btn">导入 HTML
+                    <input type="file" accept=".html,.htm" style={{ display: "none" }} onChange={async (e: any) => {
+                      const f = (e.target as HTMLInputElement).files?.[0];
+                      if (!f) return;
+                      try { await createDeckFromHtml(await readFile(f, "text"), f.name.replace(/\.html?$/i, "") + ".ppt.html"); }
+                      catch (err) { setLibMsg("导入失败：" + ((err as Error).message || err)); }
+                      e.target.value = "";
+                    }} />
+                  </label>
+                  <label className="ppt-btn">导入 PPTX
+                    <input type="file" accept=".pptx" style={{ display: "none" }} onChange={(e: any) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) importPptx(f); e.target.value = ""; }} />
+                  </label>
+                </div>
+              </div>
+              <div className="ppt-lib-list">
+                {libBusy ? <div className="ppt-muted" style={{ padding: "8px 10px" }}>加载中…</div> : null}
+                {filteredDecks.map((d) => (
+                  <div key={d.path} className={"ppt-lib-item" + (d.path === deckPath ? " on" : "")} title={d.path} onClick={() => { void loadDeck(d.path); }}>
+                    <div className="ppt-lib-name">{String(d.name).replace(/\.ppt\.html$/i, "")}</div>
+                    <div className="ppt-lib-meta">{d.slides} 页 · {new Date(Number(d.mtime)).toLocaleDateString()} {d.narration ? "· 解说" : ""}{d.audio ? " · 语音" : ""}</div>
+                  </div>
+                ))}
+                {!filteredDecks.length && !libBusy ? <div className="ppt-muted" style={{ padding: "8px 10px" }}>没有 *.ppt.html</div> : null}
+              </div>
+              <div className="ppt-lib-foot">
+                <div className="ppt-lib-chips">
+                  {caps ? ([['工具链', caps.toolkit], ['TTS', caps.tts], ['ASR', caps.asr], ['Chrome', caps.chrome], ['ffmpeg', caps.ffmpeg], ['Video', caps.videoStudio], ['EdgeOne', caps.edgeone]] as Array<[string, boolean]>).map(([k, v]) => (
+                    <span key={k} className={"ppt-cap" + (v ? " ok" : "")}>{k} {v ? "✓" : "✗"}</span>
+                  )) : null}
+                </div>
+                <div className="ppt-lib-row">
+                  <button className="ppt-btn" disabled={!filteredDecks.length} onClick={exportAll}>全部导出</button>
+                  <button className="ppt-btn" title="刷新" onClick={() => refreshLibrary()}>⟳</button>
+                </div>
+                {libMsg ? <div className="ppt-msg err">{libMsg}</div> : null}
+                {error ? <div className="ppt-msg err ppt-lib-err">{error}</div> : null}
+                {batchMsg ? <div className="ppt-muted">{batchMsg}</div> : null}
+              </div>
+            </aside>
+          )}
+          <div className="ppt-work">
+
+        <div className="ppt-bar">
+          <label className="ppt-btn">
+            {importing ? "导入中…" : "导入 PPTX"}
+            <input type="file" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" style={{ display: "none" }}
+              disabled={importing}
+              onChange={(e: any) => {
+                const f = e.target.files?.[0];
+                if (f) importPptx(f);
+                e.target.value = "";
+              }} />
+          </label>
+          <label className="ppt-btn">
+            选择 HTML
+            <input type="file" accept=".html,.htm,text/html" style={{ display: "none" }}
+              onChange={async (e: any) => {
+                const f = (e.target as HTMLInputElement).files?.[0];
+                if (!f) return;
+                lazyRef.current = null;
+                lazyFetchingRef.current.clear();
+                setLazy(null);
+                setNarration(null);
+                setHtml(await readFile(f, "text"));
+                setSlideIndex(0);
+              }} />
+          </label>
+          <button className="ppt-btn" onClick={loadDemo}>加载示例</button>
+          <select className="ppt-sel" value={mode} onChange={(e: any) => setMode((e.target as HTMLSelectElement).value as "editable" | "image")}>
+            <option value="editable">可编辑 PPTX（原生文本/形状/表格）</option>
+            <option value="image">高保真图片版（截图）</option>
+          </select>
+          <label className="ppt-btn">
+            套用模板
+            <input type="file" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" style={{ display: "none" }}
+              onChange={async (e: any) => {
+                const f = (e.target as HTMLInputElement).files?.[0];
+                if (!f) return;
+                const dataUrl = await readFile(f, "data");
+                setTemplate({ name: f.name, base64: dataUrl.split(",")[1] || "" });
+              }} />
+          </label>
+          {template ? (
+            <span className="ppt-chip">模板 <b>{template.name}</b><button title="移除模板" onClick={() => setTemplate(null)}>✕</button></span>
+          ) : null}
+          <button className="ppt-btn primary" disabled={exporting || (!lazy && !html.trim())} onClick={exportDeck}>
+            {exporting ? <><span className="ppt-spin" /> 导出中…</> : "导出 PPTX"}
+          </button>
+          <button className="ppt-btn" disabled={videoBusy} onClick={exportVideo}>{videoBusy ? "导出视频中…" : "导出视频"}</button>
+          <select className="ppt-sel" value={pubTarget} onChange={(e: any) => { setPubTarget((e.target as HTMLSelectElement).value as "local" | "github-pages" | "edgeone"); setPubConfirm(false); }}>
+            <option value="local">仅生成站点</option>
+            <option value="github-pages">GitHub Pages</option>
+            <option value="edgeone">EdgeOne</option>
+          </select>
+          <button className="ppt-btn" disabled={pubBusy} onClick={() => { if (pubTarget === "local" || pubConfirm) publishDeck(pubTarget !== "local"); else setPubConfirm(true); }}>
+            {pubBusy ? "发布中…" : pubTarget === "local" ? "生成站点" : pubConfirm ? "确认部署" : "发布"}
+          </button>
+        </div>
+
+        <div className="ppt-main">
+          <div className="ppt-left">
+            {lazy ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: 10, height: "100%", boxSizing: "border-box", overflow: "hidden" }}>
+                <div className="ppt-muted">
+                  分页懒加载：共 {lazy.manifest.slideCount} 页 · {fmtBytes(lazy.manifest.bytes)} · 当前编辑第 {current + 1} 页源码
+                </div>
+                <textarea
+                  className="ppt-ta"
+                  style={{ flex: 1, minHeight: 120, width: "100%" }}
+                  spellCheck={false}
+                  value={slideSrc ? slideSrc.html : ""}
+                  placeholder="当前页源码加载中…"
+                  onChange={(e: any) => {
+                    const v = (e.target as HTMLTextAreaElement).value;
+                    setSlideSrc((p) => (p && p.index === current ? { ...p, html: v, dirty: true, msg: "" } : p));
+                  }}
+                />
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <button className="ppt-btn primary" disabled={!slideSrc || !slideSrc.dirty || slideSrc.saving} onClick={saveSlideSrc}>
+                    {slideSrc?.saving ? "保存中…" : "保存当前页"}
+                  </button>
+                  <button className="ppt-btn" onClick={editFullHtml}>加载完整 HTML 源码编辑</button>
+                  {slideSrc?.msg ? <span className="ppt-muted">{slideSrc.msg}</span> : null}
+                </div>
+                <div className="ppt-muted">保存只替换该页字节区间；图片以 CSS 变量引用请勿改写。</div>
+              </div>
+            ) : (
+              <textarea ref={taRef} className="ppt-ta" spellCheck={false} value={html} onChange={(e: any) => { setHtml((e.target as HTMLTextAreaElement).value); setSlideIndex(0); setDirty(true); }} />
+            )}
+          </div>
+          <div className="ppt-right">
+            <div className="ppt-pvhead">
+              <button className="ppt-btn" disabled={current <= 0} onClick={() => setSlideIndex(current - 1)}>‹</button>
+              <span className="ppt-count">{slideCount ? `${current + 1} / ${slideCount}` : "没有 .slide"}</span>
+              <button className="ppt-btn" disabled={current >= slideCount - 1} onClick={() => setSlideIndex(current + 1)}>›</button>
+              <button className="ppt-btn" disabled={!slideCount} title="播放：全屏演示，方向键/触屏翻页，Esc 退出" onClick={startPresent}>▶ 播放</button>
+              <span className="ppt-muted" style={{ marginLeft: "auto" }}>16:9 预览 · 自动缩放</span>
+            </div>
+            <div className="ppt-framewrap" ref={wrapRef}>
+              <iframe ref={iframeRef} className="ppt-frame" title="slide preview" sandbox="allow-same-origin"
+                style={{ width: previewW ? previewW + "px" : "100%", height: frameHeight }}
+                srcDoc={lazy
+                  ? (lazyPreviewShell || `<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;font:14px sans-serif;color:#8a94a8;background:#fff}</style></head><body>加载第 ${current + 1} 页…</body></html>`)
+                  : html + `<style id="__ppt_preview__">${PREVIEW_CSS}</style>`}
+                onLoad={() => {
+                  fillLazySlot(iframeRef.current?.contentDocument, current);
+                  applyPreview();
+                }} />
+            </div>
+          </div>
+        </div>
+
+        <div className="ppt-dock">
+          <div className="ppt-dock-tabs">
+            <button className={"ppt-tab" + (dockTab === "narration" ? " on" : "")} onClick={() => { if (dockTab === "narration") setDockTab(""); else openNarration(); }}>解说词</button>
+            <button className={"ppt-tab" + (dockTab === "ai" ? " on" : "")} onClick={() => setDockTab(dockTab === "ai" ? "" : "ai")}>AI 调整</button>
+            <span className="ppt-muted" style={{ marginLeft: "auto" }}>{dockTab ? "再次点击收起" : "解说词 / AI 二选一"}</span>
+          </div>
+          {dockTab === "ai" ? (
+            <div className="ppt-dock-body">
+              <input className="ppt-aiinput" placeholder="让 AI 调整：标题改大、换成蓝色主题、精简第 3 页文案…（发给对话执行）" value={aiText}
+                onChange={(e: any) => setAiText((e.target as HTMLInputElement).value)}
+                onKeyDown={(e: any) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendToAi(); } }} />
+              <button className="ppt-btn primary" disabled={aiBusy || !aiText.trim()} onClick={sendToAi}>{aiBusy ? "发送中…" : "发给 AI"}</button>
+              <span className="ppt-aihint">AI 会收到当前演示文件；要改某页就在要求里写页码</span>
+            </div>
+          ) : null}
+          {dockTab === "narration" ? (
+            <div className="ppt-dock-body">
+              {narration ? (
+                <>
+                  <div className="ppt-narr-head">
+                    <button className="ppt-btn" disabled={current <= 0} onClick={() => setSlideIndex(current - 1)}>‹</button>
+                    <b>第 {current + 1} 页 / 共 {narration.slides.length} 页</b>
+                    <button className="ppt-btn" disabled={current >= narration.slides.length - 1} onClick={() => setSlideIndex(current + 1)}>›</button>
+                    <label>时长 <input type="number" min={0} step={0.5} value={ns.durationMs ? ns.durationMs / 1000 : ""} placeholder="自动"
+                      onChange={(e: any) => patchNarr(current, { durationMs: Math.round(Number((e.target as HTMLInputElement).value) * 1000) || 0 })} /> s</label>
+                    <label className="ppt-btn">语音<input type="file" accept="audio/*" style={{ display: "none" }}
+                      onChange={(e: any) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) uploadAudio(current, f); e.target.value = ""; }} /></label>
+                    {ns.audio ? <span className="ppt-chip">{ns.audio}<button onClick={() => patchNarr(current, { audio: undefined })}>✕</button></span> : null}
+                  </div>
+                  <textarea className="ppt-narr-ta" value={ns.text || ""} placeholder="第 N 页解说词；断句点写 [[pause 1.5]]"
+                    onChange={(e: any) => patchNarr(current, { text: (e.target as HTMLTextAreaElement).value })} />
+                  {ns.subtitle ? <div className="ppt-muted">字幕：{ns.subtitle}</div> : null}
+                  {asrAsk && asrAsk.index === current ? (
+                    <div className="ppt-narr-actions">
+                      <span className="ppt-muted">是否用 ASR 识别这段语音的文字？</span>
+                      <button className="ppt-btn primary" disabled={asrBusy} onClick={runAsr}>{asrBusy ? "识别中…" : "识别为字幕"}</button>
+                      <button className="ppt-btn" onClick={() => setAsrAsk(null)}>跳过</button>
+                    </div>
+                  ) : null}
+                  <div className="ppt-narr-actions">
+                    <button className="ppt-btn" onClick={() => setNarration(normalizeNarration(lazyRef.current ? lazyAutoNarration(lazyRef.current.manifest) : autoNarration(html), slideCount))}>重新生成全部</button>
+                    <button className="ppt-btn" onClick={() => setNarration(normalizeNarration(lazyRef.current ? (lazyRef.current.manifest.narration || lazyAutoNarration(lazyRef.current.manifest)) : (readNarrationBlock(html) || autoNarration(html)), slideCount))}>重新读取</button>
+                    <button className="ppt-btn primary" disabled={narrAiBusy} title="用 AI 根据本页内容改写成自然口语演说词（表格会归纳结论，不逐格念）" onClick={() => aiOptimizeNarration("current")}>{narrAiBusy ? "AI 优化中…" : "✨ AI 优化本页"}</button>
+                    <button className="ppt-btn" disabled={narrAiBusy} title="用 AI 重写全部页的解说词" onClick={() => aiOptimizeNarration("all")}>AI 优化全部</button>
+                    <button className="ppt-btn primary" onClick={saveNarration}>保存到 HTML</button>
+                    <span className="ppt-muted">{narrMsg}</span>
+                  </div>
+                </>
+              ) : <div className="ppt-muted">无解说词</div>}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="ppt-foot">
+          {videoMsg ? <span className="ppt-muted">{videoMsg}</span> : null}
+          {pubMsg ? <span className="ppt-muted">{pubMsg}</span> : null}
+          {deckPath ? (
+            <span className="ppt-muted">
+              {deckPath}{dirty ? " · 未保存" : ""}
+              {" "}<button className="ppt-btn" onClick={saveNow}>保存</button>
+              {stale ? <button className="ppt-btn" onClick={reloadDeck}>文件已更新，重新载入</button> : null}
+            </span>
+          ) : null}
+          {error ? <span className="ppt-msg err">{error}</span> : null}
+          {!error && result ? (
+            <>
+              <span className="ppt-msg ok">
+                已导出 {result.summary?.slides ?? "?"} 页 · {result.summary?.textRuns ?? 0} 文本 · {result.summary?.pictures ?? 0} 图片 · {fmtBytes(result.summary?.mediaBytes)} · {result.summary?.durationMs ?? "?"} ms
+              </span>
+              <a className="ppt-link" href={apiUrl(API + "/download/" + result.id)} download={result.name}>下载 {result.name}</a>
+            </>
+          ) : null}
+          {!error && !result ? (
+            status ? (
+              status.skill
+                ? <span className="ppt-muted ppt-foot-tool">工具链：{status.skill.dir} · dom-to-pptx {status.versions?.domToPptx ?? "?"}</span>
+                : <span className="ppt-msg warn">未找到 skills/ppt-deck（可设 AITI_PPT_SKILL_DIR 指向技能目录）</span>
+            ) : <span className="ppt-muted ppt-foot-tool">正在检查工具链…</span>
+          ) : null}
+        </div>
+          </div>
+        </div>
+        </div>
+      </div>
+    </div>
+
+    {fixDialog ? (
+      <div className="ppt-fixmask" onClick={() => setFixDialog(null)}>
+        <div className="ppt-fixbox" onClick={(e: any) => e.stopPropagation()}>
+          <div className="ppt-fixhead">
+            <b>{fixDialog.kind === "import" ? "导入完成" : "导出完成"}</b>
+            <button className="ppt-x" aria-label="关闭" title="关闭" onClick={() => setFixDialog(null)}>✕</button>
+          </div>
+          <div className="ppt-muted" style={{ wordBreak: "break-all" }}>
+            {fixDialog.kind === "import" ? `结果：${fixDialog.outputPath}` : `源：${fixDialog.sourcePath || ""}`}
+            <br />
+            {fixDialog.kind === "import" ? `源：原始 PPTX（${fixDialog.sourceName || "上传文件"}）` : `结果：${fixDialog.outputPath}`}
+          </div>
+          <label className="ppt-fixopt">
+            <input type="checkbox" checked={!!fixDialog.useAi} onChange={(e: any) => setFixDialog({ ...fixDialog, useAi: (e.target as HTMLInputElement).checked })} />
+            让 AI 进一步修复 / 优化
+          </label>
+          <div className="ppt-muted">勾选后会把源文件和结果文件一起 @ 给 AI，并让它参考 ppt-deck 的规范与转换白名单。</div>
+          <div className="ppt-fixactions">
+            <button className="ppt-btn" onClick={() => setFixDialog(null)}>完成</button>
+            <button className="ppt-btn primary" disabled={!fixDialog.useAi} onClick={runFixAi}>发给 AI</button>
+          </div>
+        </div>
+      </div>
+    ) : null}
+
+    {presenting ? (
+      <div ref={presentRootRef} tabIndex={-1} data-aiti-no-dialog-ai="1" className={"ppt-present" + (chromeHidden ? " chrome-hidden" : "")}>
+        <div className="ppt-present-top">
+          <span className="ppt-present-count">{slideCount ? `${current + 1} / ${slideCount}` : "没有 .slide"}</span>
+          <span className="ppt-present-hint ppt-present-hint-desktop">← → / 空格翻页 · N 备注 · F 全屏 · Esc 退出</span>
+          <span className="ppt-present-hint ppt-present-hint-touch">左右滑动翻页 · 点按画面切换控制栏</span>
+          <div className="ppt-present-actions">
+            <button className={"ppt-btn" + (autoPlay ? " on" : "")} title="自动演示：自动翻页并按解说词播放语音" onClick={toggleAuto}>{autoPlay ? "⏸" : "▶"} <span className="ppt-present-lbl-full">自动演示</span><span className="ppt-present-lbl-short">演示</span></button>
+            <button className={"ppt-btn" + (voiceSettings.enabled ? " on" : "")} title={voiceSettings.enabled ? "自动演示时自动播放语音（点击静音）" : "自动演示时静音（点击开启自动语音）"} onClick={() => patchVoiceSettings({ enabled: !voiceSettings.enabled })}>{voiceSettings.enabled ? "🔊" : "🔇"}<span className="ppt-present-lbl-full"> 自动语音</span></button>
+            {voiceSettings.enabled ? <button className="ppt-btn" title="语音设置：音色、语速、音量、字幕" onClick={openVoiceSettings}><span className="ppt-present-lbl-full">语音设置</span><span className="ppt-present-lbl-short">语音</span></button> : null}
+            <button className="ppt-btn" onClick={() => { setShowNotes((v) => !v); setChromeHidden(false); }}>{showNotes ? "隐藏备注" : "备注"}</button>
+            <button className="ppt-btn" title={presentFs ? "退出全屏 (F)" : "全屏 (F)"} onClick={togglePresentFullscreen}>{presentFs ? "退出全屏" : "全屏"}</button>
+            <button className="ppt-btn exit" onClick={closePresent}>退出 ✕</button>
+          </div>
+        </div>
+        <div className="ppt-progress"><div style={{ width: slideCount ? `${((current + 1) / slideCount) * 100}%` : "0%" }} /></div>
+        {voiceSettingsOpen ? (
+          <div className="ppt-voice-mask" onClick={closeVoiceSettings}>
+            <div className="ppt-voice-pop" onClick={(e: any) => e.stopPropagation()}>
+              <div className="ppt-voice-head">
+                <b>语音播放设置</b>
+                <button className="ppt-voice-x" aria-label="关闭" title="关闭" onClick={closeVoiceSettings}>✕</button>
+              </div>
+              <label className="ppt-voice-row">
+                <span>自动演示时自动播放语音</span>
+                <input type="checkbox" checked={voiceSettings.enabled} onChange={(e: any) => patchVoiceSettings({ enabled: (e.target as HTMLInputElement).checked })} />
+              </label>
+              <label className="ppt-voice-row">
+                <span>显示字幕</span>
+                <input type="checkbox" checked={voiceSettings.subtitles} onChange={(e: any) => patchVoiceSettings({ subtitles: (e.target as HTMLInputElement).checked })} />
+              </label>
+              <label className="ppt-voice-field">
+                <span>引擎</span>
+                <select value={voiceSettings.engine} onChange={(e: any) => patchVoiceSettings({ engine: (e.target as HTMLSelectElement).value as VoiceEngine })}>
+                  <option value="auto">自动（edge-tts → 本地 TTS → 浏览器）</option>
+                  <option value="edge">edge-tts（微软神经语音）</option>
+                  <option value="local">本地 TTS（Hojo / Qwen3）</option>
+                  <option value="browser">浏览器 Web Speech</option>
+                </select>
+              </label>
+              {(voiceSettings.engine === "auto" || voiceSettings.engine === "edge") ? (
+                <>
+                  <label className="ppt-voice-field">
+                    <span>{voiceSettings.engine === "auto" ? "Edge 音色" : "音色"}</span>
+                    <select value={voiceSettings.edgeVoice} onChange={(e: any) => patchVoiceSettings({ edgeVoice: (e.target as HTMLSelectElement).value })}>
+                      {!voiceList.some((v) => v.id === voiceSettings.edgeVoice) ? <option value={voiceSettings.edgeVoice}>{voiceSettings.edgeVoice || "默认音色"}</option> : null}
+                      {voiceList.map((v) => <option key={v.id} value={v.id}>{v.label || v.id}</option>)}
+                    </select>
+                  </label>
+                  {speekStatus && (!edgeAvailable || !edgeFeatureOn) ? <div className="ppt-voice-mini warn">edge-tts {!edgeAvailable ? "未安装" : "已在跟读设置中关闭"}；自动模式会回退本地/浏览器</div> : null}
+                </>
+              ) : null}
+              {voiceSettings.engine === "browser" ? (
+                <>
+                  <label className="ppt-voice-field">
+                    <span>浏览器音色</span>
+                    <select value={voiceSettings.browserVoice} onChange={(e: any) => patchVoiceSettings({ browserVoice: (e.target as HTMLSelectElement).value })}>
+                      <option value="">浏览器默认</option>
+                      {browserVoices.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+                    </select>
+                  </label>
+                  {typeof speechSynthesis === "undefined" ? <div className="ppt-voice-mini warn">当前浏览器不支持 Web Speech（speechSynthesis 不可用）</div> : null}
+                </>
+              ) : null}
+              {(voiceSettings.engine === "auto" || voiceSettings.engine === "local") ? (
+                <div className="ppt-voice-box">
+                  <div className="ppt-voice-boxhd">
+                    <span>本地 TTS 引擎{voiceSettings.engine === "auto" ? "（Edge 不可用时回退）" : ""}</span>
+                    <span className={"ppt-voice-badge" + (localUp ? " ok" : localPreparing ? " warn" : "")}>{localStatusLabel}</span>
+                  </div>
+                  <label className="ppt-voice-field">
+                    <span>Provider</span>
+                    <select value={voiceSettings.localProvider} onChange={(e: any) => { void applyLocalProvider((e.target as HTMLSelectElement).value); }}>
+                      {LOCAL_PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                    </select>
+                  </label>
+                  <label className="ppt-voice-field">
+                    <span>本地音色</span>
+                    <select value={voiceSettings.localVoice} onChange={(e: any) => patchVoiceSettings({ localVoice: (e.target as HTMLSelectElement).value })}>
+                      <option value="">{localVoices.length ? "默认（第一个音色）" : localUp ? "该 Provider 无内置音色（需克隆）" : "本地服务未运行"}</option>
+                      {voiceSettings.localVoice && !localVoices.some((v) => v.id === voiceSettings.localVoice) ? <option value={voiceSettings.localVoice}>{voiceSettings.localVoice}</option> : null}
+                      {localVoices.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+                    </select>
+                  </label>
+                  <div className="ppt-voice-actions">
+                    <button className="ppt-btn" disabled={localPreparing} onClick={() => { void startLocalTts(localUp ? "restart" : "start"); }}>{localPreparing ? "准备中…" : localUp ? "重启本地服务" : "启动本地服务"}</button>
+                    <span className="ppt-muted">{localHint}</span>
+                  </div>
+                </div>
+              ) : null}
+              <label className="ppt-voice-field">
+                <span>语速</span>
+                <select value={voiceSettings.rate} onChange={(e: any) => patchVoiceSettings({ rate: (e.target as HTMLSelectElement).value })}>
+                  {VOICE_RATES.map((r) => <option key={r} value={r}>{r}</option>)}
+                </select>
+              </label>
+              <label className="ppt-voice-field">
+                <span>音量 {Math.round(voiceSettings.volume * 100)}%</span>
+                <input type="range" min="0" max="100" step="5" value={Math.round(voiceSettings.volume * 100)} onChange={(e: any) => patchVoiceSettings({ volume: Number((e.target as HTMLInputElement).value) / 100 })} />
+              </label>
+              <div className="ppt-voice-foot">
+                <button className="ppt-btn" disabled={voicePreviewBusy} onClick={previewVoice}>{voicePreviewBusy ? "试听中…" : "▶ 试听"}</button>
+                <span className="ppt-muted">{voiceListMsg || "设置立即生效并记住"}</span>
+                <button className="ppt-btn primary" onClick={closeVoiceSettings}>完成</button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+        <div className="ppt-present-stage" ref={presentStageRef}>
+          <iframe
+            ref={presentFrameRef}
+            title="presentation"
+            sandbox="allow-same-origin"
+            tabIndex={-1}
+            srcDoc={lazy
+              ? (lazyPresentShell || `<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;font:14px sans-serif;color:#8a94a8;background:#0b0d12}</style></head><body>加载第 ${current + 1} 页…</body></html>`)
+              : html + `<style id="__ppt_present__">${PRESENT_CSS}</style>`}
+            onLoad={() => {
+              if (lazyRef.current) fillLazySlot(presentFrameRef.current?.contentDocument, slideIndexRef.current);
+              applyPresent();
+              const win = presentFrameRef.current?.contentWindow;
+              const doc = presentFrameRef.current?.contentDocument;
+              win?.addEventListener("keydown", presentKey);
+              win?.addEventListener("wheel", presentWheel as EventListener, { passive: false });
+              doc?.addEventListener("mousedown", presentFrameMouseDown as EventListener);
+              doc?.addEventListener("touchstart", presentTouchStart as EventListener, { passive: true });
+              doc?.addEventListener("touchmove", presentTouchMove as EventListener, { passive: false });
+              doc?.addEventListener("touchend", presentTouchEnd as EventListener, { passive: false });
+              doc?.addEventListener("touchcancel", presentTouchCancel as EventListener, { passive: true });
+            }}
+          />
+          {presentSubtitle ? <div className="ppt-subtitle">{presentSubtitle}</div> : null}
+          <button className="ppt-nav left" title="上一页" onClick={() => presentNavigateRef.current(presentIndexRef.current - 1)}>‹</button>
+          <button className="ppt-nav right" title="下一页" onClick={() => presentNavigateRef.current(presentIndexRef.current + 1)}>›</button>
+        </div>
+        {showNotes ? <div className="ppt-notes">{presentNotes || "（本页无备注）"}</div> : null}
+      </div>
+    ) : null}
+    </>
+  );
+}

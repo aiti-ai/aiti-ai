@@ -1,0 +1,1039 @@
+/**
+ * aiti-ppt · HTML presentation deck -> PPTX from pi-web.
+ *
+ * Two export modes (delegated to the canonical toolkit at <repo>/skills/ppt-deck):
+ *   - editable (default): dom-to-pptx -> native text boxes, shapes, tables
+ *   - image: Puppeteer screenshots -> one full-slide picture per slide (PptxGenJS)
+ *
+ * The extension is only a UI + process boundary: it writes the uploaded HTML to a
+ * temp dir, spawns `scripts/export.mjs` as a child process (never blocks the host
+ * event loop), and serves the resulting file back for download.
+ *
+ * Toolkit lookup order: AITI_PPT_SKILL_DIR -> <cwd>/skills/ppt-deck ->
+ * ~/.pi/agent/skills/ppt-deck.
+ */
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync, copyFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { agentDir } from "@aiti-ai/ext-shared/paths";
+import { indexDeckFile, readDeckRange, readDeckRegion, resolveSlideVars, patchDeckNarration, patchDeckSlide } from "./deck-index.ts";
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+  status,
+  headers: { "content-type": "application/json", "cache-control": "no-store" },
+});
+
+type SkillLocation = { dir: string; source: string };
+
+/** The published toolkit installed as a dependency (walks up to the shared node_modules). */
+function nodeModuleSkillDir(): string | undefined {
+  try {
+    const req = createRequire(path.join(path.dirname(fileURLToPath(import.meta.url)), "noop.js"));
+    return path.dirname(req.resolve("@aiti-ai/ppt-deck/package.json"));
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveSkillDir(): SkillLocation | null {
+  const candidates: Array<[string | undefined, string]> = [
+    [process.env.AITI_PPT_SKILL_DIR, "env AITI_PPT_SKILL_DIR"],
+    [path.join(process.cwd(), "skills", "ppt-deck"), "cwd/skills/ppt-deck"],
+    [nodeModuleSkillDir(), "node_modules/@aiti-ai/ppt-deck"],
+    [path.join(agentDir(), "skills", "ppt-deck"), "agent skills/ppt-deck"],
+  ];
+  for (const [dir, source] of candidates) {
+    if (dir && existsSync(path.join(dir, "scripts", "export.mjs"))) return { dir, source };
+  }
+  return null;
+}
+
+function depVersion(dir: string, name: string): string | null {
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(dir, "node_modules", name, "package.json"), "utf8")) as { version?: string };
+    return pkg.version ?? "unknown";
+  } catch { /* fall through to node resolution (hoisted deps) */ }
+  try {
+    const req = createRequire(path.join(dir, "noop.js"));
+    const pkgPath = req.resolve(name + "/package.json");
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: string };
+    return pkg.version ?? "unknown";
+  } catch {
+    return null;
+  }
+}
+
+type ExportRun = { code: number | null; stdout: string; stderr: string };
+
+function runScript(skillDir: string, script: string, args: string[], timeoutMs = 240_000): Promise<ExportRun> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(skillDir, "scripts", script), ...args], {
+      cwd: skillDir,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* already gone */ } }, timeoutMs);
+    child.stdout.on("data", (d) => { stdout += String(d); });
+    child.stderr.on("data", (d) => { stderr += String(d); });
+    child.on("error", (e) => { clearTimeout(timer); reject(e); });
+    child.on("close", (code) => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
+  });
+}
+
+/** id -> exported artifact (kept for the current process; pruned after an hour). */
+const artifacts = new Map<string, { file: string; name: string; createdAt: number }>();
+const ARTIFACT_TTL_MS = 60 * 60 * 1000;
+
+/** A PPT project is one visible `*.ppt.html` file in the workspace (Video Studio: marker-file project). */
+function isPptHtml(file: string): boolean {
+  return !!file && path.isAbsolute(file) && /\.ppt\.html$/i.test(file);
+}
+
+/** Short-lived opaque tokens for SSE URLs (a real filesystem path must never enter a URL). */
+const watchTokens = new Map<string, { path: string; createdAt: number }>();
+const WATCH_TOKEN_TTL_MS = 60 * 60 * 1000;
+
+/** Directories skipped while walking a workspace for decks (build/vendor noise). */
+const DECK_SCAN_SKIP_DIRS = new Set(["node_modules", "__pycache__", "target", "vendor", "coverage", "dist", "build", "out"]);
+const DECK_SCAN_MAX_DEPTH = 5; // subdirectory levels below the workspace root
+const DECK_SCAN_MAX_DIRS = 4000; // hard budget so a deep tree cannot stall the API
+
+/** Cache dir for deck indexes (regenerable; lives under the extension's own cache/state dir). */
+function deckIndexDir(ctx: any): string {
+  const base = String(ctx?.cacheDir || ctx?.stateDir || ctx?.configDir || os.tmpdir());
+  return path.join(base, "deck-index");
+}
+
+/** Every *.ppt.html under a workspace (depth-limited), newest first; slide counts come from the streaming index. */
+async function listDecks(dir: string, cacheDir: string): Promise<Array<Record<string, unknown>>> {
+  const out: Array<Record<string, unknown>> = [];
+  let visitedDirs = 0;
+  const walk = async (d: string, depth: number): Promise<void> => {
+    if (depth > DECK_SCAN_MAX_DEPTH || out.length >= 500) return;
+    if (visitedDirs >= DECK_SCAN_MAX_DIRS) return;
+    visitedDirs++;
+    let entries;
+    try { entries = readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (out.length >= 500) return;
+      if (e.name.startsWith(".") || DECK_SCAN_SKIP_DIRS.has(e.name)) continue;
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) { await walk(full, depth + 1); continue; }
+      if (!/\.ppt\.html$/i.test(e.name)) continue;
+      try {
+        const st = statSync(full);
+        const manifest = await indexDeckFile(full, cacheDir);
+        out.push({
+          path: full,
+          name: e.name,
+          dir: d,
+          size: st.size,
+          mtime: st.mtimeMs,
+          slides: manifest.slideCount,
+          narration: !!manifest.narration,
+          audio: manifest.hasAudio,
+        });
+      } catch { /* unreadable file: skip */ }
+    }
+  };
+  await walk(dir, 0);
+  return out.sort((a, b) => Number(b.mtime) - Number(a.mtime));
+}
+
+/** SSE stream that pushes small deck metadata whenever the file changes (fs.watch; no polling). */
+function fileWatchResponse(file: string, cacheDir: string): Response {
+  const encoder = new TextEncoder();
+  let watcher: ReturnType<typeof watch> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const stream = new ReadableStream({
+    start(controller) {
+      const push = async () => {
+        try {
+          const st = statSync(file);
+          let slideCount = 0;
+          try { slideCount = (await indexDeckFile(file, cacheDir)).slideCount; } catch { /* index best-effort */ }
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ ok: true, mtimeMs: st.mtimeMs, bytes: st.size, slideCount })}\n\n`));
+        } catch { /* file temporarily absent during an atomic write */ }
+      };
+      void push();
+      try {
+        // Watch the directory: editors often write a temp file and rename it over the target.
+        watcher = watch(path.dirname(file), (_event, name) => {
+          if (name && name !== path.basename(file)) return;
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(() => { timer = null; void push(); }, 120);
+        });
+      } catch { /* watch unsupported: the client keeps the manual reload button */ }
+    },
+    cancel() {
+      watcher?.close();
+      if (timer) clearTimeout(timer);
+    },
+  });
+  return new Response(stream, {
+    headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", connection: "keep-alive" },
+  });
+}
+const ID_RE = /^aiti-ppt-[A-Za-z0-9]{6,24}$/;
+
+function pruneArtifacts() {
+  const now = Date.now();
+  for (const [id, a] of artifacts) if (now - a.createdAt > ARTIFACT_TTL_MS) artifacts.delete(id);
+}
+
+/** Parse the JSON summary printed by the toolkit scripts (compact or pretty). */
+function parseSummary(stdout: string): unknown {
+  const raw = stdout.trim();
+  const start = raw.indexOf("{");
+  try { return JSON.parse(raw); } catch {
+    try { return start >= 0 ? JSON.parse(raw.slice(start)) : null; } catch { return null; }
+  }
+}
+
+/** Local origin + basePath of this pi-web instance (for self-requests to other extensions). */
+function apiBase(req: Request): string {
+  const u = new URL(req.url, "http://127.0.0.1:3001");
+  const origin = "http://127.0.0.1:" + u.port;
+  // Next strips basePath from req.url inside route handlers, so prefer the env value.
+  const fromPath = u.pathname.match(/^(\/[^/]+)?\/api\/extensions\//)?.[1] || "";
+  const envBase = (process.env.PI_WEB_BASE_PATH || "").replace(/\/$/, "");
+  return origin + (envBase || fromPath);
+}
+
+const DECK_DATA_URL_RE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g;
+const DECK_ASSET_SPLIT_MIN = 250_000;
+interface DeckAsset { id: string; hash: string; bytes: number; slide: number }
+/** Replace large inline data URLs with `__PPT_ASSET_<hash>__` tokens (fetched on demand). */
+function splitLargeAssets(html: string, slideIndex: number, assets: DeckAsset[]): string {
+  return html.replace(DECK_DATA_URL_RE, (url) => {
+    if (url.length < DECK_ASSET_SPLIT_MIN) return url;
+    const hash = createHash("sha1").update(url).digest("hex").slice(0, 16);
+    if (!assets.some((a) => a.hash === hash)) {
+      assets.push({ id: `a${assets.length}`, hash, bytes: url.length, slide: slideIndex });
+    }
+    return `__PPT_ASSET_${hash}__`;
+  });
+}
+
+const AUDIO_MIME: Record<string, string> = {
+  ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".webm": "audio/webm",
+};
+
+/** Absolute audio file referenced by a deck (confined to the deck dir, audio extension only). */
+function audioFileOf(deckPath: string, rel: string): string | null {
+  if (!isPptHtml(deckPath) || !rel) return null;
+  const dir = path.dirname(deckPath);
+  const abs = path.resolve(dir, rel);
+  if (!abs.startsWith(dir + path.sep)) return null;
+  if (!AUDIO_MIME[path.extname(abs).toLowerCase()]) return null;
+  return abs;
+}
+
+export default {
+  id: "aiti-ppt",
+  name: "PPT 导出（HTML → PPTX）",
+  icon: "icon.svg",
+  client: "dist/aiti-ppt.mjs",
+
+  ai: {
+    manage: true,
+    intro: "帮用户把 HTML 演示（.slide 区块）导出成 PPTX（可编辑版或高保真图片版），也能把现有 PPTX 导入成可编辑 HTML 再导出；还能从一句话起草一份演示 HTML（aiti-ppt）",
+    skills: "skills",
+  },
+
+  ui: {
+    toolbar: [
+      { id: "aiti-ppt-open", label: "i18n:ppt.open.label", title: "i18n:ppt.open.title", icon: "icons/monitor.svg", feature: "behavior.showToolbar" },
+    ],
+    pages: [{ id: "aiti-ppt-panel", label: "i18n:it.aiti-ppt-panel.label" }],
+    fileViewer: [{ id: "aiti-ppt-deck", label: "PPT" }],
+    i18n: {
+      "zh-CN": {
+        "ppt.open.label": "PPT",
+        "ppt.open.title": "HTML 演示 → PPTX",
+        "it.aiti-ppt-panel.label": "PPT 导出",
+        "ext.displayName": "PPT 导出",
+        "feat.behavior.showToolbar": "顶部工具条显示「PPT」按钮",
+        "feat.behavior.showToolbar.desc": "默认隐藏：面板从扩展管理器「打开」进入；打开后顶部工具条常显按钮",
+      },
+      en: {
+        "ppt.open.label": "PPT",
+        "ppt.open.title": "HTML deck → PPTX",
+        "it.aiti-ppt-panel.label": "PPT Export",
+        "ext.displayName": "PPT Export",
+        "feat.behavior.showToolbar": "Show the \"PPT\" toolbar button",
+        "feat.behavior.showToolbar.desc": "Hidden by default: open the panel from the extension manager; a persistent toolbar button appears once opened",
+      },
+    },
+  },
+
+  features: [
+    { id: "behavior.showToolbar", label: "顶部工具条显示「PPT」按钮", group: "UI", description: "默认隐藏：面板从扩展管理器「打开」进入；打开后顶部工具条常显按钮", default: false },
+  ],
+
+  server: {
+    async api(req, ctx) {
+      const p = ctx.path || [];
+      if (req.method === "OPTIONS") return new Response(null, { status: 204 });
+
+      // GET /status -> toolkit location + dependency versions
+      if (p[0] === "status" && p.length === 1) {
+        const skill = resolveSkillDir();
+        return json({
+          ok: true,
+          skill,
+          versions: skill ? { domToPptx: depVersion(skill.dir, "dom-to-pptx"), pptxgenjs: depVersion(skill.dir, "pptxgenjs"), puppeteer: depVersion(skill.dir, "puppeteer") } : null,
+          node: process.version,
+          cwd: process.cwd(),
+        });
+      }
+
+      // GET /demo -> the bundled sample deck
+      if (p[0] === "demo" && p.length === 1) {
+        const skill = resolveSkillDir();
+        const file = skill ? path.join(skill.dir, "demo", "slides.html") : "";
+        if (!file || !existsSync(file)) return json({ ok: false, error: "demo deck not found" }, 404);
+        return json({ ok: true, html: readFileSync(file, "utf8") });
+      }
+
+      // POST /export { html, mode?, selector?, width?, height?, template?: { name, base64 }, baseLayout?, lang? }
+      if (p[0] === "export" && p.length === 1 && req.method === "POST") {
+        const lenHeader = Number(req.headers.get("content-length") || 0);
+        if (lenHeader > 40 * 1024 * 1024) return json({ ok: false, error: "request too large (40MB limit)" }, 413);
+        const body = (await req.json().catch(() => null)) as null | {
+          html?: unknown; mode?: unknown; selector?: unknown; width?: unknown; height?: unknown; deckPath?: unknown;
+          template?: { name?: unknown; base64?: unknown }; baseLayout?: unknown; lang?: unknown;
+        };
+        const html = typeof body?.html === "string" ? body.html : "";
+        const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
+        // Lazy decks export directly from their project file: no HTML round-trips through JSON.
+        const useDeckPath = !html.trim() && isPptHtml(deckPath) && existsSync(deckPath);
+        if (!html.trim() && !useDeckPath) return json({ ok: false, error: "html or deckPath is required" }, 400);
+        const mode = body?.mode === "image" ? "image" : "editable";
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found (set AITI_PPT_SKILL_DIR or install skills/ppt-deck)" }, 503);
+        if (!depVersion(skill.dir, "dom-to-pptx")) return json({ ok: false, error: `dependencies missing in ${skill.dir}; run npm install there` }, 503);
+
+        pruneArtifacts();
+        const workDir = mkdtempSync(path.join(os.tmpdir(), "aiti-ppt-"));
+        const htmlPath = useDeckPath ? deckPath : path.join(workDir, "deck.html");
+        const outPath = path.join(workDir, "deck.pptx");
+        if (!useDeckPath) writeFileSync(htmlPath, html);
+        const args = [htmlPath, "-o", outPath, "--json"];
+        if (mode === "image") args.push("--image");
+        if (typeof body?.selector === "string" && body.selector.trim()) args.push("--selector", body.selector.trim());
+        if (body?.width != null) args.push("--width", String(body.width));
+        if (body?.height != null) args.push("--height", String(body.height));
+        if (typeof body?.lang === "string" && body.lang.trim()) args.push("--lang", body.lang.trim());
+        if (body?.template && typeof body.template.base64 === "string" && body.template.base64) {
+          const buf = Buffer.from(body.template.base64, "base64");
+          if (!buf.length || buf.length > 30 * 1024 * 1024) return json({ ok: false, error: "template must be a non-empty .pptx under 30MB" }, 400);
+          const tplPath = path.join(workDir, "template.pptx");
+          writeFileSync(tplPath, buf);
+          args.push("--template", tplPath);
+          if (typeof body.baseLayout === "string" && body.baseLayout.trim()) args.push("--base-layout", body.baseLayout.trim());
+        }
+
+        let run: ExportRun;
+        try {
+          run = await runScript(skill.dir, "export.mjs", args);
+        } catch (e) {
+          return json({ ok: false, error: "failed to start export: " + ((e as Error)?.message || e) }, 500);
+        }
+        const summary = parseSummary(run.stdout);
+        if (run.code !== 0) {
+          return json({ ok: false, error: (run.stderr || run.stdout || `export exited ${run.code}`).slice(-4000), summary }, 500);
+        }
+        const id = path.basename(workDir);
+        const name = `deck-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}.pptx`;
+        artifacts.set(id, { file: outPath, name, createdAt: Date.now() });
+        // Keep a project copy next to the deck so the AI (and the user) can open it later.
+        let savedPath: string | null = null;
+        if (isPptHtml(deckPath) && existsSync(path.dirname(deckPath))) {
+          savedPath = deckPath.replace(/\.ppt\.html$/i, ".pptx");
+          try { copyFileSync(outPath, savedPath); } catch { savedPath = null; }
+        }
+        return json({ ok: true, id, name, size: statSync(outPath).size, summary, skill: skill.source, savedPath });
+      }
+
+      // POST /source { deckPath, name?, base64 } -> keep the original PPTX next to the imported deck
+      if (p[0] === "source" && p.length === 1 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; name?: unknown; base64?: unknown };
+        const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
+        if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
+        const buf = typeof body?.base64 === "string" ? Buffer.from(body.base64, "base64") : Buffer.alloc(0);
+        if (!buf.length) return json({ ok: false, error: "base64 PPTX is required" }, 400);
+        if (buf.length > 40 * 1024 * 1024) return json({ ok: false, error: "PPTX must be under 40MB" }, 400);
+        const target = deckPath.replace(/\.ppt\.html$/i, ".source.pptx");
+        writeFileSync(target, buf);
+        return json({ ok: true, path: target });
+      }
+
+      // POST /import { base64, name?, cwd? } -> PPTX -> editable HTML deck file (returns path + manifest)
+      if (p[0] === "import" && p.length === 1 && req.method === "POST") {
+        const lenHeader = Number(req.headers.get("content-length") || 0);
+        if (lenHeader > 60 * 1024 * 1024) return json({ ok: false, error: "request too large (60MB limit)" }, 413);
+        const body = (await req.json().catch(() => null)) as null | { base64?: unknown; name?: unknown; cwd?: unknown; returnHtml?: unknown };
+        const base64 = typeof body?.base64 === "string" ? body.base64 : "";
+        const buf = base64 ? Buffer.from(base64, "base64") : Buffer.alloc(0);
+        if (!buf.length) return json({ ok: false, error: "base64 PPTX is required" }, 400);
+        if (buf.length > 40 * 1024 * 1024) return json({ ok: false, error: "PPTX must be under 40MB" }, 400);
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found (set AITI_PPT_SKILL_DIR or install skills/ppt-deck)" }, 503);
+        const workDir = mkdtempSync(path.join(os.tmpdir(), "aiti-ppt-import-"));
+        const pptxPath = path.join(workDir, "source.pptx");
+        writeFileSync(pptxPath, buf);
+        const rawName = typeof body?.name === "string" && body.name ? body.name : "deck.pptx";
+        const bare = rawName.replace(/\.pptx$/i, "").replace(/\.ppt\.html$/i, "").replace(/\.html?$/i, "");
+        const stem = bare.replace(/[^\w.\u4e00-\u9fff-]+/g, "-").replace(/^-+|-+$/g, "") || "deck";
+        const cwd = typeof body?.cwd === "string" ? body.cwd : "";
+        let cwdOk = false;
+        if (cwd && path.isAbsolute(cwd)) { try { cwdOk = statSync(cwd).isDirectory(); } catch { cwdOk = false; } }
+        let target: string;
+        if (cwdOk) {
+          target = path.join(cwd, stem + ".ppt.html");
+          if (existsSync(target)) target = path.join(cwd, `${stem}-${Date.now()}.ppt.html`);
+        } else {
+          const dir = path.join(deckIndexDir(ctx), "..", "imports");
+          mkdirSync(dir, { recursive: true });
+          target = path.join(dir, `${stem}-${randomUUID().slice(0, 8)}.ppt.html`);
+        }
+        let run: ExportRun;
+        try {
+          run = await runScript(skill.dir, "import.mjs", [pptxPath, "-o", target, "--json"]);
+        } catch (e) {
+          return json({ ok: false, error: "failed to start import: " + ((e as Error)?.message || e) }, 500);
+        }
+        const summary = parseSummary(run.stdout);
+        try { rmSync(workDir, { recursive: true, force: true }); } catch { /* ignore */ }
+        if (run.code !== 0) {
+          return json({ ok: false, error: (run.stderr || run.stdout || `import exited ${run.code}`).slice(-4000) }, 500);
+        }
+        const manifest = await indexDeckFile(target, deckIndexDir(ctx));
+        const out: Record<string, unknown> = {
+          ok: true, path: target, name: rawName, summary,
+          manifest: {
+            path: manifest.path, bytes: manifest.bytes, mtimeMs: manifest.mtimeMs, slideCount: manifest.slideCount,
+            notes: manifest.slides.map((s) => s.notes || ""), textBriefs: manifest.slides.map((s) => s.text || ""),
+            narration: manifest.narration || null,
+          },
+        };
+        if (body?.returnHtml === true) out.html = readFileSync(target, "utf8");
+        return json(out);
+      }
+
+      // GET /download/<id>
+      if (p[0] === "download" && p.length === 2 && req.method === "GET") {
+        const id = String(p[1]);
+        if (!ID_RE.test(id)) return json({ ok: false, error: "bad id" }, 400);
+        const artifact = artifacts.get(id);
+        if (!artifact || !existsSync(artifact.file)) return json({ ok: false, error: "artifact expired or missing; export again" }, 404);
+        const buf = readFileSync(artifact.file);
+        return new Response(new Uint8Array(buf), {
+          headers: {
+            "content-type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "content-disposition": `attachment; filename="${artifact.name}"`,
+            "cache-control": "no-store",
+          },
+        });
+      }
+
+      // ---- deck project: one visible *.ppt.html file per project (no hidden directories) ----
+
+      // POST /deck { html, cwd, name? } -> create <cwd>/<name>.ppt.html and return its path
+      if (p[0] === "deck" && p.length === 1 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { html?: unknown; cwd?: unknown; name?: unknown };
+        const html = typeof body?.html === "string" ? body.html : "";
+        const cwd = typeof body?.cwd === "string" ? body.cwd : "";
+        if (!html.trim() || !cwd || !path.isAbsolute(cwd)) return json({ ok: false, error: "html and an absolute cwd are required" }, 400);
+        try { if (!statSync(cwd).isDirectory()) return json({ ok: false, error: "cwd is not a directory" }, 400); } catch { return json({ ok: false, error: "cwd does not exist" }, 400); }
+        const raw = typeof body?.name === "string" ? body.name : "";
+        // Accept "deck", "deck.html" or "deck.ppt.html" and always land on *.ppt.html.
+        const bare = raw.replace(/\.ppt\.html$/i, "").replace(/\.html?$/i, "");
+        const stem = bare.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || `deck-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}`;
+        let file = path.join(cwd, stem + ".ppt.html");
+        if (existsSync(file)) file = path.join(cwd, `${stem}-${Date.now()}.ppt.html`);
+        writeFileSync(file, html);
+        return json({ ok: true, path: file });
+      }
+
+      // POST /deck/read { path } -> read a project file (path in the body, never in the URL)
+      if (p[0] === "deck" && p[1] === "read" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { path?: unknown };
+        const file = typeof body?.path === "string" ? body.path : "";
+        if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
+        if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
+        return json({ ok: true, path: file, html: readFileSync(file, "utf8"), mtime: statSync(file).mtimeMs });
+      }
+
+      // POST /deck/manifest { path } -> lightweight metadata (no HTML payload)
+      if (p[0] === "deck" && p[1] === "manifest" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { path?: unknown };
+        const file = typeof body?.path === "string" ? body.path : "";
+        if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
+        if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
+        const m = await indexDeckFile(file, deckIndexDir(ctx));
+        return json({
+          ok: true,
+          path: m.path,
+          bytes: m.bytes,
+          mtimeMs: m.mtimeMs,
+          slideCount: m.slideCount,
+          notes: m.slides.map((s) => s.notes || ""),
+          textBriefs: m.slides.map((s) => s.text || ""),
+          narration: m.narration || null,
+          hasVars: m.hasVars,
+          indexMs: m.indexMs,
+        });
+      }
+
+      // POST /deck/slides { path, from?, count?, indices?, lite?, withChrome? } -> slide HTML chunks (byte ranges only)
+      if (p[0] === "deck" && p[1] === "slides" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { path?: unknown; from?: unknown; count?: unknown; withChrome?: unknown; lite?: unknown; indices?: unknown };
+        const file = typeof body?.path === "string" ? body.path : "";
+        if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
+        if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
+        const m = await indexDeckFile(file, deckIndexDir(ctx));
+        const lite = body?.lite === true;
+        const varsCache = new Map<string, string>();
+        const assets: DeckAsset[] = [];
+        let idxs: number[];
+        if (Array.isArray(body?.indices)) {
+          idxs = [...new Set(body.indices.map((v) => Number(v)).filter((v) => Number.isInteger(v) && v >= 0 && v < m.slideCount))].sort((a, b) => a - b).slice(0, 64);
+        } else {
+          const fromRaw = Number.isFinite(Number(body?.from)) ? Math.floor(Number(body?.from)) : 0;
+          const countRaw = Number.isFinite(Number(body?.count)) ? Math.floor(Number(body?.count)) : 3;
+          const from = Math.max(0, Math.min(m.slideCount, fromRaw));
+          const count = Math.max(1, Math.min(8, countRaw));
+          idxs = Array.from({ length: Math.max(0, Math.min(count, m.slideCount - from)) }, (_, k) => from + k);
+        }
+        const slides: Array<{ i: number; html: string; notes: string }> = [];
+        for (const i of idxs) {
+          const sp = m.slides[i];
+          let html = readDeckRange(file, sp.start, sp.end).toString("utf8");
+          if (lite) {
+            html = html.replace(DECK_DATA_URL_RE, "");
+          } else {
+            html = resolveSlideVars(html, m, varsCache);
+            html = splitLargeAssets(html, i, assets);
+          }
+          slides.push({ i, html, notes: sp.notes || "" });
+        }
+        const withChrome = body?.withChrome !== false && !lite && !Array.isArray(body?.indices);
+        const prefix = withChrome ? readDeckRegion(file, 0, m.prefixEnd, m.varSpans).toString("utf8") : undefined;
+        const suffix = withChrome ? readDeckRegion(file, m.suffixStart, m.bytes, m.varSpans).toString("utf8") : undefined;
+        return json({
+          ok: true, path: file, bytes: m.bytes, mtimeMs: m.mtimeMs, slideCount: m.slideCount,
+          slides, ...(assets.length ? { assets } : {}),
+          ...(withChrome ? { prefix, suffix } : {}),
+        });
+      }
+
+      // POST /deck/slide-raw { path, index } -> raw slide HTML (with var() refs intact)
+      if (p[0] === "deck" && p[1] === "slide-raw" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { path?: unknown; index?: unknown };
+        const file = typeof body?.path === "string" ? body.path : "";
+        if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
+        if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
+        const m = await indexDeckFile(file, deckIndexDir(ctx));
+        const idx = Number(body?.index);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= m.slideCount) return json({ ok: false, error: "slide index out of range" }, 400);
+        const sp = m.slides[idx];
+        return json({ ok: true, index: idx, html: readDeckRange(file, sp.start, sp.end).toString("utf8"), slideCount: m.slideCount, mtimeMs: m.mtimeMs });
+      }
+
+      // POST /deck/slide { path, index, html } -> replace one slide's byte span (streamed, atomic)
+      if (p[0] === "deck" && p[1] === "slide" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { path?: unknown; index?: unknown; html?: unknown };
+        const file = typeof body?.path === "string" ? body.path : "";
+        if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
+        if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
+        const idx = Number(body?.index);
+        const html = typeof body?.html === "string" ? body.html : "";
+        if (!html.trim()) return json({ ok: false, error: "html is required" }, 400);
+        const idxDir = deckIndexDir(ctx);
+        const m = await indexDeckFile(file, idxDir);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= m.slideCount) return json({ ok: false, error: "slide index out of range" }, 400);
+        patchDeckSlide(file, m, idx, html);
+        const m2 = await indexDeckFile(file, idxDir);
+        return json({ ok: true, path: file, index: idx, mtimeMs: m2.mtimeMs, bytes: m2.bytes, slideCount: m2.slideCount });
+      }
+
+      // POST /deck/asset { path, index, hash } -> one split inline data URL for a slide (on demand)
+      if (p[0] === "deck" && p[1] === "asset" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { path?: unknown; index?: unknown; hash?: unknown };
+        const file = typeof body?.path === "string" ? body.path : "";
+        if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
+        if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
+        const idx = Number(body?.index);
+        const hash = typeof body?.hash === "string" && /^[0-9a-f]{16}$/.test(body.hash) ? body.hash : "";
+        if (!hash) return json({ ok: false, error: "hash is required" }, 400);
+        const m = await indexDeckFile(file, deckIndexDir(ctx));
+        if (!Number.isInteger(idx) || idx < 0 || idx >= m.slideCount) return json({ ok: false, error: "slide index out of range" }, 400);
+        const sp = m.slides[idx];
+        const html = resolveSlideVars(readDeckRange(file, sp.start, sp.end).toString("utf8"), m, new Map());
+        let found: string | null = null;
+        for (const u of html.match(DECK_DATA_URL_RE) || []) {
+          if (u.length < DECK_ASSET_SPLIT_MIN) continue;
+          if (createHash("sha1").update(u).digest("hex").slice(0, 16) === hash) { found = u; break; }
+        }
+        if (!found) return json({ ok: false, error: "asset not found" }, 404);
+        return json({ ok: true, hash, dataUrl: found });
+      }
+
+      // POST /deck/narration { path, narration } -> patch only the narration JSON block
+      if (p[0] === "deck" && p[1] === "narration" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { path?: unknown; narration?: unknown };
+        const file = typeof body?.path === "string" ? body.path : "";
+        if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
+        if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
+        if (!body?.narration || typeof body.narration !== "object") return json({ ok: false, error: "narration object is required" }, 400);
+        const idxDir = deckIndexDir(ctx);
+        const m = await indexDeckFile(file, idxDir);
+        patchDeckNarration(file, m, body.narration);
+        const m2 = await indexDeckFile(file, idxDir);
+        return json({ ok: true, path: file, mtimeMs: m2.mtimeMs, narration: m2.narration || null });
+      }
+
+      // PUT /deck { path, html } -> save a project file
+      if (p[0] === "deck" && p.length === 1 && req.method === "PUT") {
+        const body = (await req.json().catch(() => null)) as null | { path?: unknown; html?: unknown };
+        const file = typeof body?.path === "string" ? body.path : "";
+        const html = typeof body?.html === "string" ? body.html : "";
+        if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
+        if (!html.trim()) return json({ ok: false, error: "html is required" }, 400);
+        writeFileSync(file, html);
+        return json({ ok: true, path: file, mtime: statSync(file).mtimeMs });
+      }
+
+      // POST /deck/watch-token { path } -> opaque token for the SSE URL
+      if (p[0] === "deck" && p[1] === "watch-token" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { path?: unknown };
+        const file = typeof body?.path === "string" ? body.path : "";
+        if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
+        if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
+        const token = randomUUID();
+        watchTokens.set(token, { path: file, createdAt: Date.now() });
+        for (const [k, v] of watchTokens) if (Date.now() - v.createdAt > WATCH_TOKEN_TTL_MS) watchTokens.delete(k);
+        return json({ ok: true, token });
+      }
+
+      // GET /deck/events?token=... -> SSE: push the deck whenever the file changes (fs.watch)
+      if (p[0] === "deck" && p[1] === "events" && p.length === 2 && req.method === "GET") {
+        const entry = watchTokens.get(String(ctx.searchParams.get("token") || ""));
+        if (!entry || !existsSync(entry.path)) return json({ ok: false, error: "watch token expired" }, 404);
+        return fileWatchResponse(entry.path, deckIndexDir(ctx));
+      }
+
+      // ---- narration media + rendering helpers ----
+
+      // GET /voices -> available TTS voices for the narration settings popup
+      if (p[0] === "voices" && p.length === 1 && req.method === "GET") {
+        const tts = ctx.services?.get?.("aiti-ai-speek.tts") as any;
+        if (!tts) return json({ ok: false, error: "aiti-ai-speek.tts is not available" }, 503);
+        try {
+          if (typeof tts.edgeVoices === "function") {
+            const r = await tts.edgeVoices();
+            const list = (Array.isArray(r?.voices) ? r.voices : [])
+              .map((v: any) => ({ id: String(v?.id || ""), label: String(v?.label || v?.id || ""), sample: v?.sample ? String(v.sample) : "" }))
+              .filter((v: any) => v.id);
+            return json({ ok: true, engine: "edge", voices: list });
+          }
+          if (typeof tts.voices === "function") {
+            const r = await tts.voices();
+            const list = (Array.isArray(r?.voices) ? r.voices : [])
+              .map((v: any) => ({ id: String(v?.id || ""), label: String(v?.label || v?.id || "") }))
+              .filter((v: any) => v.id);
+            return json({ ok: true, engine: "local", voices: list });
+          }
+        } catch (e) {
+          return json({ ok: false, error: "voices probe failed: " + ((e as Error)?.message || e) }, 502);
+        }
+        return json({ ok: true, voices: [] });
+      }
+
+      // POST /tts { text, engine? ("auto"|"edge"|"local"), voice?, localVoice?, provider?, rate? }
+      // -> audio bytes; x-tts-engine reports which backend actually produced it.
+      if (p[0] === "tts" && p.length === 1 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | {
+          text?: unknown; engine?: unknown; voice?: unknown; localVoice?: unknown; provider?: unknown; rate?: unknown;
+        };
+        const text = typeof body?.text === "string" ? body.text.trim() : "";
+        if (!text) return json({ ok: false, error: "text is required" }, 400);
+        const tts = ctx.services?.get?.("aiti-ai-speek.tts") as any;
+        if (!tts) return json({ ok: false, error: "aiti-ai-speek.tts is not available" }, 503);
+        const engineReq: "auto" | "edge" | "local" = body?.engine === "edge" || body?.engine === "local" ? body.engine : "auto";
+        const edgeVoice = typeof body?.voice === "string" && body.voice.trim() ? body.voice.trim() : undefined;
+        const localVoice = typeof body?.localVoice === "string" && body.localVoice.trim() ? body.localVoice.trim() : undefined;
+        const provider = typeof body?.provider === "string" && body.provider.trim() ? body.provider.trim() : undefined;
+        const rate = typeof body?.rate === "string" && /^[-+]?\d+(?:\.\d+)?%$/.test(body.rate.trim()) ? body.rate.trim() : undefined;
+        let cached: { buffer: Buffer; ext: string; contentType: string } | null = null;
+        let actualEngine = "";
+        let lastErr = "";
+        const tryEdge = async () => {
+          if (typeof tts.synthesizeEdge !== "function") throw new Error("edge-tts 不可用");
+          const r = await tts.synthesizeEdge({ text, ...(edgeVoice ? { voice: edgeVoice } : {}), ...(rate ? { rate } : {}) });
+          if (r?.ok && r.key) {
+            const hit = await tts.readCached(r.key);
+            if (hit?.buffer?.length) { cached = hit; actualEngine = "edge"; return; }
+          }
+          throw new Error(r?.error || "edge-tts produced no audio");
+        };
+        const tryLocal = async () => {
+          if (typeof tts.synthesize !== "function") throw new Error("本地 TTS 不可用");
+          if (typeof tts.ensure === "function") {
+            const st = await tts.ensure({ ...(provider ? { provider } : {}) });
+            if (st && st.running === false) {
+              const phase = st.prepare?.phase || st.status || (st.starting ? "starting" : "stopped");
+              throw new Error(`本地 TTS 未就绪（${st.error || phase}）`);
+            }
+          }
+          const r = await tts.synthesize({ texts: [text], ...(localVoice ? { voice: localVoice } : {}), ...(provider ? { model: provider } : {}) });
+          const key = r?.items?.[0]?.key || r?.keys?.[0];
+          if (key) {
+            const hit = await tts.readCached(key);
+            if (hit?.buffer?.length) { cached = hit; actualEngine = "local"; return; }
+          }
+          throw new Error(r?.error || r?.items?.[0]?.error || "本地 TTS produced no audio");
+        };
+        try {
+          if (engineReq === "edge") await tryEdge();
+          else if (engineReq === "local") await tryLocal();
+          else {
+            try { await tryEdge(); } catch (e) { lastErr = String((e as Error)?.message || e); }
+            if (!cached) {
+              try { await tryLocal(); } catch (e) { lastErr = [lastErr, String((e as Error)?.message || e)].filter(Boolean).join(" / "); }
+            }
+          }
+        } catch (e) {
+          lastErr = String((e as Error)?.message || e);
+        }
+        if (!cached) return json({ ok: false, error: "TTS failed: " + (lastErr || "no audio") }, 502);
+        return new Response(new Uint8Array(cached.buffer), {
+          headers: {
+            "content-type": cached.contentType || "audio/mpeg",
+            "cache-control": "no-store",
+            "x-tts-engine": actualEngine || engineReq,
+          },
+        });
+      }
+
+      // POST /narration/ai { slides:[{index,current,title,paragraphs,bullets,tables,notes}] }
+      // -> AI-rewritten spoken narration (tables summarized, not read cell by cell)
+      if (p[0] === "narration" && p[1] === "ai" && p.length === 2 && req.method === "POST") {
+        const invoke = (ctx as any).invokeAI;
+        if (typeof invoke !== "function") return json({ ok: false, error: "host AI 通道不可用（invokeAI 未提供）" }, 503);
+        const body = (await req.json().catch(() => null)) as null | { slides?: unknown };
+        const rawSlides = Array.isArray(body?.slides) ? (body!.slides as any[]).slice(0, 40) : [];
+        if (!rawSlides.length) return json({ ok: false, error: "slides is required" }, 400);
+        const clip = (v: unknown, n: number) => String(v ?? "").slice(0, n);
+        const slides = rawSlides.map((s: any, i: number) => ({
+          index: Number.isFinite(Number(s?.index)) ? Number(s.index) : i + 1,
+          current: clip(s?.current, 2000),
+          title: clip(s?.title, 400),
+          paragraphs: (Array.isArray(s?.paragraphs) ? s.paragraphs : []).slice(0, 20).map((x: unknown) => clip(x, 600)),
+          bullets: (Array.isArray(s?.bullets) ? s.bullets : []).slice(0, 30).map((x: unknown) => clip(x, 600)),
+          tables: (Array.isArray(s?.tables) ? s.tables : []).slice(0, 5).map((t: any) =>
+            (Array.isArray(t) ? t : []).slice(0, 15).map((row: any) =>
+              (Array.isArray(row) ? row : []).slice(0, 12).map((c: unknown) => clip(c, 240)))),
+          notes: clip(s?.notes, 1200),
+        }));
+        const system = [
+          "你是演示文稿的演说词编辑，把每页的页面内容（标题、段落、要点、表格、演讲者备注）改写成可直接朗读的演讲解说词。",
+          "要求：",
+          "1. 语言与原页面/原解说词一致（中文页面用中文，英文页面用英文）。",
+          "2. 口语化、自然、像真人在演讲；每页 1–3 句，约 40–180 字（英文按 20–90 words），按信息量调整。",
+          "3. 遇到表格时不要逐格朗读或罗列单元格，要用一句顺畅的话归纳表格表达的结论、趋势或对比（例如“对比下来，A 更…，B 更…”）。",
+          "4. 保留关键数字、专有名词和页面里的事实，不要编造未出现的信息。",
+          "5. current 非空时视为用户原稿：保留原意和关键信息，润色、顺句、去除机械感；current 为空时依据 title/paragraphs/bullets/tables/notes 起草。",
+          "6. 不要输出标题、页码、编号、Markdown、列表或任何解释；只返回严格 JSON。",
+          '返回格式：{"slides":[{"index":1,"text":"..."}]}；index 必须与输入 slides[].index 一致，且每个输入页恰好返回一条。',
+        ].join("\n");
+        const parseAiNarration = (rawText: string) => {
+          const raw = String(rawText || "").trim();
+          const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
+          let parsed: any = null;
+          try { parsed = JSON.parse(cleaned); } catch {
+            const m = cleaned.match(/\{[\s\S]*\}/);
+            if (m) { try { parsed = JSON.parse(m[0]); } catch { /* fall through */ } }
+          }
+          const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.slides) ? parsed.slides : [];
+          return list
+            .map((it: any) => ({ index: Number(it?.index), text: typeof it?.text === "string" ? it.text.trim() : "" }))
+            .filter((it: any) => Number.isFinite(it.index) && it.index > 0 && it.text);
+        };
+        // The core invokeAI default can pick a plan-scoped model that cannot serve
+        // one-shot completions; use the host model picker's default + ok models as retry candidates.
+        let candidates: Array<{ provider?: string; modelId?: string }> = [];
+        try {
+          const mr = await fetch(apiBase(req) + "/api/models", {
+            method: "POST", headers: { "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(5000),
+          });
+          const md: any = await mr.json().catch(() => null);
+          const addCand = (provider: unknown, modelId: unknown) => {
+            if (typeof provider !== "string" || !provider || typeof modelId !== "string" || !modelId) return;
+            if (/combo/i.test(provider)) return;
+            if (candidates.some((c) => c.provider === provider && c.modelId === modelId)) return;
+            candidates.push({ provider, modelId });
+          };
+          if (md?.defaultModel) addCand(md.defaultModel.provider, md.defaultModel.modelId);
+          for (const m of Array.isArray(md?.modelList) ? md.modelList : []) {
+            if (candidates.length >= 8) break;
+            if (m?.avail !== "ok") continue;
+            addCand(m.provider, m.id);
+          }
+        } catch { /* fall back to invokeAI default */ }
+        if (!candidates.length) candidates = [{}];
+        let chosen: { r: any; out: any[] } | null = null;
+        let lastErr = "";
+        for (const cand of candidates.slice(0, 5)) {
+          let timer: any = null;
+          try {
+            const r: any = await Promise.race([
+              Promise.resolve().then(() => invoke({
+                ...(cand.provider ? { provider: cand.provider, modelId: cand.modelId } : {}),
+                system,
+                messages: [{ role: "user", content: JSON.stringify({ slides }, null, 2) }],
+                maxTokens: Math.min(4000, 400 + slides.length * 300),
+                temperature: 0.6,
+                reasoning: "off",
+                caller: "aiti-ppt/narration-ai",
+              })),
+              new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error("AI 请求超时（30s）")), 30_000);
+              }),
+            ]);
+            const raw = String(r?.text || "").trim();
+            const out = parseAiNarration(raw);
+            if (out.length) { chosen = { r, out }; break; }
+            lastErr = raw ? "AI 返回格式无法解析：" + raw.slice(0, 160) : `模型 ${cand.provider || "default"}/${cand.modelId || ""} 返回空内容`;
+          } catch (e) {
+            lastErr = (e as Error)?.message || String(e);
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
+        }
+        if (!chosen) return json({ ok: false, error: "AI 优化失败：" + (lastErr || "没有可用模型") }, 502);
+        return json({ ok: true, slides: chosen.out, provider: chosen.r?.provider || null, model: chosen.r?.model || null });
+      }
+
+      // POST /assets { deckPath, name, mime, base64 } -> save narration audio next to the deck
+      if (p[0] === "audio" && p.length === 1 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; name?: unknown; mime?: unknown; base64?: unknown };
+        const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
+        if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
+        const buf = typeof body?.base64 === "string" ? Buffer.from(body.base64, "base64") : Buffer.alloc(0);
+        if (!buf.length) return json({ ok: false, error: "base64 audio is required" }, 400);
+        if (buf.length > 25 * 1024 * 1024) return json({ ok: false, error: "audio must be under 25MB" }, 400);
+        const mime = typeof body?.mime === "string" ? body.mime : "";
+        const byMime = Object.entries(AUDIO_MIME).find(([, m]) => m === mime)?.[0];
+        const ext = (path.extname(String(body?.name || "")) || byMime || ".mp3").toLowerCase();
+        if (!AUDIO_MIME[ext]) return json({ ok: false, error: `unsupported audio type ${ext}` }, 400);
+        const stem = path.basename(deckPath).replace(/\.ppt\.html$/i, "");
+        const dir = path.join(path.dirname(deckPath), stem + ".ppt.assets");
+        mkdirSync(dir, { recursive: true });
+        const file = path.join(dir, `narration-${Date.now()}${ext}`);
+        writeFileSync(file, buf);
+        return json({ ok: true, rel: path.relative(path.dirname(deckPath), file) });
+      }
+
+      // POST /assets/read { deckPath, rel } -> audio bytes for playback
+      if (p[0] === "audio" && p[1] === "read" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; rel?: unknown };
+        const file = audioFileOf(String(body?.deckPath || ""), String(body?.rel || ""));
+        if (!file || !existsSync(file)) return json({ ok: false, error: "audio not found" }, 404);
+        const ext = path.extname(file).toLowerCase();
+        return new Response(new Uint8Array(readFileSync(file)), { headers: { "content-type": AUDIO_MIME[ext] || "application/octet-stream", "cache-control": "no-store" } });
+      }
+
+      // POST /asr { deckPath, rel, language? } -> { text } (aiti-ai-input.asr)
+      if (p[0] === "asr" && p.length === 1 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; rel?: unknown; language?: unknown };
+        const file = audioFileOf(String(body?.deckPath || ""), String(body?.rel || ""));
+        if (!file || !existsSync(file)) return json({ ok: false, error: "audio not found" }, 404);
+        const asr = ctx.services?.get?.("aiti-ai-input.asr") as any;
+        if (!asr || typeof asr.transcribe !== "function") return json({ ok: false, error: "aiti-ai-input.asr is not available" }, 503);
+        const bytes = readFileSync(file);
+        const r = await asr.transcribe({ audio: new Uint8Array(bytes), filename: path.basename(file), mime: AUDIO_MIME[path.extname(file).toLowerCase()] || "audio/mpeg", ...(typeof body?.language === "string" ? { language: body.language } : {}) });
+        if (!r || !r.ok) return json({ ok: false, error: (r && r.error) || "ASR failed", provider: r?.provider }, 502);
+        return json({ ok: true, text: r.text, provider: r.provider, label: r.label });
+      }
+
+      // POST /video { deckPath } -> render MP4 through Video Studio
+      if (p[0] === "video" && p.length === 1 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown };
+        const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
+        if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        const videoPath = deckPath.replace(/\.ppt\.html$/i, ".mp4");
+        const vsApi = apiBase(req) + "/api/extensions/aiti-video-studio";
+        // No narration block in the deck -> draft narration from the visible slide text
+        // and hand video.mjs a temporary copy (same dir so relative assets resolve).
+        let runDeck = deckPath;
+        let tempDeck = "";
+        try {
+          const narMod = await import(pathToFileURL(path.join(skill.dir, "scripts", "narration.mjs")).href) as any;
+          const rawHtml = readFileSync(deckPath, "utf8");
+          const existing = typeof narMod.readNarration === "function" ? narMod.readNarration(rawHtml) : null;
+          const prevSlides = existing && Array.isArray(existing.slides) ? existing.slides : [];
+          const hasSpeech = prevSlides.some((s: any) => s && (String(s.text || "").trim() || s.audio));
+          if (!hasSpeech && typeof narMod.autoNarration === "function" && typeof narMod.writeNarration === "function") {
+            const auto = narMod.autoNarration(rawHtml);
+            const merged = (auto.slides || []).map((a: any, i: number) => ({ ...(prevSlides[i] || {}), text: a.text }));
+            const narration = typeof narMod.normalizeNarration === "function"
+              ? narMod.normalizeNarration({ ...(existing || {}), slides: merged }, merged.length)
+              : { ...(existing || {}), slides: merged };
+            tempDeck = path.join(path.dirname(deckPath), `.${path.basename(deckPath)}.${randomUUID().slice(0, 8)}.auto.ppt.html`);
+            writeFileSync(tempDeck, narMod.writeNarration(rawHtml, narration));
+            runDeck = tempDeck;
+          }
+        } catch { /* narration helper unavailable: run video.mjs on the original deck */ }
+        try {
+          // edge-tts occasionally returns an empty stream; per-segment results are cached,
+          // so retrying the same run only synthesizes the missing pieces.
+          let run: ExportRun = { code: -1, stdout: "", stderr: "" };
+          let summary: any = null;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            run = await runScript(skill.dir, "video.mjs", [runDeck, "--out", videoPath, "--vs-api", vsApi, "--json"], 1_200_000);
+            summary = parseSummary(run.stdout);
+            if (run.code === 0) break;
+            if (!/tts produced no audio/i.test(run.stderr || run.stdout)) break;
+          }
+          if (run.code !== 0) return json({ ok: false, error: (run.stderr || run.stdout).slice(-4000), summary }, 500);
+          if (summary && typeof summary === "object" && "deck" in summary) summary.deck = deckPath;
+          return json({ ok: true, video: videoPath, summary });
+        } finally {
+          if (tempDeck) { try { rmSync(tempDeck, { force: true }); } catch { /* ignore */ } }
+        }
+      }
+
+      // POST /publish { deckPath, target, deploy?, repo? } -> static site (+ optional push/deploy)
+      if (p[0] === "publish" && p.length === 1 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; target?: unknown; deploy?: unknown; repo?: unknown };
+        const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
+        if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        const target = body?.target === "github-pages" || body?.target === "edgeone" ? body.target : "local";
+        const outDir = path.join(path.dirname(deckPath), `publish-${path.basename(deckPath).replace(/\.ppt\.html$/i, "")}`);
+        const argv = [deckPath, "--out", outDir, "--target", target];
+        if (body?.deploy) {
+          if (target === "github-pages") {
+            let repo = typeof body?.repo === "string" ? body.repo : "";
+            if (!repo) {
+              try { repo = execFileSync("git", ["-C", path.dirname(deckPath), "remote", "get-url", "origin"], { encoding: "utf8" }).trim(); } catch { /* no remote */ }
+            }
+            if (!repo) return json({ ok: false, error: "no git remote origin; pass repo explicitly" }, 400);
+            argv.push("--push", "--repo", repo);
+          } else if (target === "edgeone") argv.push("--deploy");
+        }
+        const run = await runScript(skill.dir, "publish.mjs", argv, 300_000);
+        if (run.code !== 0) return json({ ok: false, error: (run.stderr || run.stdout).slice(-4000) }, 500);
+        return json({ ok: true, dir: outDir, target, deployed: !!body?.deploy, log: run.stdout.slice(-4000) });
+      }
+
+      // ---- workspace / deck library (mirrors Video Studio's workspace list) ----
+
+      const wsFile = path.join(String((ctx as any).stateDir || (ctx as any).configDir || os.tmpdir()), "workspaces.json");
+      const readWs = (): string[] => {
+        try { const a = JSON.parse(readFileSync(wsFile, "utf8")); return Array.isArray(a) ? a.filter((x) => typeof x === "string") : []; } catch { return []; }
+      };
+      const writeWs = (a: string[]) => {
+        try { mkdirSync(path.dirname(wsFile), { recursive: true }); writeFileSync(wsFile, JSON.stringify([...new Set(a)].slice(0, 20), null, 2)); } catch { /* best effort */ }
+      };
+
+      // POST /workspaces/list { current? } -> remembered workspaces (current first)
+      if (p[0] === "workspaces" && p[1] === "list" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { current?: unknown };
+        const current = typeof body?.current === "string" && path.isAbsolute(body.current) ? body.current : "";
+        const dirs = [...new Set([...(current ? [current] : []), ...readWs()])].filter((d) => { try { return statSync(d).isDirectory(); } catch { return false; } });
+        return json({ ok: true, dirs });
+      }
+
+      // POST /workspaces { dir } -> remember a workspace
+      if (p[0] === "workspaces" && p.length === 1 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { dir?: unknown };
+        const dir = typeof body?.dir === "string" ? body.dir : "";
+        if (!dir || !path.isAbsolute(dir)) return json({ ok: false, error: "absolute dir required" }, 400);
+        try { if (!statSync(dir).isDirectory()) return json({ ok: false, error: "not a directory" }, 400); } catch { return json({ ok: false, error: "dir does not exist" }, 400); }
+        const next = [dir, ...readWs().filter((d) => d !== dir)];
+        writeWs(next);
+        return json({ ok: true, dirs: next });
+      }
+
+      // POST /workspaces/remove { dir }
+      if (p[0] === "workspaces" && p[1] === "remove" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { dir?: unknown };
+        const dir = typeof body?.dir === "string" ? body.dir : "";
+        const next = readWs().filter((d) => d !== dir);
+        writeWs(next);
+        return json({ ok: true, dirs: next });
+      }
+
+      // POST /library { dir } -> *.ppt.html files under a workspace
+      if (p[0] === "library" && p.length === 1 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { dir?: unknown };
+        const dir = typeof body?.dir === "string" ? body.dir : "";
+        if (!dir || !path.isAbsolute(dir)) return json({ ok: false, error: "absolute dir required" }, 400);
+        try { if (!statSync(dir).isDirectory()) return json({ ok: false, error: "not a directory" }, 400); } catch { return json({ ok: false, error: "dir does not exist" }, 400); }
+        return json({ ok: true, dir, decks: await listDecks(dir, deckIndexDir(ctx)) });
+      }
+
+      // GET /capabilities -> what this machine can actually do right now
+      if (p[0] === "capabilities" && p.length === 1 && req.method === "GET") {
+        const which = (bin: string) => { try { execFileSync("which", [bin], { stdio: ["ignore", "ignore", "ignore"] }); return true; } catch { return false; } };
+        let videoStudio = false;
+        try {
+          // cli-info is the authoritative "Video Studio can render" probe: it answers fast
+          // (health runs environment detection and can exceed any short capability timeout).
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 5000);
+          try {
+            const r = await fetch(apiBase(req) + "/api/extensions/aiti-video-studio/cli-info", { signal: ctrl.signal, cache: "no-store" });
+            const d = (await r.json().catch(() => null)) as { ok?: boolean; available?: boolean } | null;
+            videoStudio = !!(r.ok && d && d.ok && d.available);
+          } finally {
+            clearTimeout(timer);
+          }
+        } catch { /* not running / not installed / older extension without cli-info */ }
+        const skill = resolveSkillDir();
+        return json({
+          ok: true,
+          toolkit: !!skill,
+          tts: !!ctx.services?.get?.("aiti-ai-speek.tts"),
+          asr: !!ctx.services?.get?.("aiti-ai-input.asr"),
+          chrome: which("google-chrome") || which("chromium") || existsSync(path.join(os.homedir(), ".cache", "puppeteer")),
+          ffmpeg: which("ffmpeg"),
+          videoStudio,
+          edgeone: which("edgeone"),
+          gh: which("gh"),
+        });
+      }
+
+      // POST /export-batch { deckPaths } -> export every deck to <deck>.pptx
+      if (p[0] === "export-batch" && p.length === 1 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { deckPaths?: unknown };
+        const deckPaths = Array.isArray(body?.deckPaths) ? body.deckPaths.map(String).filter((d) => isPptHtml(d)) : [];
+        if (!deckPaths.length) return json({ ok: false, error: "deckPaths required" }, 400);
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        const results = [];
+        for (const deckPath of deckPaths.slice(0, 50)) {
+          if (!existsSync(deckPath)) { results.push({ path: deckPath, ok: false, error: "not found" }); continue; }
+          const outPath = deckPath.replace(/\.ppt\.html$/i, ".pptx");
+          const run = await runScript(skill.dir, "export.mjs", [deckPath, "-o", outPath, "--json"], 240_000);
+          results.push({ path: deckPath, ok: run.code === 0, output: outPath, summary: parseSummary(run.stdout), error: run.code === 0 ? undefined : (run.stderr || run.stdout).slice(-800) });
+        }
+        return json({ ok: results.every((r) => r.ok), results });
+      }
+
+      return json({ ok: false, error: "not found" }, 404);
+    },
+  },
+};

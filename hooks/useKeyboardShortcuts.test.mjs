@@ -4,7 +4,7 @@ import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
 const { handleGlobalEscape, isNewSessionShortcut, registerAbortHandler } = await jiti.import("./useKeyboardShortcuts.ts");
-const { DEFAULT_INTERRUPT_KEYS, setInterruptKeys } = await jiti.import("../lib/interrupt-key.ts");
+const { DEFAULT_INTERRUPT_KEYS, setInterruptKeys } = await jiti.import("@/lib/interrupt-key");
 
 function keydown(key, { tagName = "BUTTON", defaultPrevented = false } = {}) {
   return {

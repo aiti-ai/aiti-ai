@@ -14,6 +14,7 @@ const {
   formatExtensionWidgetContent,
   getNextExpandedWidgetKey,
   getUpdatedExtensionWidgetKeys,
+  selectPulseWidgetKeys,
   snapshotExtensionWidgetContents,
 } = await jiti.import("./ExtensionWidgets.tsx");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
@@ -33,7 +34,11 @@ test("renders short extension widgets without a truncation marker", () => {
     widgets: [{ key: "short", lines: ["first", "second"], placement: "aboveEditor" }],
   });
 
-  assert.match(html, /first\nsecond/);
+  // Widget bodies are drawn by the terminal renderer (TerminalFrame), so the text is
+  // written to the DOM in the browser, not in the server markup: assert the frame is
+  // mounted and that the content handed to it is verbatim.
+  assert.match(html, /extension-terminal-frame/);
+  assert.equal(formatExtensionWidgetContent(["first", "second"]), "first\nsecond");
   assert.doesNotMatch(html, /widget truncated/);
   assert.match(html, /aria-expanded="true"/);
   assert.match(html, /data-direction="up"/);
@@ -91,7 +96,7 @@ test("keeps compact widgets expanded by default", () => {
   });
 
   assert.match(html, /aria-expanded="true"/);
-  assert.match(html, /<pre/);
+  assert.match(html, /extension-terminal-frame/);
 });
 
 test("expands at most one compact widget", () => {
@@ -137,6 +142,22 @@ test("compares widget lines without delimiter collisions", () => {
   assert.deepEqual(getUpdatedExtensionWidgetKeys(previous, next), ["status"]);
 });
 
+test("throttles update pulses per widget with a minimum interval", () => {
+  const lastPulseAt = new Map([["busy", 10_000]]);
+
+  // Within the window: no repeated pulse; first-time/unrecorded widgets still pulse.
+  assert.deepEqual(
+    selectPulseWidgetKeys(["busy", "fresh"], lastPulseAt, 12_000, 5_000),
+    ["fresh"],
+  );
+  // Minimum interval reached: the widget may pulse again.
+  assert.deepEqual(
+    selectPulseWidgetKeys(["busy"], lastPulseAt, 15_000, 5_000),
+    ["busy"],
+  );
+  assert.deepEqual(selectPulseWidgetKeys([], lastPulseAt, 20_000, 5_000), []);
+});
+
 test("keeps one-line widgets compact but expandable", () => {
   const html = renderWidgets({
     widgets: [{ key: "single-line-widget", lines: ["ready"], placement: "belowEditor" }],
@@ -156,6 +177,45 @@ test("keeps one-line widgets compact but expandable", () => {
   assert.doesNotMatch(html, /extension-widget-line-count/);
   assert.doesNotMatch(html, />ready</);
   assert.doesNotMatch(html, /<pre/);
+});
+
+test("sheet variant renders every widget as a card with its full key and line count", () => {
+  const html = renderWidgets({
+    variant: "sheet",
+    widgets: [
+      { key: "subagent-fleet-status", lines: ["1 active agent · Async runs 0/4"], placement: "belowEditor" },
+      { key: "subagent-async", lines: ["queued 2"], placement: "aboveEditor" },
+    ],
+  });
+
+  // No 108px trigger row or hidden collapse: all cards show their content at once.
+  assert.doesNotMatch(html, /extension-widget-triggers/);
+  assert.doesNotMatch(html, /extension-widget-trigger/);
+  assert.equal(html.match(/class="extension-widget-sheet-card"/g)?.length, 2);
+  assert.match(html, /class="extension-widget-sheet-key" title="subagent-fleet-status">subagent-fleet-status</);
+  assert.match(html, /class="extension-widget-sheet-key" title="subagent-async">subagent-async</);
+  assert.equal(html.match(/class="extension-widget-sheet-meta">1 line</g)?.length, 2);
+  assert.match(html, /aria-label="Below editor widget: subagent-fleet-status, 1 line"/);
+  assert.match(html, /aria-label="Above editor widget: subagent-async, 1 line"/);
+  assert.match(html, /extension-terminal-frame/);
+  assert.equal(html.match(/class="extension-widget-content"/g)?.length, 2);
+});
+
+test("sheet variant shows one-line widgets expanded and renders empty widgets without a frame", () => {
+  const oneLine = renderWidgets({
+    variant: "sheet",
+    widgets: [{ key: "single-line-widget", lines: ["ready"], placement: "belowEditor" }],
+  });
+  assert.match(oneLine, /extension-terminal-frame/);
+  assert.doesNotMatch(oneLine, /aria-expanded/);
+
+  const empty = renderWidgets({
+    variant: "sheet",
+    widgets: [{ key: "empty-widget", lines: [], placement: "aboveEditor" }],
+  });
+  assert.match(empty, /extension-widget-sheet-card/);
+  assert.match(empty, /class="extension-widget-sheet-key" title="empty-widget">empty-widget</);
+  assert.doesNotMatch(empty, /extension-terminal-frame/);
 });
 
 test("keeps empty widgets non-interactive", () => {

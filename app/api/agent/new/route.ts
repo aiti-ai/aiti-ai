@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "fs";
 import { randomUUID } from "crypto";
 import { allowFileRoot } from "@/lib/file-access";
 import { invalidateSessionListCache } from "@/lib/session-reader";
 import { startRpcSession } from "@/lib/rpc-manager";
+import { createSessionHandle, getProvider } from "@/lib/session";
+import { setSessionDisplay } from "@/lib/session-display";
+import { resolveSessionDisplaySelection, type SessionDisplaySelection } from "@/lib/session-display-request";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 import { isThinkingLevel } from "@/lib/thinking-levels";
 import { errorMessage, httpErrorStatus, refusal } from "@/lib/errors";
@@ -14,18 +18,30 @@ function parseThinkingLevel(value: unknown): ThinkingLevel | undefined {
   if (isThinkingLevel(value)) return value;
   throw refusal(`Invalid thinking level: ${String(value)}`, 400);
 }
-// POST /api/agent/new  body: { cwd: string; type: string; message?: string; ... }
-// Spawns a brand-new pi session. Most calls immediately send the first command;
-// type:"ensure_session" only creates the runtime so clients can query commands.
-// Returns pi's real session id plus the model/thinking state selected at startup.
+// POST /api/agent/new  body: { cwd: string; type: string; message?: string;
+//                              providerType?: string; socketPath?: string; ... }
+// Spawns a brand-new session. Default (no providerType) = local pi session via
+// startRpcSession — unchanged legacy behavior. With providerType != "local",
+// the session is created through the named SessionProvider (attach/spawn/
+// extension backends) and served to the same chat flow via the handle adapter.
 export async function POST(req: Request) {
   let commandType: string | undefined;
   let promptAccepted = false;
   try {
     const body = await req.json().catch(() => {
       throw refusal("Request body must be JSON", 400);
-    }) as { cwd?: string; [key: string]: unknown };
-    const { cwd, ...command } = body;
+    }) as {
+      cwd?: string;
+      providerType?: string;
+      socketPath?: string;
+      profile?: string;
+      /** Per-session display for the session this request creates: "default" | "sys" | N. */
+      sessionDisplay?: unknown;
+      /** Per-session detach preference for non-local backends (undefined = provider default). */
+      detach?: boolean;
+      [key: string]: unknown;
+    };
+    const { cwd, providerType, socketPath, profile, sessionDisplay, ...command } = body;
     commandType = typeof command.type === "string" ? command.type : undefined;
 
     if (!cwd || typeof cwd !== "string") {
@@ -45,8 +61,61 @@ export async function POST(req: Request) {
       }, { status: 400 });
     }
 
+    // A display picked before the session exists (new-session composer picker):
+    // resolve it once here so both the local runtime and the subprocess backends
+    // start on the same screen, and persist the binding for later restarts.
+    let displaySelection: SessionDisplaySelection | undefined;
+    if (sessionDisplay !== undefined) {
+      const resolved = await resolveSessionDisplaySelection(sessionDisplay);
+      if (!resolved.ok) return NextResponse.json(resolved.body, { status: resolved.status });
+      displaySelection = resolved.selection;
+    }
+
+    // ── Non-local backend path ──────────────────────────────────────────────
+    if (providerType && providerType !== "local") {
+      const provider = getProvider(providerType);
+      if (!provider) {
+        return NextResponse.json({ error: `Unknown session provider "${providerType}"` }, { status: 400 });
+      }
+      try {
+        // cc-switch semantics: the model is applied at creation time (spawn args / initial state)
+        const reqModel = typeof command.provider === "string" && typeof command.modelId === "string"
+          ? { provider: command.provider, id: command.modelId }
+          : undefined;
+        const handle = await createSessionHandle({
+          providerType,
+          cwd,
+          ...(socketPath ? { socketPath } : {}),
+          ...(reqModel ? { model: reqModel } : {}),
+          ...(profile ? { profile } : {}),
+          ...(typeof body.detach === "boolean" ? { detach: body.detach } : {}),
+          // Merged after the display-mode snapshot: the explicit picker choice wins
+          // for this session's very first spawn (pi-handle → agentSpawnEnv).
+          ...(displaySelection ? { sessionEnv: displaySelection.env } : {}),
+        });
+        if (displaySelection) {
+          await setSessionDisplay(getAgentDir(), handle.id, displaySelection.display, displaySelection.env);
+        }
+        // ensure_session only provisions; prompt flows through /api/agent/[id]
+        // (handle adapter) exactly like local sessions.
+        return NextResponse.json({
+          success: true,
+          sessionId: handle.id,
+          data: null,
+          model: handle.getModel() ?? null,
+          thinkingLevel: undefined,
+          backend: providerType,
+        });
+      } catch (error) {
+        return NextResponse.json(
+          { error: error instanceof Error ? error.message : String(error) },
+          { status: 500 },
+        );
+      }
+    }
+
     // Use a one-time key so startRpcSession's lock doesn't conflict with real session ids
-    const { provider, modelId, toolNames, thinkingLevel, ...promptCommand } = command as { provider?: string; modelId?: string; toolNames?: string[]; thinkingLevel?: unknown; [key: string]: unknown };
+    const { provider, modelId, toolNames, thinkingLevel, enableExtTools, ...promptCommand } = command as { provider?: string; modelId?: string; toolNames?: string[]; thinkingLevel?: unknown; enableExtTools?: string[]; [key: string]: unknown };
     if ((provider && !modelId) || (!provider && modelId)) {
       throw refusal("provider and modelId must be provided together", 400);
     }
@@ -60,7 +129,13 @@ export async function POST(req: Request) {
       ...(toolNames ? { toolNames } : {}),
       ...(provider && modelId ? { initialModel: { provider, modelId } } : {}),
       ...(explicitThinkingLevel ? { thinkingLevel: explicitThinkingLevel } : {}),
+      ...(enableExtTools?.length ? { enableExtTools } : {}),
     });
+    // The in-process bash tool reads this binding per command, so it applies to
+    // the first command of the new session (no spawn-time copy to race).
+    if (displaySelection) {
+      await setSessionDisplay(getAgentDir(), realSessionId, displaySelection.display, displaySelection.env);
+    }
 
     // Keep the files-route allowed-roots cache (see app/api/files/[...path]/route.ts)
     // in sync so the new cwd is immediately readable via /api/files. Without this,

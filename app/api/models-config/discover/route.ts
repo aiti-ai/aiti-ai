@@ -3,6 +3,7 @@ import { resolveModelDiscoveryAuth } from "@/lib/model-discovery-auth";
 import { buildModelsListUrl, parseDiscoveredModels } from "@/lib/model-discovery";
 import { isRecord } from "@/lib/is-record";
 import { errorMessage } from "@/lib/errors";
+import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +30,12 @@ function buildHeaders(api: string, apiKey: string | undefined, configured: Recor
 }
 
 export async function POST(req: Request) {
+  if (!isApiRequestAllowed(req)) {
+    return NextResponse.json({ error: "Untrusted API request" }, { status: 403 });
+  }
+  if (!hasJsonContentType(req)) {
+    return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
+  }
   try {
     const body = await req.json() as { providerName?: unknown; provider?: unknown };
     const providerName = typeof body.providerName === "string" ? body.providerName.trim() : "";
@@ -62,6 +69,11 @@ export async function POST(req: Request) {
       endpoint = buildModelsListUrl(baseUrl, api);
     } catch {
       return NextResponse.json({ error: "Base URL is invalid" }, { status: 400 });
+    }
+    // The base URL is operator configuration by design, but only http/https may be
+    // fetched (no file:/data:/... schemes — CodeQL js/request-forgery).
+    if (endpoint.protocol !== "http:" && endpoint.protocol !== "https:") {
+      return NextResponse.json({ error: "Base URL must use http or https" }, { status: 400 });
     }
 
     const response = await fetch(endpoint, {

@@ -7,6 +7,7 @@ import * as reactShim from "../hooks/__fixtures__/react-hook-shim.mjs";
 
 const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
 const prefetch = await jiti.import("@/lib/session-view-prefetch");
+const basePath = await jiti.import("@/lib/base-path");
 const source = await readFile(new URL("./SessionChatPanel.tsx", import.meta.url), "utf8");
 
 // The panel on the hook shim, with the chat and the strings stubbed: `result` is the element it returns.
@@ -15,8 +16,10 @@ const modules = {
   react: reactShim,
   "react/jsx-runtime": { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
   "./ChatWindow": { ChatWindow },
+  "./ChatWindow.tsx": { ChatWindow },
   "@/hooks/useI18n": { useI18n: () => ({ t: (key) => key }) },
   "@/lib/session-view-prefetch": prefetch,
+  "@/lib/base-path": basePath,
 };
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },

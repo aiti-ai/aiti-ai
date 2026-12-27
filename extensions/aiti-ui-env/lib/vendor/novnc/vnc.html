@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>noVNC (core viewer)</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #0b0e14; color: #e2e8f0;
+    font: 13px/1.5 system-ui, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  #screen { width: 100%; height: 100%; }
+  #screen canvas { display: block; margin: 0 auto; }
+  #bar { position: fixed; left: 0; right: 0; top: 0; padding: 6px 10px; background: rgba(17,24,39,.88);
+    border-bottom: 1px solid #1f2937; display: flex; gap: 10px; align-items: center; z-index: 2; }
+  #status { color: #94a3b8; }
+  #cred { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3;
+    background: #111827; border: 1px solid #374151; border-radius: 10px; padding: 14px 16px;
+    min-width: 250px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+  #cred[hidden] { display: none; }
+  #cred label { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-size: 12px; }
+  #cred input { flex: 1; min-width: 0; background: #0b0e14; color: #e2e8f0; border: 1px solid #374151;
+    border-radius: 6px; padding: 5px 8px; }
+  #cred button { background: #3b82f6; color: #fff; border: 1px solid #60a5fa; border-radius: 6px;
+    padding: 5px 14px; font-size: 12px; cursor: pointer; float: right; }
+</style>
+</head>
+<body>
+<div id="bar"><span id="status">Connecting…</span></div>
+<div id="stage"><div id="screen"></div></div>
+<div id="cred" hidden>
+  <form id="credform">
+    <label id="creduserrow" hidden><span>Username</span><input id="creduser" autocomplete="username"></label>
+    <label><span>Password</span><input id="credpass" type="password" autocomplete="current-password"></label>
+    <button type="submit">Log in</button>
+  </form>
+</div>
+<script type="module">
+import RFB from "./core/rfb.js";
+
+var $ = function (id) { return document.getElementById(id); };
+var qs = new URLSearchParams(location.search);
+var wsPath = qs.get("path") || location.pathname.replace(/[^/]*$/, "ws").replace(/^\/+/, "");
+var wsUrl = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/" + wsPath.replace(/^\/+/, "");
+var screen = $("screen");
+var rfb = null;
+
+function setStatus(text) { $("status").textContent = text; }
+
+function connect() {
+  try { if (rfb) rfb.disconnect(); } catch (e) {}
+  screen.replaceChildren();
+  try {
+    rfb = new RFB(screen, wsUrl, { shared: true });
+  } catch (e) {
+    setStatus("Init failed: " + (e && e.message || e));
+    return;
+  }
+  rfb.scaleViewport = true;
+  rfb.resizeSession = true;
+  rfb.addEventListener("connect", function () { setStatus("Connected"); });
+  rfb.addEventListener("disconnect", function (e) {
+    setStatus((e.detail && e.detail.clean) ? "Disconnected" : "Disconnected (unclean)");
+  });
+  rfb.addEventListener("securityfailure", function (e) {
+    setStatus("Security failure: " + ((e.detail && e.detail.reason) || "unknown"));
+  });
+  rfb.addEventListener("credentialsrequired", function (e) {
+    var types = (e.detail && e.detail.types) || ["password"];
+    $("creduserrow").hidden = types.indexOf("username") === -1;
+    $("cred").hidden = false;
+    setStatus("Authentication required");
+    $("credpass").focus();
+  });
+}
+
+$("credform").addEventListener("submit", function (e) {
+  e.preventDefault();
+  if (!rfb) return;
+  var creds = { password: $("credpass").value };
+  if (!$("creduserrow").hidden) creds.username = $("creduser").value;
+  $("cred").hidden = true;
+  $("credpass").value = "";
+  setStatus("Authenticating…");
+  try { rfb.sendCredentials(creds); } catch (err) { setStatus("Auth failed: " + (err && err.message || err)); }
+});
+
+connect();
+</script>
+</body>
+</html>

@@ -11,9 +11,10 @@ import {
   type McpTransportFactory,
 } from "@earendil-works/pi-coding-agent";
 import { readFileSync, realpathSync } from "node:fs";
-import { findPackageJSON } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+
+import { findPackageJsonPath } from "./package-json-path.ts";
 
 // MCP support the SDK ships but its package does not export (ADR 0006): the
 // connection class, the stdio transport, the `mcp.json` editor and OAuth
@@ -297,7 +298,7 @@ function packageImportEntry(manifest: unknown): string | undefined {
  */
 function resolveMcpClientEntry(packageDir: string): string {
   const importer = pathToFileURL(join(packageDir, SDK_MODULES.mcpRuntime)).href;
-  const manifestPath = findPackageJSON(MCP_PACKAGE, importer);
+  const manifestPath = findPackageJsonPath(MCP_PACKAGE, importer);
   if (!manifestPath) throw new Error(`cannot resolve ${MCP_PACKAGE}`);
   const entry = packageImportEntry(JSON.parse(readFileSync(manifestPath, "utf8")));
   if (!entry) throw new Error(`${manifestPath} declares no import entry`);
@@ -307,7 +308,7 @@ function resolveMcpClientEntry(packageDir: string): string {
 function resolvedSdkPackageDir(cwd: string): string {
   // Next.js runs the server with the project as cwd, and resolves externals
   // from its build output inside the project, so both find the same package.
-  const manifestPath = findPackageJSON(SDK_PACKAGE, pathToFileURL(join(cwd, "package.json")).href);
+  const manifestPath = findPackageJsonPath(SDK_PACKAGE, pathToFileURL(join(cwd, "package.json")).href);
   if (!manifestPath) throw new Error(`cannot resolve ${SDK_PACKAGE} from ${cwd}`);
   return realpathSync(join(manifestPath, ".."));
 }

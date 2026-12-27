@@ -1,4 +1,4 @@
-import type { ImageContent } from "./types";
+import type { ImageContent } from "./types.ts";
 
 /** An image's base64 data and MIME type, when it carries them inline (either shape). */
 export function inlineImageData(image: ImageContent): { data: string; mimeType: string } | null {

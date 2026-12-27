@@ -15,6 +15,7 @@ import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security"
 import { getProjectTrustStatus } from "@/lib/project-trust";
 import { isPluginSourceCheckable, toPluginScope } from "@/lib/plugin-updates";
 import { invalidateModelRuntimeWithExtensions } from "@/lib/model-runtime";
+import { invalidateModelsCache } from "@/lib/models-cache";
 import type {
   PluginDiagnostic,
   PluginPackageInfo,
@@ -140,6 +141,31 @@ function isLocalPackageSource(source: string): boolean {
   return !/^(npm|git|github|http|https|ssh|builtin):/.test(source.trim());
 }
 
+type ConfiguredPackage = ReturnType<DefaultPackageManager["listConfiguredPackages"]>[number];
+
+/**
+ * Sources pi's update() left unresolved. It warns and returns for what it
+ * cannot reconcile (a pin to an unpublished version), so without this the
+ * request answers 200 and the panel claims the package was updated.
+ */
+function unresolvedAfterUpdate(
+  packageManager: DefaultPackageManager,
+  settingsManager: SettingsManager,
+  before: ConfiguredPackage[],
+  targetSource?: string,
+): string[] {
+  const disabled = getDisabledPackages(settingsManager);
+  const after = packageManager.listConfiguredPackages();
+  const missing = new Set<string>();
+  for (const pkg of before) {
+    if (targetSource && pkg.source !== targetSource) continue;
+    if (disabled.get(keyFor(pkg.source, toPluginScope(pkg.scope)))) continue;
+    const resolved = after.find((entry) => entry.source === pkg.source && entry.scope === pkg.scope);
+    if (!resolved?.installedPath) missing.add(pkg.source);
+  }
+  return [...missing];
+}
+
 /**
  * Removes the entry the listing showed, then uninstalls what pi installed for
  * it. The panel sends the source exactly as settings.json stores it, and a
@@ -198,16 +224,21 @@ async function setStandaloneExtensionEnabled(
   ));
   if (!resource) return false;
   const baseDir = resource.metadata.baseDir ?? (scope === "project" ? join(cwd, CONFIG_DIR_NAME) : agentDir);
-  const pattern = resource.metadata.source === "builtin" ? resource.path : relative(baseDir, resource.path);
+  // Forward slashes, as pi writes settings entries: path.relative returns backslashes on Windows.
+  const pattern = (resource.metadata.source === "builtin" ? resource.path : relative(baseDir, resource.path)).split(sep).join("/");
   const settings = scope === "project" ? settingsManager.getProjectSettings() : settingsManager.getGlobalSettings();
+  const entries = settings.extensions ?? [];
+  const samePath = (entry: string) => entry.split(sep).join("/") === pattern;
   // A plain entry is what lists a settings path; dropping it with the
   // overrides (as the TUI's user-scope toggle does) would drop the extension
   // itself, leaving nothing to switch back on. Only overrides go, as in pi's
   // project-scope override (`setProjectTopLevelOverride()`).
-  const next = (settings.extensions ?? []).filter((entry) => (
-    !(entry.startsWith("!") || entry.startsWith("+") || entry.startsWith("-")) || entry.slice(1) !== pattern
+  const next = entries.filter((entry) => (
+    !(entry.startsWith("!") || entry.startsWith("+") || entry.startsWith("-")) || !samePath(entry.slice(1))
   ));
-  next.push(`${enabled ? "+" : "-"}${pattern}`);
+  // Mirror the separators of the entry that lists it, so the override matches it on Windows too.
+  const listed = entries.find((entry) => !(entry.startsWith("!") || entry.startsWith("+") || entry.startsWith("-")) && samePath(entry));
+  next.push(`${enabled ? "+" : "-"}${listed ?? pattern}`);
   if (scope === "project") settingsManager.setProjectExtensionPaths(next);
   else settingsManager.setExtensionPaths(next);
   await settingsManager.flush();
@@ -492,6 +523,8 @@ export async function GET(req: Request) {
 }
 
 // POST /api/plugins body: { action, source?, scope?, cwd }
+// Query form: body with only cwd (no action) returns the plugin list, same semantics as GET ?cwd=;
+// cwd travels in the JSON body instead of the URL (kept out of access/proxy logs); new code should use POST.
 // enable/disable also take { packages: [{ source, scope }] } in place of
 // source/scope and add per-package `results` to the response.
 // enable-extension/disable-extension take { path, scope }: a standalone
@@ -513,6 +546,15 @@ export async function POST(req: Request) {
       path?: unknown;
       cwd?: string;
     };
+    if (!body.action) {
+      // Query branch (no action): cwd is required; behaves like GET ?cwd=
+      if (!body.cwd) return NextResponse.json({ error: "cwd required" }, { status: 400 });
+      const allowedRoots = await getAllowedFileRoots();
+      if (!isExistingFilePathAllowed(body.cwd, allowedRoots)) {
+        return NextResponse.json({ error: "Access denied" }, { status: 403 });
+      }
+      return NextResponse.json(await readPlugins(body.cwd));
+    }
     if (!body.cwd) return NextResponse.json({ error: "cwd required" }, { status: 400 });
     if (!body.action) return NextResponse.json({ error: "action required" }, { status: 400 });
     const allowedRoots = await getAllowedFileRoots();
@@ -576,7 +618,17 @@ export async function POST(req: Request) {
       // pi updates only npm and git sources. Its update() also reads a local
       // source as CLI input relative to the cwd (see removePackage), so a local
       // entry stored relative to its settings folder would not be found.
+      const before = packageManager.listConfiguredPackages();
       if (!source || !isLocalPackageSource(source)) await packageManager.update(source);
+      const unresolved = unresolvedAfterUpdate(packageManager, settingsManager, before, source);
+      if (unresolved.length > 0) {
+        return NextResponse.json(
+          {
+            error: `Update did not install: ${unresolved.join(", ")}. The configured version may not exist on the registry.`,
+          },
+          { status: 409 },
+        );
+      }
     } else if (body.action === "disable-extension" || body.action === "enable-extension") {
       if (typeof body.path !== "string" || !body.path) {
         return NextResponse.json({ error: "path required" }, { status: 400 });
@@ -614,5 +666,10 @@ export async function POST(req: Request) {
     // extension factory cache, when the runtime is next built (at the latest
     // when it expires).
     invalidateModelRuntimeWithExtensions();
+    // A package that adds or drops a provider also changes what /api/models answers,
+    // and that route serves a 60s memory cache over a 10-minute disk snapshot: without
+    // this, a client that refetches right after an install still gets the old list
+    // (the free-models install looked like it needed a restart or a wait).
+    invalidateModelsCache();
   }
 }

@@ -1,4 +1,4 @@
-import type { AgentMessage, AgentUsage, SessionContext, SessionEntry, SessionMessageEntry } from "./types";
+import type { AgentMessage, AgentUsage, SessionContext, SessionEntry, SessionMessageEntry } from "./types.ts";
 
 export interface SessionFileStats {
   userMessages: number;

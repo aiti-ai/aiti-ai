@@ -1,8 +1,8 @@
-import type { DebugClientSession } from "./debug-types";
-import type { SessionStatsInfo } from "./pi-types";
-import type { EntryLabels } from "./entry-labels";
-import type { ToolEntry } from "./tool-presets";
-import type { SessionTreeNode } from "./types";
+import type { DebugClientSession } from "./debug-types.ts";
+import type { SessionStatsInfo } from "./pi-types.ts";
+import type { EntryLabels } from "./entry-labels.ts";
+import type { ToolEntry } from "./tool-presets.ts";
+import type { SessionTreeNode } from "./types.ts";
 
 /** The context window's use, as the toolbar shows it. */
 export interface ChatContextUsage {

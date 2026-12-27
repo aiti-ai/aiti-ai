@@ -11,6 +11,7 @@ interface Props {
   loading: boolean;
   prompt: string | null;
   translate: Translate;
+  onClose: () => void;
 }
 
 /** How far the text is scrolled when the part at `index` is at the top. */
@@ -19,7 +20,7 @@ function partOffset(text: Element, index: number): number {
 }
 
 /** The whole prompt as the model gets it, with a list of pi's sections that jumps to each. */
-export function SystemPromptPanel({ cwd, loading, prompt, translate }: Props) {
+export function SystemPromptPanel({ cwd, loading, prompt, translate, onClose }: Props) {
   const parts = useMemo(() => splitSystemPrompt(prompt ?? ""), [prompt]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
@@ -59,6 +60,23 @@ export function SystemPromptPanel({ cwd, loading, prompt, translate }: Props) {
 
   return (
     <div className={`system-info-panel${parts.length > 1 ? "" : " unlisted"}`}>
+      {/* Header bar: title + close at the top-right (parity with the session-info
+          popover's sticky top bar in AppShell). */}
+      <div className="system-info-header">
+        <span className="system-info-title">{translate("system.prompt")}</span>
+        <button
+          type="button"
+          className="system-info-close"
+          title={translate("i18n.close")}
+          aria-label={translate("i18n.close")}
+          onClick={onClose}
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
       {parts.length > 1 && (
         <nav className="system-info-nav" aria-label={translate("system.prompt")}>
           <div ref={listRef} className="system-info-list">

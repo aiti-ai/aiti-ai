@@ -1,5 +1,5 @@
 import type { ClipboardEvent } from "react";
-import { replaceLinksWithMarkdown, replaceTextareaRange, scrollTextareaCaretIntoView } from "./composer-textarea";
+import { replaceLinksWithMarkdown, replaceTextareaRange, scrollTextareaCaretIntoView } from "./composer-textarea.ts";
 
 // A paste into the composer: images attach, other files take the attach button's path (upload
 // into the cwd and a mention), links in copied HTML become Markdown links, and plain text stays

@@ -1,15 +1,16 @@
 "use client";
 
+import { apiUrl } from "@/lib/base-path";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
-import { ChatWindow } from "./ChatWindow";
-import type { ChatInputHandle } from "./ChatInput";
+import { ChatWindow } from "./ChatWindow.tsx";
+import type { ChatInputHandle } from "./ChatInput.tsx";
 import { useI18n } from "@/hooks/useI18n";
 import { sessionViewReadUrl } from "@/lib/session-view-prefetch";
 import type { SessionInfo } from "@/lib/types";
 
 type ChatProps = ComponentProps<typeof ChatWindow>;
 
-interface Props extends Pick<ChatProps, "modelsRefreshKey" | "onOpenFile" | "onOpenSubagent" | "onToolEnd" | "onFilesUploaded" | "initialPrompt" | "onInitialPromptConsumed" | "soundEnabled" | "onSoundToggle" | "playDoneSound" | "unlockAudio" | "holdAudio" | "quoteSelectionEnabled" | "onSessionForked" | "onSessionEnded" | "onOpenSettings"> {
+interface Props extends Pick<ChatProps, "modelsRefreshKey" | "onOpenFile" | "onRevealFile" | "onOpenSubagent" | "onToolEnd" | "onFilesUploaded" | "initialPrompt" | "onInitialPromptConsumed" | "soundEnabled" | "onSoundToggle" | "playDoneSound" | "unlockAudio" | "holdAudio" | "onSessionForked" | "onEditFromHereHandoff" | "onForkHandoff" | "onSessionEnded" | "onOpenSettings"> {
   sessionId: string;
   running: boolean;
 }
@@ -35,7 +36,7 @@ export function SessionChatPanel({ sessionId, running, ...chatProps }: Props) {
     const load = async () => {
       try {
         // Only `info` is read here: one message and the light tree, not the history, thinking and images the chat then reads itself.
-        const res = await fetch(sessionViewReadUrl(sessionId, false, 1), { signal: controller.signal, cache: "no-store" });
+        const res = await fetch(apiUrl(sessionViewReadUrl(sessionId, false, 1)), { signal: controller.signal, cache: "no-store" });
         if (res.status === 404) {
           setState("missing");
           if (running) retry = setTimeout(() => void load(), RETRY_MS);

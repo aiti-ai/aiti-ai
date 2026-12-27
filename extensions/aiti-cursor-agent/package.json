@@ -1,0 +1,51 @@
+{
+  "name": "@aiti-ai/aiti-cursor-agent",
+  "version": "0.1.25",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "description": "Drives Cursor Agent CLI sessions (agentKey: cursor) \u2014 stream-json print mode + --resume multi-turn; Cursor IDE sessions parsed read-only",
+  "displayNameI18n": {
+    "en": "Cursor CLI Session Backend"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u9a71\u52a8 Cursor Agent CLI \u4f1a\u8bdd\uff08agentKey: cursor\uff09\u2014\u2014stream-json print \u6a21\u5f0f + --resume \u591a\u8f6e\uff1bCursor IDE \u4f1a\u8bdd\u53ea\u8bfb\u89e3\u6790"
+  },
+  "soul": "\u628a Cursor \u7684 agent \u4e5f\u63a5\u8fdb pi-web \u7684\u4f1a\u8bdd\u5b87\u5b99\u3002",
+  "soulI18n": {
+    "en": "Bring Cursor's agent into pi-web's session universe too."
+  },
+  "scripts": {
+    "build:client": "node -e \"const fs=require('fs');fs.mkdirSync('dist',{recursive:true});for(const f of fs.readdirSync('client/src'))if(f.endsWith('.mjs'))fs.copyFileSync('client/src/'+f,'dist/'+f)\""
+  },
+  "aitiConfigs": {
+    "configFiles": [
+      "zcode-api-key.json",
+      "controlled-login.json"
+    ]
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-cursor-agent",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.39"
+  },
+  "license": "MIT",
+  "contentHash": "848f621eb8faa82a",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-cursor-agent"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}

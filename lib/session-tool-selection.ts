@@ -1,7 +1,7 @@
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import { PRESET_FULL } from "./tool-presets";
-import type { SessionEntry } from "./types";
-import { refusal } from "./errors";
+import { PRESET_FULL } from "./tool-presets.ts";
+import type { SessionEntry } from "./types.ts";
+import { refusal } from "./errors.ts";
 
 export const TOOL_SELECTION_TYPE = "pi-web:tool-selection";
 

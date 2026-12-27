@@ -1,0 +1,19 @@
+{
+  "name": "threejs-film",
+  "surface": "film",
+  "language": "en-US",
+  "target": {
+    "viewport": { "width": 1280, "height": 720 }
+  },
+  "film": {
+    "src": "film/index.html",
+    "durationMs": 10000,
+    "fps": 30,
+    "background": "#070b14"
+  },
+  "steps": [],
+  "output": {
+    "crf": 18,
+    "preset": "medium"
+  }
+}

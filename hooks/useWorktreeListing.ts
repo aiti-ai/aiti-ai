@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { apiUrl } from "@/lib/base-path";
 import { missingCwdFromBody } from "@/lib/missing-cwd";
 import type { WorktreeChoice } from "@/lib/new-session-context";
 import { loadNonGitCwds, rememberCwdGitStatus } from "@/lib/sidebar-prefs";
@@ -60,7 +61,7 @@ export function useWorktreeListing(selectedCwd: string | null, refreshKey: numbe
     }
     let cancelled = false;
     setWorktreeLoadingCwd(selectedCwd);
-    fetch(`/api/worktrees?cwd=${encodeURIComponent(selectedCwd)}`)
+    fetch(apiUrl(`/api/worktrees?cwd=${encodeURIComponent(selectedCwd)}`))
       .then((r) => r.json())
       .then((d: WorktreeListingBody) => {
         if (cancelled) return;

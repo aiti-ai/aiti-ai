@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openSettingsSection } from "./sidebar.mjs";
 
 export async function checkModelOrder(page) {
   const initial = { providers: {
@@ -54,12 +55,7 @@ export async function checkModelOrder(page) {
     await backToList();
   };
   try {
-    const showSidebar = page.getByRole("button", { name: "Show sidebar", exact: true });
-    if (await showSidebar.isVisible()) await showSidebar.click();
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    const section = settings.getByRole("combobox", { name: "Settings", exact: true });
-    if (await section.isVisible()) await section.selectOption("models");
-    else await settings.getByRole("button", { name: "Models", exact: true }).click();
+    await openSettingsSection(page, "Models");
     await modelRows.first().waitFor();
     assert.deepEqual(await labels(), ["Zulu", "alpha", "Model 10", "Model 2", "keep-last"]);
     assert.equal(await settings.getByRole("button", { name: "Sort models by shown name (A–Z)", exact: true }).last().isDisabled(), true);

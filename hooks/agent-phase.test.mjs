@@ -10,11 +10,15 @@ import { createJiti } from "jiti";
 // `connected` is another matter: the server replays every call still running
 // right after it, so it starts from none and the replay is the whole list.
 const shimPath = fileURLToPath(new URL("./__fixtures__/react-hook-shim.mjs", import.meta.url));
-const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { react: shimPath } });
+const jsxRuntimeShimPath = fileURLToPath(new URL("./__fixtures__/react-jsx-runtime-shim.mjs", import.meta.url));
+const i18nStubPath = fileURLToPath(new URL("./__fixtures__/use-i18n-stub.mjs", import.meta.url));
+const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, alias: { react: shimPath, "react/jsx-runtime": jsxRuntimeShimPath, "@/hooks/useI18n": i18nStubPath, "@": process.cwd() } }); // jsx 选项 → jiti 强制转译（useAgentSession 传递依赖 useI18n.tsx）
 const { renderHook } = await import(pathToFileURL(shimPath).href);
 const { useAgentSession } = await jiti.import("./useAgentSession.ts");
 
 globalThis.document ??= Object.assign(new EventTarget(), { visibilityState: "visible" });
+globalThis.requestAnimationFrame ??= (cb) => setTimeout(() => cb(0), 0);
+globalThis.cancelAnimationFrame ??= (id) => clearTimeout(id);
 globalThis.window ??= new EventTarget();
 
 // useSessionEventStream's EVENT_STREAM_RECONNECT_DELAY_MS.
@@ -35,6 +39,10 @@ const sessionData = {
   },
 };
 
+// Mutable lease reply the setup's fetch reads: the phase tests flip it to simulate
+// the server's authoritative view (idle = the settled frame was lost upstream).
+const leaseReply = { success: true, running: true, awaitingInput: false, subagentsActive: false };
+
 // What a reconnecting client receives for a call that is still running.
 const runningCodemode = {
   type: "tool_execution_update",
@@ -47,7 +55,7 @@ const runningCodemode = {
 };
 
 async function setup(options = {}) {
-  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
   const sources = [];
   const stateRead = Promise.withResolvers();
   globalThis.EventSource = class {
@@ -65,7 +73,7 @@ async function setup(options = {}) {
     if (url.startsWith("/api/models")) return json({ models: {}, modelList: [] });
     if (url.startsWith("/api/sessions/s1?")) return json(sessionData);
     if (url === "/api/sessions/s1/state") return stateRead.promise;
-    if (url.startsWith("/api/agent/s1/lease?holder=")) return json({ success: true, running: true, awaitingInput: false, subagentsActive: false });
+    if (url.startsWith("/api/agent/s1/lease")) return json(leaseReply);
     if (url === "/api/agent/s1" && init.body) return json({ success: true, data: [] });
     if (url.startsWith("/api/agent/s1")) return json({ running: true, state: { isStreaming: true } });
     throw new Error(`unexpected fetch ${url} ${init.body ?? ""}`);
@@ -97,13 +105,40 @@ async function setup(options = {}) {
   };
   const phase = () => hook.result.agentPhase;
   const toolNames = () => phase()?.tools?.map((tool) => tool.name);
-  return { hook, emit, landStateRead, reconnect, phase, toolNames, sources };
+  return { hook, emit, landStateRead, reconnect, phase, toolNames, sources, stateRead };
 }
 
 function teardown(state) {
   state.hook.unmount();
   mock.timers.reset();
 }
+
+test("a state read carrying runningTools repairs the phase without any replay", async () => {
+  const state = await setup();
+  try {
+    // The stream never connects (a half-dead mobile browser): the mount's state read
+    // is all the page has. The server's authoritative snapshot of the calls still
+    // running (fork-new field) fills the phase in from it alone — this is the exact
+    // shape behind "Waiting for model...(48s)" with a bash card visibly running.
+    state.stateRead.resolve(json({
+      running: true,
+      state: { isStreaming: true, isPromptRunning: false, runningTools: [{ id: "call_1", name: "bash", elapsedMs: 48_000 }] },
+    }));
+    await settle();
+    state.hook.flush();
+
+    assert.equal(state.hook.result.agentRunning, true);
+    assert.deepEqual(state.phase(), { kind: "running_tools", tools: [{ id: "call_1", name: "bash" }] });
+    assert.deepEqual(state.toolNames(), ["bash"]);
+
+    // A later snapshot without the call (the tool ended between reads) must not
+    // overwrite a stream-built list; with none built it falls back by streaming.
+    await state.landStateRead();
+    assert.equal(state.phase()?.kind, "running_tools", "the stream-built list is kept");
+  } finally {
+    teardown(state);
+  }
+});
 
 test("an extension's session end hands the session back and never reconnects", async () => {
   const ended = [];
@@ -179,5 +214,60 @@ test("a reconnect lists only the calls the server replays, not one that ended wh
     assert.deepEqual(state.phase(), { kind: "waiting_model" });
   } finally {
     teardown(state);
+  }
+});
+
+test("two consecutive idle lease replies settle a run whose settled frame was lost", async () => {
+  // An SSE drop after the tool result can swallow agent_settled (replays carry no
+  // settled frame): the reply stayed on screen while "Waiting for model" pinned.
+  // The lease replies the page renews with anyway are the server's authoritative
+  // voice — idle held across two consecutive renewals settles the run. One idle
+  // reply alone does not: it can be the send window (prompt POST still in flight).
+  const state = await setup();
+  try {
+    await state.emit({ type: "connected", sessionId: "s1", isStreaming: true });
+    assert.equal(state.phase()?.kind, "waiting_model");
+    assert.equal(state.hook.result.agentRunning, true);
+
+    // The server went idle behind the page's back.
+    leaseReply.running = false;
+
+    // First idle renewal (the 30s tick): recorded, not settled yet.
+    mock.timers.tick(30_000);
+    await settle();
+    state.hook.flush();
+    assert.equal(state.hook.result.agentRunning, true, "one idle reply is not enough");
+
+    // Second consecutive idle renewal: settle (same settlement as agent_settled).
+    mock.timers.tick(30_000);
+    await settle();
+    state.hook.flush();
+    assert.equal(state.hook.result.agentRunning, false, "settled from the lease reply");
+    assert.equal(state.phase(), null);
+  } finally {
+    teardown(state);
+  }
+});
+
+test("an idle lease reply does not settle while the server names tools still running", async () => {
+  // The fork-new runningTools field wins: with calls still running the reply is NOT
+  // idle even when the legacy booleans lag (isStreaming false between model turns).
+  const state = await setup();
+  try {
+    await state.emit({ type: "connected", sessionId: "s1", isStreaming: true });
+    assert.equal(state.hook.result.agentRunning, true);
+
+    leaseReply.running = false;
+    leaseReply.runningTools = [{ id: "call_1", name: "bash", elapsedMs: 12_000 }];
+
+    mock.timers.tick(90_000);
+    await settle();
+    state.hook.flush();
+    assert.equal(state.hook.result.agentRunning, true, "tools still running: no settle");
+    assert.deepEqual(state.toolNames(), ["bash"], "phase repaired from the snapshot");
+  } finally {
+    teardown(state);
+    leaseReply.running = true;
+    delete leaseReply.runningTools;
   }
 });

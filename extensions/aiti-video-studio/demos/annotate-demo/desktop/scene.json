@@ -1,0 +1,46 @@
+{
+  "name": "annotate-desktop",
+  "surface": "desktop",
+  "target": { "display": "host", "viewport": { "width": 1280, "height": 720 } },
+  "system": {
+    "driver": "native",
+    "capture": { "region": { "x": 0, "y": 0, "width": 1280, "height": 720 }, "fps": 15 }
+  },
+  "pacing": { "preStepMs": 120, "settleMs": 180, "minStepMs": 1100, "holdScale": 1.05, "postStepMs": 260 },
+  "tts": { "engine": "edge", "voice": "zh-CN-XiaoxiaoNeural", "rate": "+0%" },
+  "output": { "crf": 21, "preset": "medium" },
+  "steps": [
+    {
+      "action": "os-wait", "ms": 500,
+      "narration": "桌面版：坐标锚定的标注框、编号与图例。",
+      "annotate": {
+        "legend": { "title": "桌面标注", "placement": "top-right" },
+        "summary": { "title": "结论", "placement": "bottom-left", "items": [
+          { "level": "fail", "text": "时钟窗口需要复核" },
+          { "level": "info", "text": "消息窗口为参考区" }
+        ] },
+        "marks": [
+          { "rect": { "x": 50, "y": 50, "width": 340, "height": 220 }, "label": "时钟窗口", "level": "fail" },
+          { "rect": { "x": 510, "y": 310, "width": 520, "height": 220 }, "label": "消息窗口", "level": "info", "pad": 10 },
+          { "at": { "px": 420, "py": 210 }, "label": "空白区点位", "level": "check" }
+        ]
+      }
+    },
+    {
+      "action": "os-wait", "ms": 500,
+      "narration": "这一层由 aiti-desktop-widget 实时渲染。",
+      "annotate": {
+        "surface": "widget", "ms": 9000,
+        "legend": { "title": "实时 widget", "placement": "top-left" },
+        "marks": [
+          { "rect": { "x": 50, "y": 50, "width": 340, "height": 220 }, "label": "widget：时钟", "level": "pass" },
+          { "rect": { "x": 510, "y": 310, "width": 520, "height": 220 }, "label": "widget：消息", "level": "check" }
+        ]
+      }
+    },
+    {
+      "action": "os-wait", "ms": 500,
+      "narration": "标注按 ms 保留，下一次标注才替换。"
+    }
+  ]
+}

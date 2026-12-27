@@ -1,0 +1,558 @@
+/**
+ * deck-index.ts - streaming index of a single-file `.ppt.html` deck.
+ *
+ * Splits a deck into byte ranges (prefix / per-slide spans / suffix) without
+ * reading the whole file into memory, and extracts:
+ *  - `:root{--ppt-img-N:url("data:...")}` declarations from the importer's
+ *    `<style id="ppt-deck-image-vars-...">` block into a sidecar file, so page
+ *    chunks can inline only the images they actually reference;
+ *  - the embedded narration JSON block and the `data-pptx-notes` per slide;
+ *  - short per-slide text briefs (for narration drafts);
+ *  - `</body>` / narration insertion offsets.
+ *
+ * Everything is cached under `cacheDir` keyed by path + mtime + size (the cache
+ * is regenerable and safe to delete).
+ */
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync, writeSync } from "node:fs";
+import path from "node:path";
+
+export interface SlideSpan { start: number; end: number; notes: string; text: string }
+export interface VarDef { name: string; offset: number; len: number }
+export interface VarSpan { start: number; end: number }
+
+export interface DeckManifest {
+  path: string;
+  bytes: number;
+  mtimeMs: number;
+  slideCount: number;
+  prefixEnd: number;
+  suffixStart: number;
+  slides: SlideSpan[];
+  narration: any | null;
+  narrationSpan: { start: number; end: number } | null;
+  narrationInsertAt: number;
+  varDefs: VarDef[];
+  varSpans: VarSpan[];
+  hasAudio: boolean;
+  indexMs: number;
+  varsFile: string;
+  hasVars: boolean;
+  legacy?: boolean;
+}
+
+const RAW_TEXT_TAGS = new Set(["script", "style", "textarea", "title"]);
+const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+
+class ByteReader {
+  fd: number;
+  buf: Buffer = Buffer.alloc(0);
+  pos = 0; // absolute offset of buf[0]
+  eof = false;
+
+  constructor(fd: number) { this.fd = fd; }
+
+  readMore(): boolean {
+    if (this.eof) return false;
+    const chunk = Buffer.allocUnsafe(1 << 18);
+    const n = readSync(this.fd, chunk, 0, chunk.length, null);
+    if (n <= 0) { this.eof = true; return false; }
+    const piece = chunk.subarray(0, n);
+    this.buf = this.buf.length ? Buffer.concat([this.buf, piece]) : Buffer.from(piece);
+    return true;
+  }
+
+  /** Ensure at least n bytes are buffered (unless EOF); returns true when satisfied. */
+  ensure(n: number): boolean {
+    while (this.buf.length < n && !this.eof) this.readMore();
+    return this.buf.length >= n;
+  }
+
+  consume(n: number): Buffer {
+    const out = this.buf.subarray(0, n);
+    const copy = Buffer.from(out);
+    this.buf = this.buf.subarray(n);
+    this.pos += n;
+    return copy;
+  }
+
+  /** Consume everything currently buffered. */
+  consumeAll(): Buffer {
+    return this.consume(this.buf.length);
+  }
+}
+
+function parseAttrs(tag: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  // tag is latin1 string of the raw tag bytes (attributes are ASCII/UTF-8 bytes)
+  const re = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+  let m: RegExpExecArray | null;
+  // skip tag name
+  const first = tag.search(/\s/);
+  if (first < 0) return out;
+  re.lastIndex = first;
+  while ((m = re.exec(tag))) {
+    const key = m[1].toLowerCase();
+    const raw = m[2] ?? m[3] ?? m[4] ?? "";
+    out[key] = Buffer.from(raw, "latin1").toString("utf8");
+  }
+  return out;
+}
+
+function decodeEntities(s: string): string {
+  return s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ");
+}
+
+function collapseText(s: string): string {
+  return decodeEntities(s).replace(/\s+/g, " ").trim();
+}
+
+interface ScanResult {
+  slides: SlideSpan[];
+  prefixEnd: number;
+  suffixStart: number;
+  narration: any | null;
+  narrationSpan: { start: number; end: number } | null;
+  narrationInsertAt: number;
+  varDefs: VarDef[];
+  varSpans: VarSpan[];
+  hasAudio: boolean;
+  hasVars: boolean;
+}
+
+/** Parse our `<style id="ppt-deck-image-vars-...">` content and stream var values into varsFd. */
+function extractVarDeclarations(content: string, varsFd: number, defs: VarDef[], baseOffset: number): void {
+  let offset = baseOffset;
+  const n = content.length;
+  let i = 0;
+  let pending = "";
+  while (i < n) {
+    const start = content.indexOf("--", i);
+    if (start < 0) break;
+    const colon = content.indexOf(":", start + 2);
+    if (colon < 0) break;
+    const name = content.slice(start + 2, colon).trim();
+    if (!/^[A-Za-z0-9_-]+$/.test(name)) { i = start + 2; continue; }
+    let j = colon + 1;
+    while (j < n && /\s/.test(content[j])) j++;
+    if (content.slice(j, j + 4) === "url(") {
+      j += 4;
+      while (j < n && /\s/.test(content[j])) j++;
+      const q = content[j];
+      if (q === '"' || q === "'") {
+        const close = content.indexOf(q + ")", j + 1);
+        if (close > j) {
+          const value = content.slice(j, close + 2); // url("data:...")
+          const bytes = Buffer.from(value, "latin1");
+          writeSync(varsFd, bytes);
+          defs.push({ name, offset, len: bytes.length });
+          offset += bytes.length;
+          i = close + 2;
+          continue;
+        }
+      }
+    }
+    // unknown declaration: skip to next ';'
+    const semi = content.indexOf(";", j);
+    i = semi < 0 ? n : semi + 1;
+  }
+  void pending;
+}
+
+function scanDeckFile(file: string, varsFile: string): ScanResult {
+  const fd = openSync(file, "r");
+  const varsFd = openSync(varsFile, "w");
+  const reader = new ByteReader(fd);
+  const stack: string[] = [];
+  let inSlide = false;
+  let slideStart = 0;
+  let slideDepth = -1;
+  let slideTag = "";
+  let slideNotes = "";
+  let slideText = "";
+  let slideTextCapped = false;
+  const slides: SlideSpan[] = [];
+  const varDefs: VarDef[] = [];
+  const varSpans: VarSpan[] = [];
+  let narration: any | null = null;
+  let narrationSpan: { start: number; end: number } | null = null;
+  let narrationInsertAt = -1;
+  let hasAudio = false;
+  let prefixEnd = -1;
+  let lastBodyClose = -1;
+  let lastHtmlClose = -1;
+  let hasVars = false;
+
+  let pendingTagLen = 0;
+
+  const appendText = (bytes: Buffer) => {
+    if (!inSlide || slideTextCapped || !bytes.length) return;
+    if (hasAudio === false && bytes.includes(".ppt.assets/")) hasAudio = true;
+    const remaining = 4096 - slideText.length;
+    if (remaining <= 0) { slideTextCapped = true; return; }
+    const slice = bytes.length > remaining ? bytes.subarray(0, remaining) : bytes;
+    slideText += slice.toString("latin1");
+    if (slideText.length >= 4096) slideTextCapped = true;
+  };
+
+  const startSlide = (tagName: string, attrs: Record<string, string>) => {
+    inSlide = true;
+    slideStart = reader.pos - (pendingTagLen); // set by caller before consume? handled via param below
+    slideDepth = stack.length;
+    slideTag = tagName;
+    slideNotes = attrs["data-pptx-notes"] || "";
+    slideText = "";
+    slideTextCapped = false;
+  };
+  const endSlide = (endOffset: number) => {
+    if (!inSlide) return;
+    if (prefixEnd < 0) prefixEnd = slideStart;
+    const decodedText = Buffer.from(slideText, "latin1").toString("utf8");
+    slides.push({ start: slideStart, end: endOffset, notes: slideNotes, text: collapseText(decodedText).slice(0, 600) });
+    inSlide = false;
+    slideDepth = -1;
+    slideTag = "";
+  };
+
+  /** Read the current tag starting at '<' in reader.buf; returns parsed tag string + kind. */
+  const readTag = (): { kind: "start" | "end" | "comment" | "decl" | "text"; name: string; tag: string; attrs: Record<string, string>; selfClose: boolean } | null => {
+    if (!reader.ensure(2)) return null;
+    const b1 = reader.buf[1];
+    if (b1 === 0x21) { // <!
+      if (reader.ensure(4) && reader.buf[2] === 0x2d && reader.buf[3] === 0x2d) {
+        // comment: find -->
+        while (true) {
+          const idx = reader.buf.indexOf("-->");
+          if (idx >= 0) {
+            reader.consume(idx + 3);
+            return { kind: "comment", name: "", tag: "", attrs: {}, selfClose: false };
+          }
+          if (!reader.readMore()) { reader.consumeAll(); return null; }
+        }
+      }
+      // doctype / declaration: find '>'
+      while (true) {
+        const idx = reader.buf.indexOf(">");
+        if (idx >= 0) { reader.consume(idx + 1); return { kind: "decl", name: "", tag: "", attrs: {}, selfClose: false }; }
+        if (!reader.readMore()) { reader.consumeAll(); return null; }
+      }
+    }
+    const isEnd = b1 === 0x2f;
+    // scan until '>' outside quotes
+    let j = isEnd ? 2 : 1;
+    let quote = 0;
+    while (true) {
+      if (j >= reader.buf.length) {
+        if (!reader.readMore()) break;
+      }
+      const c = reader.buf[j];
+      if (quote) { if (c === quote) quote = 0; j++; continue; }
+      if (c === 0x22 || c === 0x27) { quote = c; j++; continue; }
+      if (c === 0x3e) { j++; break; }
+      j++;
+    }
+    const tagBuf = reader.consume(j);
+    const tag = tagBuf.toString("latin1");
+    const m = /^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9:-]*)/.exec(tag);
+    if (!m) return { kind: "text", name: "", tag, attrs: {}, selfClose: false };
+    const name = m[2].toLowerCase();
+    const selfClose = /\/\s*>$/.test(tag) || VOID_TAGS.has(name);
+    const attrs = parseAttrs(tag);
+    return { kind: m[1] === "/" ? "end" : "start", name, tag, attrs, selfClose };
+  };
+
+  try {
+    while (true) {
+      if (!reader.buf.length && !reader.readMore()) break;
+      const lt = reader.buf.indexOf("<");
+      if (lt < 0) {
+        appendText(reader.consumeAll());
+        continue;
+      }
+      if (lt > 0) appendText(reader.consume(lt));
+      const tagStartOffset = reader.pos;
+      const tagInfo = readTag();
+      if (!tagInfo) break;
+      if (tagInfo.kind === "comment" || tagInfo.kind === "decl") continue;
+      if (tagInfo.kind === "text") continue;
+      const { kind, name, attrs, selfClose } = tagInfo;
+      if (kind === "start") {
+        const cls = attrs["class"] || "";
+        const isSlideClass = /(^|\s)slide(\s|$)/.test(cls);
+        if (name === "body" || name === "html") {
+          // remember close offsets later on end tag
+        }
+        if (isSlideClass && !inSlide) {
+          pendingTagLen = reader.pos - tagStartOffset;
+          startSlide(name, attrs);
+        }
+        if (!selfClose) stack.push(name);
+        if (selfClose && inSlide && slideDepth === stack.length - 1) {
+          // <div class="slide" /> (rare)
+        }
+        if (isSlideClass && selfClose && inSlide) endSlide(reader.pos);
+        if (name === "script" || name === "style" || name === "textarea" || name === "title") {
+          // raw text element: resolve until matching close tag
+          const isNarration = name === "script" && /(^|\s)aiti-ppt-narration(\s|$)/.test(attrs["id"] || "");
+          const isVarStyle = name === "style" && /^ppt-deck-image-vars/i.test(attrs["id"] || "");
+          const contentStart = reader.pos;
+          const isRtl = name === "script" && /(^|\s)aiti-ppt-narration(\s|$)/.test(attrs["id"] || "");
+          const closeNeedle = `</${name}`;
+          const contentChunks: Buffer[] = [];
+          let contentLen = 0;
+          let foundClose = false;
+          const keepChunk = (chunk: Buffer) => {
+            if ((isNarration || isVarStyle) && chunk.length) { contentChunks.push(chunk); contentLen += chunk.length; }
+          };
+          while (true) {
+            if (!reader.buf.length && !reader.readMore()) break;
+            const lt = reader.buf.indexOf("<");
+            if (lt < 0) {
+              keepChunk(reader.consumeAll());
+              if (!reader.readMore()) break;
+              continue;
+            }
+            if (lt > 0) { keepChunk(reader.consume(lt)); continue; }
+            // buffer starts with '<': compare a possible close tag (case-insensitive)
+            reader.ensure(closeNeedle.length + 1);
+            if (reader.buf.length >= closeNeedle.length &&
+                reader.buf.subarray(0, closeNeedle.length).toString("latin1").toLowerCase() === closeNeedle) {
+              reader.consume(closeNeedle.length);
+              while (true) {
+                const gt = reader.buf.indexOf(">");
+                if (gt >= 0) { reader.consume(gt + 1); break; }
+                if (!reader.readMore()) { reader.consumeAll(); break; }
+              }
+              foundClose = true;
+              break;
+            }
+            keepChunk(reader.consume(1));
+          }
+          if (isNarration && !narrationSpan) {
+            try { narration = JSON.parse(Buffer.concat(contentChunks).toString("utf8")); } catch { narration = null; }
+            narrationSpan = { start: tagStartOffset, end: reader.pos };
+          } else if (isVarStyle) {
+            hasVars = true;
+            varSpans.push({ start: tagStartOffset, end: reader.pos });
+            const text = Buffer.concat(contentChunks).toString("latin1");
+            extractVarDeclarations(text, varsFd, varDefs, varDefs.length ? varDefs[varDefs.length - 1].offset + varDefs[varDefs.length - 1].len : 0);
+          }
+          void contentLen; void foundClose; void isRtl; void contentStart;
+          // pop raw element from stack
+          const idx = stack.lastIndexOf(name);
+          if (idx >= 0) stack.length = idx;
+          void contentChunks;
+          continue;
+        }
+      } else if (kind === "end") {
+        if (name === "body") lastBodyClose = tagStartOffset;
+        if (name === "html") lastHtmlClose = tagStartOffset;
+        const idx = stack.lastIndexOf(name);
+        if (idx >= 0) {
+          const depthBefore = stack.length;
+          stack.length = idx;
+          if (inSlide && name === slideTag && depthBefore - 1 === slideDepth) {
+            endSlide(reader.pos);
+          }
+        }
+      }
+    }
+    if (inSlide) endSlide(reader.pos);
+    const fileBytes = reader.pos;
+    if (prefixEnd < 0) prefixEnd = fileBytes;
+    const suffixStart = slides.length ? slides[slides.length - 1].end : prefixEnd;
+    narrationInsertAt = lastBodyClose >= 0 ? lastBodyClose : (lastHtmlClose >= 0 ? lastHtmlClose : fileBytes);
+    return {
+      slides, prefixEnd, suffixStart, narration, narrationSpan, narrationInsertAt,
+      varDefs, varSpans, hasAudio, hasVars,
+    };
+  } finally {
+    closeSync(fd);
+    closeSync(varsFd);
+  }
+}
+
+function cachePaths(cacheDir: string, file: string): { json: string; vars: string } {
+  mkdirSync(cacheDir, { recursive: true });
+  const hash = createHash("sha1").update(path.resolve(file)).digest("hex").slice(0, 20);
+  return { json: path.join(cacheDir, `deck-${hash}.json`), vars: path.join(cacheDir, `deck-${hash}.vars`) };
+}
+
+const inflight = new Map<string, Promise<DeckManifest>>();
+
+/** Index (or reuse the cached index of) a `.ppt.html` file. */
+export async function indexDeckFile(file: string, cacheDir: string): Promise<DeckManifest> {
+  const st = statSync(file);
+  const cp = cachePaths(cacheDir, file);
+  try {
+    const cached = JSON.parse(readFileSync(cp.json, "utf8")) as DeckManifest;
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.bytes === st.size && (!cached.hasVars || existsSync(cp.vars))) {
+      return cached;
+    }
+  } catch { /* rebuild */ }
+  const key = path.resolve(file);
+  const running = inflight.get(key);
+  if (running) return running;
+  const p = (async () => {
+    const t0 = Date.now();
+    const scan = scanDeckFile(file, cp.vars);
+    const manifest: DeckManifest = {
+      path: file,
+      bytes: st.size,
+      mtimeMs: st.mtimeMs,
+      slideCount: scan.slides.length,
+      prefixEnd: scan.prefixEnd,
+      suffixStart: scan.suffixStart,
+      slides: scan.slides,
+      narration: scan.narration,
+      narrationSpan: scan.narrationSpan,
+      narrationInsertAt: scan.narrationInsertAt,
+      varDefs: scan.varDefs,
+      varSpans: scan.varSpans,
+      hasAudio: scan.hasAudio,
+      hasVars: scan.hasVars,
+      varsFile: cp.vars,
+      indexMs: Date.now() - t0,
+    };
+    try { writeFileSync(cp.json, JSON.stringify(manifest)); } catch { /* cache write is best-effort */ }
+    return manifest;
+  })();
+  inflight.set(key, p);
+  try { return await p; } finally { inflight.delete(key); }
+}
+
+export function readDeckRange(file: string, start: number, end: number): Buffer {
+  const len = Math.max(0, end - start);
+  if (!len) return Buffer.alloc(0);
+  const fd = openSync(file, "r");
+  try {
+    const buf = Buffer.allocUnsafe(len);
+    let off = 0;
+    while (off < len) {
+      const n = readSync(fd, buf, off, len - off, start + off);
+      if (n <= 0) break;
+      off += n;
+    }
+    return off === len ? buf : buf.subarray(0, off);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Subtract var-style spans from [start, end) ranges. */
+export function subtractVarSpans(start: number, end: number, varSpans: VarSpan[]): Array<{ start: number; end: number }> {
+  let ranges = [{ start, end }];
+  for (const v of varSpans) {
+    if (v.end <= start || v.start >= end) continue;
+    const next: Array<{ start: number; end: number }> = [];
+    for (const r of ranges) {
+      if (v.end <= r.start || v.start >= r.end) { next.push(r); continue; }
+      if (v.start > r.start) next.push({ start: r.start, end: v.start });
+      if (v.end < r.end) next.push({ start: v.end, end: r.end });
+    }
+    ranges = next;
+  }
+  return ranges;
+}
+
+/** Read a deck region (prefix/suffix) with image-var style blocks removed. */
+export function readDeckRegion(file: string, start: number, end: number, varSpans: VarSpan[]): Buffer {
+  const ranges = subtractVarSpans(start, end, varSpans);
+  if (!ranges.length) return Buffer.alloc(0);
+  const parts = ranges.map((r) => readDeckRange(file, r.start, r.end));
+  return parts.length === 1 ? parts[0] : Buffer.concat(parts);
+}
+
+/** Resolve `var(--ppt-img-N)` references inside one slide HTML against the manifest's var store. */
+export function resolveSlideVars(html: string, manifest: DeckManifest, cache: Map<string, string>): string {
+  if (!manifest.varDefs.length || !html.includes("var(")) return html;
+  const defs = new Map(manifest.varDefs.map((d) => [d.name, d]));
+  let varsFd: number | null = null;
+  const valueOf = (name: string): string | null => {
+    const cached = cache.get(name);
+    if (cached !== undefined) return cached;
+    const def = defs.get(name);
+    if (!def) return null;
+    try {
+      if (varsFd === null) varsFd = openSync(manifest.varsFile, "r");
+      const buf = Buffer.allocUnsafe(def.len);
+      let off = 0;
+      while (off < def.len) {
+        const n = readSync(varsFd, buf, off, def.len - off, def.offset + off);
+        if (n <= 0) break;
+        off += n;
+      }
+      const val = buf.subarray(0, off).toString("latin1");
+      cache.set(name, val);
+      return val;
+    } catch { return null; }
+  };
+  try {
+    return html.replace(/var\(--([A-Za-z0-9_-]+)\)/g, (all, name) => valueOf(name) || all);
+  } finally {
+    if (varsFd !== null) try { closeSync(varsFd); } catch { /* ignore */ }
+  }
+}
+
+/** Write a narration JSON block back into the deck file (streamed; never loads the whole file). */
+export function patchDeckNarration(file: string, manifest: DeckManifest, narration: any): void {
+  const block = `<script type="application/json" id="aiti-ppt-narration">\n${JSON.stringify(narration, null, 2)}\n</script>`;
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  const src = openSync(file, "r");
+  const dst = openSync(tmp, "w");
+  const chunk = Buffer.allocUnsafe(1 << 20);
+  const copyRange = (start: number, end: number) => {
+    let off = start;
+    while (off < end) {
+      const n = readSync(src, chunk, 0, Math.min(chunk.length, end - off), off);
+      if (n <= 0) break;
+      let w = 0;
+      while (w < n) w += writeSync(dst, chunk, w, n - w);
+      off += n;
+    }
+  };
+  try {
+    const start = manifest.narrationSpan ? manifest.narrationSpan.start : manifest.narrationInsertAt;
+    const end = manifest.narrationSpan ? manifest.narrationSpan.end : manifest.narrationInsertAt;
+    copyRange(0, start);
+    writeSync(dst, Buffer.from(block + (manifest.narrationSpan ? "" : "\n"), "utf8"));
+    copyRange(end, manifest.bytes);
+  } finally {
+    closeSync(src);
+    closeSync(dst);
+  }
+  // atomic replace
+  renameSync(tmp, file);
+}
+
+
+/** Replace one slide's byte span in place (streamed + atomic rename). */
+export function patchDeckSlide(file: string, manifest: DeckManifest, index: number, slideHtml: string): void {
+  const sp = manifest.slides[index];
+  if (!sp) throw new Error("slide index out of range");
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  const src = openSync(file, "r");
+  const dst = openSync(tmp, "w");
+  const chunk = Buffer.allocUnsafe(1 << 20);
+  const copyRange = (start: number, end: number) => {
+    let off = start;
+    while (off < end) {
+      const n = readSync(src, chunk, 0, Math.min(chunk.length, end - off), off);
+      if (n <= 0) break;
+      let w = 0;
+      while (w < n) w += writeSync(dst, chunk, w, n - w);
+      off += n;
+    }
+  };
+  try {
+    copyRange(0, sp.start);
+    const b = Buffer.from(slideHtml, "utf8");
+    let w = 0;
+    while (w < b.length) w += writeSync(dst, b, w, b.length - w);
+    copyRange(sp.end, manifest.bytes);
+  } finally {
+    closeSync(src);
+    closeSync(dst);
+  }
+  renameSync(tmp, file);
+}

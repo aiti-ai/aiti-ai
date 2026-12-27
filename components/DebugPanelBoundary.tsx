@@ -2,7 +2,15 @@
 
 import { Component, type ReactNode } from "react";
 
-/** Keeps a render error in the panel from taking the page down with it. */
+/**
+ * Error boundary for the lazy debug panel.
+ *
+ * Lives apart from DebugPanel.tsx so AppShell can wrap the lazy panel without
+ * pulling the panel's module family (debug state, SessionTree, MCP config
+ * helpers…) into the first-load bundle — the boundary must be on screen the
+ * moment the user opens the debug panel, even while the panel chunk is still
+ * loading.
+ */
 export class DebugPanelBoundary extends Component<{ fallback: string; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
 

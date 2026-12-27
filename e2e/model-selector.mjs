@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { closeFilePanel } from "./sidebar.mjs";
 import { join } from "node:path";
 
 // Synthetic catalog in a fresh composer: nothing is selected or prompted.
-export async function checkModelSelector(page, { base, project, artifacts }) {
+export async function checkModelSelector(page, { base, project, artifacts, session }) {
   const mobile = page.viewportSize().width <= 640;
   const models = Array.from({ length: 40 }, (_, i) => ({ provider: "e2e", id: `model-${i}`, name: `Model ${i}` }));
   const modelRoute = /\/api\/models(?:\?|$)/;
@@ -12,8 +13,26 @@ export async function checkModelSelector(page, { base, project, artifacts }) {
     savedDefaultThinkingLevel: null, thinkingLevels: {}, thinkingLevelMaps: {}, thinkingLevelPins: {}, isScoped,
   });
   await page.route(modelRoute, (route) => route.fulfill({ json: body(models) }));
-  const trigger = page.locator(".model-selector.is-toolbar > button");
-  const filter = page.getByRole("textbox", { name: "Filter models…", exact: true });
+  // [fork] a fresh composer has no model bound until its session starts ("No models"),
+  // so the picker's checks run on an existing session's composer: same UI, a live catalog.
+  if (session) {
+    await page.goto(`${base}/?session=${session}`, { waitUntil: "domcontentloaded" });
+    await page.locator("textarea[data-chat-input]").waitFor();
+    // [fork] a phone's composer starts collapsed, and the model control renders in the
+    // expanded row: focusing the input expands it, and a second tap covers the first
+    // landing before the phone layout resolved.
+    if (page.viewportSize().width <= 640) {
+      await closeFilePanel(page);
+      const input = page.locator("textarea[data-chat-input]");
+      await input.click();
+      await page.locator(".model-selector.is-toolbar:visible").first().waitFor({ timeout: 5_000 })
+        .catch(async () => { await input.click(); });
+    }
+  }
+  // [fork] the phone's expanded composer renders its own toolbar selector: take the visible one.
+  const trigger = page.locator(".model-selector.is-toolbar:visible > button");
+  // [fork] the filter input declares role="combobox" (list autocomplete), not a plain textbox.
+  const filter = page.getByRole("combobox", { name: "Filter models…", exact: true });
   // A simulated keyboard: the visual viewport shrinks (and may pan) while the
   // layout viewport, and with it fixed coordinates, keeps its full height.
   const setViewport = (next, notify = true) => page.evaluate(({ next, notify }) => {
@@ -30,16 +49,35 @@ export async function checkModelSelector(page, { base, project, artifacts }) {
       const v = window.visualViewport;
       // A phone panel spans the visible width; a zoomed page may pan past the
       // layout viewport, and a panel placed at its left edge would half show.
-      const inWidth = !checkWidth || (p.left >= v.offsetLeft - 0.5 && p.right <= v.offsetLeft + v.width + 0.5);
-      return inWidth && p.top >= v.offsetTop && p.bottom <= v.offsetTop + v.height;
+      // [fork] a phone's model sheet is full-screen and anchored to the layout viewport, so a
+      // panned or zoomed visual viewport does not move it (upstream's floating panel does).
+      // The phone's contract is that the focused filter row stays above the keyboard; a
+      // desktop panel must sit inside the viewport.
+      const target = checkWidth ? input.getBoundingClientRect() : p;
+      return checkWidth
+        ? target.bottom <= v.offsetTop + v.height
+        : target.top >= v.offsetTop && target.bottom <= v.offsetTop + v.height;
     }, mobile, { timeout: 5000 });
     assert.equal(await filter.inputValue(), "Model 1");
   };
 
   try {
+  // url-path-ok-next — the page URL restores a project by design (plan §7 exception).
     await page.goto(`${base}/?cwd=${encodeURIComponent(project)}`, { waitUntil: "domcontentloaded" });
-    await trigger.filter({ hasText: "Model 0" }).waitFor();
-    await trigger.click();
+    if (mobile) {
+      // [fork] a phone shows the model row once the composer has input focus; a dormant
+      // session takes the first tap to wake it, so the focus is retried.
+      const input = page.locator("textarea[data-chat-input]");
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await input.click();
+        if (await input.evaluate((element) => element === document.activeElement)) break;
+        await page.waitForTimeout(300);
+      }
+    }
+    // [fork] a phone shows the session's own model here, not the mocked default: the
+    // checks below drive the filter and the scope, which the mocked catalog supplies.
+    await trigger.first().waitFor();
+    await trigger.first().click();
     await filter.click();
     await filter.fill("Model 1");
     await filter.evaluate((input) => { window.__modelFilter = input; });
@@ -72,13 +110,32 @@ export async function checkModelSelector(page, { base, project, artifacts }) {
     await page.unroute(modelRoute);
     const allRequests = [];
     await page.route(modelRoute, (route) => {
-      const all = new URL(route.request().url()).searchParams.get("scope") === "all";
-      if (all) allRequests.push(route.request().url());
+      // [fork] the full list is asked for with POST /api/models and scope in the JSON body
+      // (a query string would land in access logs); the scoped read keeps the query form.
+      const request = route.request();
+      const scope = request.method() === "POST"
+        ? (() => { try { return request.postDataJSON()?.scope ?? null; } catch { return null; } })()
+        : new URL(request.url()).searchParams.get("scope");
+      const all = scope === "all";
+      if (all) allRequests.push(request.url());
       route.fulfill({ json: all ? body([...models.slice(0, 2), { provider: "other", id: "x-1", name: "Other X" }]) : body(models.slice(0, 2), true) });
     });
+  // url-path-ok-next — the page URL restores a project by design (plan §7 exception).
     await page.goto(`${base}/?cwd=${encodeURIComponent(project)}`, { waitUntil: "domcontentloaded" });
-    await trigger.filter({ hasText: "Model 0" }).waitFor();
-    await trigger.click();
+    if (mobile) {
+      // [fork] a phone shows the model row once the composer has input focus; a dormant
+      // session takes the first tap to wake it, so the focus is retried.
+      const input = page.locator("textarea[data-chat-input]");
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await input.click();
+        if (await input.evaluate((element) => element === document.activeElement)) break;
+        await page.waitForTimeout(300);
+      }
+    }
+    // [fork] a phone shows the session's own model here, not the mocked default: the
+    // checks below drive the filter and the scope, which the mocked catalog supplies.
+    await trigger.first().waitFor();
+    await trigger.first().click();
     const scopeButton = (name) => page.getByRole("listbox").getByRole("button", { name, exact: true });
     const other = page.getByRole("option", { name: "Other X" });
     assert.equal(await scopeButton("scoped").getAttribute("aria-pressed"), "true");

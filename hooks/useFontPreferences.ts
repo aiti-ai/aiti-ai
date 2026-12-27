@@ -56,19 +56,29 @@ function notify(): void {
   listeners.forEach((listener) => listener());
 }
 
-function onStorage(event: StorageEvent): void {
-  if (event.key !== null && !Object.values(FONT_STORAGE_KEYS).includes(event.key)) return;
+/** Applies writes from another tab; returns whether anything changed. */
+function syncFromStorage(): boolean {
   const next = readStoredPreferences();
   const current = getSnapshot();
-  if (PREFERENCE_KEYS.every((key) => next[key] === current[key])) return;
+  if (PREFERENCE_KEYS.every((key) => next[key] === current[key])) return false;
   preferences = next;
   applyPreferences(next);
-  notify();
+  return true;
+}
+
+function onStorage(event: StorageEvent): void {
+  if (event.key !== null && !Object.values(FONT_STORAGE_KEYS).includes(event.key)) return;
+  if (syncFromStorage()) notify();
 }
 
 /** Also used by the terminal: changing a font must not recreate its shell or stream. */
 export function subscribeFontPreferences(listener: () => void): () => void {
-  if (listeners.size === 0) window.addEventListener("storage", onStorage);
+  if (listeners.size === 0) {
+    window.addEventListener("storage", onStorage);
+    // A write between the first read and this listener's attachment (e.g. while a
+    // new tab hydrates) is not dispatched again: catch up once on subscribing.
+    syncFromStorage();
+  }
   listeners.add(listener);
   getSnapshot();
   return () => {

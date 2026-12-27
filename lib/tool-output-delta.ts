@@ -1,5 +1,5 @@
-import type { AgentWireEvent, ToolExecutionUpdateWireEvent } from "./agent-events";
-import { isRecord } from "./is-record";
+import type { AgentWireEvent, ToolExecutionUpdateWireEvent } from "./agent-events.ts";
+import { isRecord } from "./is-record.ts";
 
 /**
  * A running command's output on the event stream, as what changed since the last update.

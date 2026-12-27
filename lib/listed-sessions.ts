@@ -1,4 +1,5 @@
-import type { SessionInfo } from "./types";
+import { apiUrl } from "./base-path.ts";
+import type { SessionInfo } from "./types.ts";
 
 // The page's session list, for the composer's `#` picker. The sidebar keeps it
 // current (hooks/useSessionCatalog.ts), and it is GET /api/sessions already, a
@@ -13,7 +14,7 @@ export function keepListedSessions(sessions: SessionInfo[] | null): void {
 /** The list the sidebar holds, or the server's when it has none yet. */
 export async function readListedSessions(): Promise<SessionInfo[]> {
   if (listed) return listed;
-  const res = await fetch("/api/sessions");
+  const res = await fetch(apiUrl("/api/sessions"));
   if (!res.ok) throw new Error(`sessions fetch failed: ${res.status}`);
   const data = await res.json() as { sessions?: SessionInfo[] };
   return data.sessions ?? [];
