@@ -1,8 +1,8 @@
-import { existsSync, rmSync } from "fs";
+import { rmSync } from "fs";
 import { join } from "path";
 import { NextRequest, NextResponse } from "next/server";
 import { isApiRequestAllowed } from "@/lib/request-security";
-import { bundledReconcileMarkerPath, readBundledReconcileStatus } from "@/lib/ext/bundled-reconcile";
+import { bundledReconcileMarkerPath, readBundledReconcileStatus, resolveBundledReconcileTarget } from "@/lib/ext/bundled-reconcile";
 import { getRegistry } from "@/lib/ext/registry";
 import { getRuntimeRequire, type RuntimeRequire } from "@/lib/runtime-require";
 
@@ -21,41 +21,23 @@ export const runtime = "nodejs";
  * GET  /api/extensions/reconcile-deps  → { status, pkgDir }
  * POST /api/extensions/reconcile-deps  → 202 { started: true } (install runs in
  *        the background; poll GET /api/extensions/status.bundledReconcile)
+ *
+ * Layouts: the script lives in <appDir>/bin, the bundled extensions in
+ * <pkgDir>/extensions. They are the same directory in source checkouts and npm
+ * installs; the Docker images keep the compiled app in /opt/aiti/app and the
+ * deployed extensions (with node_modules and package.json) in /opt/aiti.
  */
-
-/** A directory qualifies when it is this package's install root. */
-function looksLikePkgDir(dir: string): boolean {
-  try {
-    return existsSync(join(dir, "extensions")) && existsSync(join(dir, "bin", "bundled-extensions-reconcile.js"));
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Locate the pi-web package root. bin/pi-web.js exports PI_WEB_PKG_DIR to the next
- * child process and starts next with cwd = the package root; a source checkout runs
- * next with cwd = the repo root (same shape). Resolving our own package.json here
- * would make the bundler try to resolve the package at build time, so those two
- * runtime signals are the whole search.
- */
-function resolvePkgDir(): string | null {
-  const fromEnv = process.env.PI_WEB_PKG_DIR?.trim();
-  if (fromEnv && looksLikePkgDir(fromEnv)) return fromEnv;
-  const cwd = process.cwd();
-  if (looksLikePkgDir(cwd)) return cwd;
-  return null;
-}
 
 export async function GET(req: NextRequest): Promise<Response> {
   if (!isApiRequestAllowed(req)) return NextResponse.json({ error: "forbidden" }, { status: 403 });
-  return NextResponse.json({ ok: true, status: readBundledReconcileStatus(), pkgDir: resolvePkgDir() });
+  const target = resolveBundledReconcileTarget();
+  return NextResponse.json({ ok: true, status: readBundledReconcileStatus(), pkgDir: target?.pkgDir ?? null });
 }
 
 export async function POST(req: NextRequest): Promise<Response> {
   if (!isApiRequestAllowed(req)) return NextResponse.json({ error: "forbidden" }, { status: 403 });
-  const pkgDir = resolvePkgDir();
-  if (!pkgDir) {
+  const target = resolveBundledReconcileTarget();
+  if (!target) {
     return NextResponse.json(
       { ok: false, error: "cannot locate the pi-web package root — set PI_WEB_PKG_DIR and restart" },
       { status: 500 },
@@ -70,15 +52,15 @@ export async function POST(req: NextRequest): Promise<Response> {
   // (the file lives outside the bundler's module graph by design). The require
   // itself has to come from getRuntimeRequire — a bundled createRequire() is a stub.
   const loadCjs = new Function("r", "p", "return r(p)") as (r: RuntimeRequire, p: string) => unknown;
-  const mod = loadCjs(getRuntimeRequire(), join(pkgDir, "bin", "bundled-extensions-reconcile.js")) as {
+  const mod = loadCjs(getRuntimeRequire(), join(target.appDir, "bin", "bundled-extensions-reconcile.js")) as {
     reconcileBundledExtensions: (dir: string) => Promise<unknown>;
   };
-  const finished = mod.reconcileBundledExtensions(pkgDir);
+  const finished = mod.reconcileBundledExtensions(target.pkgDir);
   void finished.catch(() => { /* failure is recorded in the marker by the reconcile itself */ });
   // Reload extensions once the install settles: the bundled tier skipped the affected
   // extensions at boot, and a reload is what makes them appear without a server restart.
   void finished
     .then(() => getRegistry().reload())
     .catch(() => {});
-  return NextResponse.json({ ok: true, started: true, pkgDir }, { status: 202 });
+  return NextResponse.json({ ok: true, started: true, pkgDir: target.pkgDir }, { status: 202 });
 }

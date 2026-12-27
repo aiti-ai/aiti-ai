@@ -21,7 +21,7 @@
  * the reconcile's npm spawn cap (see progressMarkerStale) — a killed process never
  * removes it, and a marker nobody can vouch for must not keep the UI waiting.
  */
-import { readFileSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import { hostname } from "os";
 import { dirname, join, resolve } from "path";
 import { webRoot } from "./data-dir.ts";
@@ -41,6 +41,45 @@ export function bundledReconcileRoot(): string {
   const extDir = process.env.PI_WEB_EXTENSIONS_DIR?.trim();
   if (extDir) return dirname(resolve(extDir));
   return webRoot();
+}
+
+/** Where the reconcile script lives and the package root whose bundled extensions it
+ *  reconciles. Most installs keep both in one directory (`appDir === pkgDir`); the
+ *  Docker images keep the compiled app under `/opt/aiti/app` and the deployed
+ *  extensions (with their `node_modules` and manifest) under `/opt/aiti`, which is
+ *  the same split the entrypoint uses when it invokes the reconcile script directly. */
+export interface BundledReconcileTarget {
+  appDir: string;
+  pkgDir: string;
+}
+
+export function resolveBundledReconcileTarget(
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+): BundledReconcileTarget | null {
+  const hasScript = (dir: string): boolean => existsSync(join(dir, "bin", "bundled-extensions-reconcile.js"));
+  const hasExtensions = (dir: string): boolean => existsSync(join(dir, "extensions"));
+  const fromEnv = env.PI_WEB_PKG_DIR?.trim();
+  const appDirs = [fromEnv, cwd].filter((dir): dir is string => Boolean(dir));
+  for (const candidate of appDirs) {
+    const appDir = resolve(candidate);
+    if (!hasScript(appDir)) continue;
+    if (hasExtensions(appDir)) return { appDir, pkgDir: appDir };
+    // Separated layout (docker core/full and the ghcr thin image): the app dir
+    // has the script but no extensions/; the reconcile root is the parent of the
+    // configured extensions root, or the app's sibling directory. Never fall
+    // back to the home web root here — that is the user tier, not the bundled tree.
+    const roots: string[] = [];
+    const customRoot = env.PI_WEB_EXTENSIONS_ROOT?.trim();
+    if (customRoot) roots.push(dirname(resolve(customRoot)));
+    const deployed = env.PI_WEB_EXTENSIONS_DIR?.trim();
+    if (deployed) roots.push(dirname(resolve(deployed)));
+    roots.push(dirname(resolve(appDir)));
+    for (const pkgDir of roots) {
+      if (pkgDir !== appDir && hasExtensions(pkgDir)) return { appDir, pkgDir };
+    }
+  }
+  return null;
 }
 
 export function bundledReconcileMarkerPath(root: string = bundledReconcileRoot()): string {
