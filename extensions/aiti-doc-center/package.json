@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-doc-center",
-  "version": "0.1.26",
+  "version": "0.1.27",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -36,7 +36,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "12022ff70ae549d8",
+  "contentHash": "3797b7974de7b7fb",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

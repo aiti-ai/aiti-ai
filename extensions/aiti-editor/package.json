@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-editor",
-  "version": "1.0.39",
+  "version": "1.0.40",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -219,7 +219,7 @@
       }
     ]
   },
-  "contentHash": "c41567e8f676ec33",
+  "contentHash": "faf07d7b3a73ad8c",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-folder",
-  "version": "0.1.36",
+  "version": "0.1.37",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -39,7 +39,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "ec88a63b8944a398",
+  "contentHash": "ce55dc4df9a04ffd",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/session-manager",
-  "version": "0.2.45",
+  "version": "0.2.46",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -48,7 +48,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "39a658a41cbb842a",
+  "contentHash": "9dca28e724144a1a",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
