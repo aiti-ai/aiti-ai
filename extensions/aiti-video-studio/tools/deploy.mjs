@@ -2,9 +2,9 @@
 /**
  * aiti-video-studio · deploy to the pi-web extensions dir(s).
  *
- * Default: DEV instance only (~/.pi/web-dev/extensions/aiti-video-studio) + dev reload —
- * safe for iterative testing. Pass --prod to also deploy to ~/.pi/web/extensions and
- * reload the production instance (requires explicit operator consent — never automated).
+ * Targets follow the shared deploy-target contract (same as every other extension and what
+ * scripts/deploy-all.mjs forwards): no flag = dev + prod trees, --prod = prod only,
+ * --dev = dev only. Writing to prod only when it is in the selected target set.
  *
  * Steps: build the client bundle → copy the tree → verify the declared client bundle is in
  * every tree just written → notify extman reconcile-deps → reload.
@@ -19,9 +19,10 @@
  * via walk-up from the deployed extension dir.
  *
  * Usage:
- *   AITI_DEV_PORT=30142 node tools/deploy.mjs            # dev only
- *   AITI_DEV_PORT=30142 AITI_PROD_PORT=20341 node tools/deploy.mjs --prod
- *   PI_WEB_SKIP_BUILD=1 node tools/deploy.mjs            # ship the existing dist/ as-is
+ *   AITI_DEV_PORT=30142 AITI_PROD_PORT=20341 node tools/deploy.mjs        # dev + prod
+ *   AITI_DEV_PORT=30142 node tools/deploy.mjs --dev                       # dev only
+ *   AITI_PROD_PORT=20341 node tools/deploy.mjs --prod                     # prod only
+ *   PI_WEB_SKIP_BUILD=1 node tools/deploy.mjs                             # ship the existing dist/ as-is
  *
  * Instance address / base path: AITI_DEV_PORT / AITI_DEV_BASE_PATH (and the PROD pair), see
  * _shared/reload-instances.mjs. A shell that did not inherit them must pass them explicitly.
@@ -31,21 +32,21 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node
 import { join, resolve } from "node:path";
 import { deployTrees } from "../../_shared/deploy-target.mjs";
 import { checkExtensionDir } from "../../_shared/check-client-bundle.mjs";
-import { buildInstances, reloadInstances } from "../../_shared/reload-instances.mjs";
+import { reloadInstances } from "../../_shared/reload-instances.mjs";
 import { notifyReconcile } from "../../_shared/reconcile-deps.mjs";
 
 const EXT_ID = "aiti-video-studio";
 const DIST_FILE = "dist/aiti-video-studio-client.mjs";
 const root = resolve(import.meta.dirname, ".."); // .../aiti-video-studio
-const PROD = process.argv.includes("--prod");
 
 /** Human-readable list of missing declared client bundles (local; the shared helper dropped formatMissing). */
 function formatMissing(rows) {
   return rows.map((m) => `- [${m.root}] ${m.id}: ${m.path}`).join("\n");
 }
 
-// Default = dev tree; --prod = dev + prod (deploy-target honours PI_WEB_EXTENSIONS_DIR / PI_WEB_DEV_DIR).
-const targets = deployTrees(EXT_ID, { argv: PROD ? [] : ["--dev"] });
+// Canonical contract: no flag = dev + prod, --prod = prod only, --dev = dev only
+// (deploy-target honours PI_WEB_EXTENSIONS_DIR / PI_WEB_DEV_DIR).
+const targets = deployTrees(EXT_ID);
 
 function copyTree(src, dest) {
   mkdirSync(dest, { recursive: true });
@@ -103,9 +104,9 @@ if (missing.length) {
 }
 console.log(`[deploy] client bundle verified in ${targets.length} tree(s)`);
 
-// ── 4) extman shared-deps reconcile + hot reload (dev first; prod only with --prod) ──
-const instances = buildInstances().filter((i) => i.name === "dev" || PROD);
-await notifyReconcile("[deploy] ", { instances });
-await reloadInstances("[deploy] ", { instances });
+// ── 4) extman shared-deps reconcile + hot reload ──
+// The shared helpers reload/reconcile both instances; the targets above decide which trees are written.
+await notifyReconcile("[deploy] ");
+await reloadInstances("[deploy] ");
 
-console.log("[deploy] done" + (PROD ? " (dev+prod)" : " (dev only; use --prod for production)"));
+console.log(`[deploy] done (${targets.map((t) => t.name).join("+")})`);
