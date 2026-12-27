@@ -67,6 +67,18 @@ AI（你）只在创作期参与；运行期只有两个显式 AI 介入点：`a
 | code-first 用代码出片（无现成网页/3D 动画）：SPEC → `frame(t)` 纯函数 → `pi-web vs still` 看帧闭环 → record → verify | [references/code2video.md](./references/code2video.md) |
 | 排障、Standalone CLI（record/check/compose/crop/frame/still/pace/verify/beat…）、面板 @ 消息处理 | [references/ops.md](./references/ops.md) |
 
+## 示例与成品（video.aiti.pw）
+
+- 视频墙：[video.aiti.pw](https://video.aiti.pw/) · [English](https://video.aiti.pw/en/) —— 11 支 aiti 演示视频，
+  每支都保留完整 `scene.json` 与源素材；目录 JSON：<https://video.aiti.pw/videos.json>。
+- 源素材仓：[aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos)（[Gitee](https://gitee.com/aiti-ai/aiti-videos)）——
+  `videos/<slug>/{zh-CN,en-US}/` 下是 `scene.json`、目标页/素材与成片 `out/final.mp4`。
+- 先看这些成品：
+  - [feature-tour-showcase](https://video.aiti.pw/feature-tour-showcase/)（66s）—— 一条 scene 走完全流程（真实回放、标注/覆盖层、film、TTS+字幕、配乐避让、节拍分析、导出验收）
+  - [e02-gomoku](https://video.aiti.pw/e02-gomoku/) —— 真实页面流程 + `verify`/`expect` 断言
+  - [code2video-threejs](https://video.aiti.pw/code2video-threejs/) · [forbidden-city-3d](https://video.aiti.pw/forbidden-city-3d/) · [forbidden-city-snow](https://video.aiti.pw/forbidden-city-snow/) —— `surface: "film"` 纯代码出片（每帧是 t 的纯函数）
+- 本地模板：`demos/threejs-film/`、`demos/annotate-demo/`（随扩展分发）；skill 合集 README：[../README.md](../README.md)。
+
 ## 纪律（不读参考也必须遵守）
 
 - **不要凭猜测写 selector**：先用 chrome-devtools MCP 探索或 dryrun / `inspect` 探测；优先 `data-testid`、语义 role、明确文本。

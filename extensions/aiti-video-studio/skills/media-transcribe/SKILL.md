@@ -45,3 +45,9 @@ summary.en: "Use video_transcribe to turn any audio/video file (especially chat 
 - 首次转写可能需要数十秒（长音频分段转写）；扩展客户端在附件上传后会**自动后台预转写**，
   完成后目录里已有 `<stem>.transcript.md`——优先直接 read 旁车文件，能省一次转写。
 - 翻译字幕：产物 srt 可经面板「字幕翻译」（`POST .../subtitle/translate`）做多语言。
+
+## 示例
+
+[video.aiti.pw](https://video.aiti.pw/) 的每支视频页都提供旁车字幕（`subtitles.zh-CN.vtt` / `.srt`，
+链接见 [videos.json](https://video.aiti.pw/videos.json)），可作为产物格式的对照；源素材与成片在
+[aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos)。

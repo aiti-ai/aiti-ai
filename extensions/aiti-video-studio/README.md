@@ -19,6 +19,14 @@ This extension is part of the **aiti** ecosystem — a personal AI development w
 - Workbench & monorepo: <https://github.com/aiti-ai/aiti-ai>
 - Site: <https://aiti.pw>
 
+## Demos and finished videos
+
+Every demo on [video.aiti.pw](https://video.aiti.pw/) ([English](https://video.aiti.pw/en/)) is produced with
+Video Studio and keeps its full `scene.json` and source assets — catalog:
+<https://video.aiti.pw/videos.json>; sources:
+[aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos) ([Gitee](https://gitee.com/aiti-ai/aiti-videos));
+skill collection: [skills/README.md](skills/README.md).
+
 ## How it works
 
 ```

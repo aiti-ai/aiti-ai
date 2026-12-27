@@ -91,6 +91,19 @@ explicit AI touch points: the `ai-decide` decision point and `ai-fix` self-repai
 | Code-first video (no existing page / pure animation): SPEC → `frame(t)` pure function → `pi-web vs still` frame loop → record → verify | [references/code2video.md](./references/code2video.md) |
 | Troubleshooting, standalone CLI (record/check/compose/crop/frame/still/pace/verify/beat…), panel @ message handling | [references/ops.md](./references/ops.md) |
 
+## Examples and finished videos (video.aiti.pw)
+
+- Gallery: <https://video.aiti.pw/> · <https://video.aiti.pw/en/> — 11 aiti demo videos, each
+  keeps its full `scene.json` and source assets; catalog JSON: <https://video.aiti.pw/videos.json>.
+- Source repository: [aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos) ([Gitee](https://gitee.com/aiti-ai/aiti-videos)) —
+  `videos/<slug>/{zh-CN,en-US}/` holds `scene.json`, the target page/assets and `out/final.mp4`.
+- Start with:
+  - [feature-tour-showcase](https://video.aiti.pw/feature-tour-showcase/) (66s) — the whole pipeline in one scene
+    (real replay, annotations/overlays, film, TTS + subtitles, ducked music, beat analysis, export verification)
+  - [e02-gomoku](https://video.aiti.pw/e02-gomoku/) — real-page flow asserted with `verify`/`expect`
+  - [code2video-threejs](https://video.aiti.pw/code2video-threejs/) · [forbidden-city-3d](https://video.aiti.pw/forbidden-city-3d/) · [forbidden-city-snow](https://video.aiti.pw/forbidden-city-snow/) — code-first `surface: "film"` scenes (every frame a pure function of t)
+- Local templates: `demos/threejs-film/`, `demos/annotate-demo/` (shipped with the extension); skill collection README: [../README.md](../README.md).
+
 ## Discipline (required even without reading the references)
 
 - **Never guess selectors**: explore with the chrome-devtools MCP or probe with dryrun /

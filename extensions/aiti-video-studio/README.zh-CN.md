@@ -18,6 +18,13 @@ OpenAI 兼容 / 厂商 TTS）旁白 → ffmpeg 合成（光标/覆盖层/特效/
 - 工作台 / 生态仓库（aiti-agent，基于 pi-web）: <https://github.com/aiti-ai/aiti-ai>
 - 官网: <https://aiti.pw>
 
+## 成品视频
+
+[video.aiti.pw](https://video.aiti.pw/) 上的每支演示视频都由 Video Studio 制作，并保留完整
+`scene.json` 与源素材——目录：<https://video.aiti.pw/videos.json>；源仓：
+[aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos)（[Gitee](https://gitee.com/aiti-ai/aiti-videos)）；
+skill 合集：[skills/README.zh-CN.md](skills/README.zh-CN.md)。
+
 ## 工作原理
 
 ```

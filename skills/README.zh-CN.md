@@ -86,9 +86,18 @@ smoke）、`references/design-guide.md` 与 `references/conversion-whitelist.md`
 `film-scenes`、`code2video`、`ops`。相关 skill：`extension-ui`（面板操作）、`media-transcribe`
 （音视频转字幕）。
 
-**示例**：`extensions/aiti-video-studio/demos/threejs-film/`（code-first film 场景模板，含
-`scene.json`、`SPEC.md`、`VERIFY.md`）与 `demos/annotate-demo/`。
-**文档**：[扩展页](https://aiti.pw/extensions/aiti-video-studio.html)。
+**示例**：[video.aiti.pw](https://video.aiti.pw/) 视频墙有 11 支 aiti 演示成品视频（每支保留完整
+`scene.json` 与源素材——源仓 [aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos)，目录
+<https://video.aiti.pw/videos.json>）：先看
+[feature-tour-showcase](https://video.aiti.pw/feature-tour-showcase/)、
+[e02-gomoku](https://video.aiti.pw/e02-gomoku/)、
+[code2video-threejs](https://video.aiti.pw/code2video-threejs/)、
+[forbidden-city-3d](https://video.aiti.pw/forbidden-city-3d/)、
+[forbidden-city-snow](https://video.aiti.pw/forbidden-city-snow/)。本地模板：
+`extensions/aiti-video-studio/demos/threejs-film/`（code-first film 场景，含 `scene.json`、
+`SPEC.md`、`VERIFY.md`）与 `demos/annotate-demo/`。
+**文档**：[扩展页](https://aiti.pw/extensions/aiti-video-studio.html) ·
+[skill 合集 README](../extensions/aiti-video-studio/skills/README.zh-CN.md)。
 
 ## extension-ui
 
@@ -97,6 +106,9 @@ smoke）、`references/design-guide.md` 与 `references/conversion-whitelist.md`
 等待条件与危险操作保护。需要人在面板里操作或做 UI 自动化时使用；scene / API 撰写交给
 `video-authoring`。
 
+**示例**：同一个 [video.aiti.pw](https://video.aiti.pw/) 视频墙展示了面板完整操作流程的成品——
+[feature-tour-showcase](https://video.aiti.pw/feature-tour-showcase/) 带看面板全流程，
+[e02-gomoku](https://video.aiti.pw/e02-gomoku/) 是真实页面的完整流程。
 **文档**：[扩展页](https://aiti.pw/extensions/aiti-video-studio.html)。
 
 ## media-transcribe
@@ -107,6 +119,8 @@ smoke）、`references/design-guide.md` 与 `references/conversion-whitelist.md`
 `service` / `local` / `cloud` / `mock`，可带 `language` / `context` 提示；上传后扩展会在后台
 自动预转写，旁车文件往往已经就绪。
 
+**示例**：[video.aiti.pw](https://video.aiti.pw/) 的视频页都提供旁车字幕（`subtitles.<lang>.vtt` / `.srt`，
+链接见 <https://video.aiti.pw/videos.json>）作为产物格式对照。
 **文档**：[扩展页](https://aiti.pw/extensions/aiti-video-studio.html)。
 
 ## npm

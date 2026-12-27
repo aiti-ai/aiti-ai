@@ -269,3 +269,12 @@ video-authoring / extension-ui / media-transcribe SKILL.md files) —
   steps and redact details.
 - This skill only describes UI operation plus wait/protection rules; never treat a UI
   click flow as a reproducible scene script.
+
+## Examples and finished videos
+
+Every aiti demo video on [video.aiti.pw](https://video.aiti.pw/) ([English](https://video.aiti.pw/en/)) is
+produced with Video Studio and keeps its full `scene.json` and source assets
+([aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos) · [Gitee](https://gitee.com/aiti-ai/aiti-videos)).
+See [feature-tour-showcase](https://video.aiti.pw/feature-tour-showcase/) for the panel walkthrough and
+[e02-gomoku](https://video.aiti.pw/e02-gomoku/) for a full real-page flow. Skill collection README:
+[../README.md](../README.md).

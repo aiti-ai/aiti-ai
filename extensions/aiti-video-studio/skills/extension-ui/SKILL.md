@@ -236,3 +236,12 @@ page.getByRole("dialog", { name: /Video Studio|视频工作室/ });
 - **scene.json / API / 录制流水线 / 排障**：[`video-authoring`](../video-authoring/SKILL.md)。
   任何 schema、动作原语、TTS、media、dynamic、redact 细节都以它为准。
 - 本 skill 只描述 UI 操作与等待/保护规则；不要把 UI 点击流程当成可复现的 scene 脚本。
+
+## 示例与成品
+
+[video.aiti.pw](https://video.aiti.pw/)（[English](https://video.aiti.pw/en/)）的 aiti 演示视频都由
+Video Studio 制作，每支带完整 `scene.json` 与源素材（[aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos) ·
+[Gitee](https://gitee.com/aiti-ai/aiti-videos)）。例如
+[feature-tour-showcase](https://video.aiti.pw/feature-tour-showcase/) 展示面板全流程界面，
+[e02-gomoku](https://video.aiti.pw/e02-gomoku/) 是真实页面的完整操作流程。skill 合集 README：
+[../README.zh-CN.md](../README.zh-CN.md)。

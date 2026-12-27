@@ -42,3 +42,10 @@ transcript (truncated at 20000 characters); quote it directly, no further `read`
   directly, it saves a full transcription round.
 - Translating subtitles: the produced srt can go through the panel's subtitle
   translation (`POST .../subtitle/translate`) for multi-language output.
+
+## Examples
+
+Every video page on [video.aiti.pw](https://video.aiti.pw/) ships sidecar subtitles
+(`subtitles.zh-CN.vtt` / `.srt`, linked from [videos.json](https://video.aiti.pw/videos.json)) as a
+reference for the artifact layout; sources and finished videos live in
+[aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos).

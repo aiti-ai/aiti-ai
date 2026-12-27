@@ -92,9 +92,19 @@ validation → record → check artifacts (`final.mp4`, `final.srt` / `final.vtt
 `motion-graphics`, `film-scenes`, `code2video`, `ops`. Related skills: `extension-ui` (panel
 operation), `media-transcribe` (media → subtitles).
 
-**Examples**: `extensions/aiti-video-studio/demos/threejs-film/` (code-first film scene
-template with `scene.json`, `SPEC.md`, `VERIFY.md`) and `demos/annotate-demo/`.
-**Docs**: [extension page](https://aiti.pw/extensions/aiti-video-studio.html).
+**Examples**: the [video.aiti.pw](https://video.aiti.pw/) gallery holds 11 finished aiti demo videos
+(each keeps its full `scene.json` and source assets — sources in
+[aiti-ai/aiti-videos](https://github.com/aiti-ai/aiti-videos), catalog
+<https://video.aiti.pw/videos.json>): start with
+[feature-tour-showcase](https://video.aiti.pw/feature-tour-showcase/),
+[e02-gomoku](https://video.aiti.pw/e02-gomoku/),
+[code2video-threejs](https://video.aiti.pw/code2video-threejs/),
+[forbidden-city-3d](https://video.aiti.pw/forbidden-city-3d/) and
+[forbidden-city-snow](https://video.aiti.pw/forbidden-city-snow/). Local templates:
+`extensions/aiti-video-studio/demos/threejs-film/` (code-first film scene with `scene.json`,
+`SPEC.md`, `VERIFY.md`) and `demos/annotate-demo/`.
+**Docs**: [extension page](https://aiti.pw/extensions/aiti-video-studio.html) ·
+[skill collection README](../extensions/aiti-video-studio/skills/README.md).
 
 ## extension-ui
 
@@ -104,6 +114,10 @@ export settings, artifacts and live demo controls — with stable selectors
 destructive-action guards. Use it when a human must act in the panel or UI automation is
 required; scene/API authoring is delegated to `video-authoring`.
 
+**Examples**: the same [video.aiti.pw](https://video.aiti.pw/) gallery shows the panel in
+finished videos — [feature-tour-showcase](https://video.aiti.pw/feature-tour-showcase/)
+walks the panel end to end, [e02-gomoku](https://video.aiti.pw/e02-gomoku/) is a full
+real-page flow.
 **Docs**: [extension page](https://aiti.pw/extensions/aiti-video-studio.html).
 
 ## media-transcribe
@@ -115,6 +129,9 @@ Video Studio workspace; `read` cannot open media) into timestamped text plus sid
 optional `language` / `context` hints; files are pre-transcribed in the background after upload
 so the sidecars are often ready before you ask.
 
+**Examples**: [video.aiti.pw](https://video.aiti.pw/) video pages ship sidecar subtitles
+(`subtitles.<lang>.vtt` / `.srt`, linked from <https://video.aiti.pw/videos.json>) as the
+reference artifact layout.
 **Docs**: [extension page](https://aiti.pw/extensions/aiti-video-studio.html).
 
 ## npm
