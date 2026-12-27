@@ -8,6 +8,7 @@ import { useI18n, useIsMobile, apiUrl, BASE_PATH } from "../host-shim";
 import { UrlRow, SchemaForm, ConfirmDialog, providerDisplayLabel, MiniQr } from "../dialog/shared";
 import { CliLogin } from "../CliLogin";
 import { identityView, modeOf, ddnsBadge, portmapProbeView } from "../lib-shared";
+import { groupTunnelOptions } from "../tunnel-groups";
 import type { ExposeInfo, SelfState, ServicesResponse } from "../dialog/types";
 import type { ParamSpec } from "../types-shim";
 
@@ -606,7 +607,8 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   const [sites, setSites] = useState<string[]>([]);
   const [tcpTunnels, setTcpTunnels] = useState<string[]>([]);
   const [tunnelSchemas, setTunnelSchemas] = useState<Record<string, ParamSpec[]> | null>(null);
-  const [tunnelMetas, setTunnelMetas] = useState<Record<string, { favorite?: boolean; dangerous?: boolean }> | null>(null);
+  const [tunnelMetas, setTunnelMetas] = useState<Record<string, { favorite?: boolean; dangerous?: boolean; group?: "vpn" | "tunnel"; order?: number }> | null>(null);
+  const [tunnelGroups, setTunnelGroups] = useState<Array<{ id: string; label: string; order: number }> | null>(null);
   const [loginTargets, setLoginTargets] = useState<string[]>([]);
   const [authSchemas, setAuthSchemas] = useState<Record<string, ParamSpec[]> | null>(null);
   // provider 页面元数据(label/已配置)来自库——picker 显示友好名称用
@@ -866,6 +868,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
         setProvider((cur) => (cur === null ? (order.includes(preferred) ? preferred : (order[0] ?? "portal")) : cur));
         if (d.tunnelSchemas) setTunnelSchemas(d.tunnelSchemas);
         if (d.tunnelMetas) setTunnelMetas(d.tunnelMetas);
+        if (Array.isArray(d.tunnelGroups)) setTunnelGroups(d.tunnelGroups);
         if (Array.isArray(d.loginTargets)) setLoginTargets(d.loginTargets);
         if (d.authProviderSchemas) setAuthSchemas(d.authProviderSchemas);
         if (d.authMetas) setAuthMetas(d.authMetas);
@@ -1288,18 +1291,19 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
             <span style={fieldLabel}>{t("services.exposeTunnelTool")}</span>
             <div style={fieldControl}>
               <select value={tunnel} onChange={(e) => setTunnel(e.target.value)} style={{ ...select, flex: "1 1 150px", width: "auto" }}>
-                {[...Object.entries(tunnelSchemas ?? {})]
-                  .filter(([p]) => !tunnelMetas?.[p]?.dangerous && p !== "command")
-                  .filter(([p]) => protocol !== "tcp" || tcpTunnels.includes(p))
-                  .sort((a, b) => {
-                    const fa = tunnelMetas?.[a[0]]?.favorite ? 1 : 0;
-                    const fb = tunnelMetas?.[b[0]]?.favorite ? 1 : 0;
-                    if (fa !== fb) return fb - fa;
-                    return a[1].length - b[1].length;
-                  })
-                  .map(([k]) => (
-                    <option key={k} value={k}>{k}{tunnelMetas?.[k]?.favorite ? " ★" : ""}</option>
-                  ))}
+                {(() => {
+                  const entries = Object.entries(tunnelSchemas ?? {})
+                    .filter(([p]) => !tunnelMetas?.[p]?.dangerous && p !== "command")
+                    .filter(([p]) => protocol !== "tcp" || tcpTunnels.includes(p));
+                  const counts: Record<string, number> = Object.fromEntries(entries.map(([k, specs]) => [k, specs.length]));
+                  return groupTunnelOptions(entries.map(([k]) => k), tunnelMetas, tunnelGroups, counts).map((g) => (
+                    <optgroup key={g.id} label={g.label}>
+                      {g.types.map((k) => (
+                        <option key={k} value={k}>{k}{tunnelMetas?.[k]?.favorite ? " ★" : ""}</option>
+                      ))}
+                    </optgroup>
+                  ));
+                })()}
               </select>
             </div>
           </div>

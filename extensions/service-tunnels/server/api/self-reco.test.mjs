@@ -217,3 +217,44 @@ test("⑨ easytier 候选：已安装或允许下载时可用；phoneAccess 通�
   assert.equal(ch.phoneAccess.setupUrl, phoneAccess.setupUrl);
   assert.equal(ch.url, phoneAccess.phoneUrl);
 });
+
+test("⑩ tailscale 候选：CLI 可用才出现；VPN 分组/easytier 在前；推荐顺序不变", async () => {
+  globalThis.__piServiceTunnels = mockSt({ tools: [{ name: "tailscale", source: "/usr/bin/tailscale" }] });
+  let d = await getJson(await handleApi(new Request("http://x/s"), makeCtx(["self-reco"])));
+  const ts = d.candidates.find((c) => c.id === "tailscale");
+  assert.equal(ts?.available, true);
+  assert.equal(ts?.tunnel, "tailscale");
+  assert.equal(ts?.mode, "tunnel");
+  assert.equal(ts?.group, "vpn");
+  assert.equal(ts?.order, 20);
+  const eas = d.candidates.find((c) => c.id === "easytier");
+  assert.equal(eas?.group, "vpn");
+  assert.equal(eas?.order, 10);
+  // array order stays vhost -> tunnel -> easytier -> tailscale (recommendation priority)
+  const ids = d.candidates.map((c) => c.id);
+  assert.ok(ids.indexOf("easytier") < ids.indexOf("tailscale"));
+  // tailscale alone (no easytier, allowDownload=false) becomes the safe fallback
+  resetToolStatusCache();
+  globalThis.__piServiceTunnels = mockSt({ tools: [{ name: "tailscale", source: "/usr/bin/tailscale" }], allowDownload: false });
+  d = await getJson(await handleApi(new Request("http://x/s"), makeCtx(["self-reco"])));
+  assert.equal(d.candidates.find((c) => c.id === "tailscale")?.recommended, true);
+
+  // installed tailscale (allowDownload irrelevant) + easytier -> easytier keeps priority
+  resetToolStatusCache();
+  globalThis.__piServiceTunnels = mockSt({
+    tools: [{ name: "tailscale", source: "/usr/bin/tailscale" }, { name: "easytier", source: "/x/easytier" }],
+    allowDownload: false,
+  });
+  d = await getJson(await handleApi(new Request("http://x/s"), makeCtx(["self-reco"])));
+  assert.equal(d.candidates.find((c) => c.id === "easytier")?.recommended, true);
+  assert.ok(!d.candidates.find((c) => c.id === "tailscale")?.recommended);
+
+  // missing CLI -> unavailable with actionable reason (never auto-downloaded)
+  resetToolStatusCache();
+  globalThis.__piServiceTunnels = mockSt({ tools: [], allowDownload: true });
+  d = await getJson(await handleApi(new Request("http://x/s"), makeCtx(["self-reco"])));
+  const missing = d.candidates.find((c) => c.id === "tailscale");
+  assert.equal(missing?.available, false);
+  assert.equal(missing?.reason, "no-tailscale-tool");
+  assert.equal(missing?.group, "vpn");
+});

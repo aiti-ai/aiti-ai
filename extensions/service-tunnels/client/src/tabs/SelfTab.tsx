@@ -7,6 +7,7 @@ import { ConfirmDialog, NoAuthBadge, UrlRow, SchemaForm, providerDisplayLabel, M
 import { CliLogin } from "../CliLogin";
 import { SvcManagerCard } from "./SvcManagerCard";
 import { portmapProbeView } from "../lib-shared";
+import { groupTunnelOptions } from "../tunnel-groups";
 import type { ExposeInfo, SelfState } from "../dialog/types";
 import type { ParamSpec } from "../types-shim";
 
@@ -72,7 +73,8 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
   // 隧道类型 schema 驱动(与 Ports 页同一数据源):serveo/bore/natapp/自定义
   // 类型都会出现,command 等 dangerous 类型隐藏——不再硬编码 4 项
   const [tunnelSchemas, setTunnelSchemas] = useState<Record<string, ParamSpec[]> | null>(null);
-  const [tunnelMetas, setTunnelMetas] = useState<Record<string, { favorite?: boolean; dangerous?: boolean }> | null>(null);
+  const [tunnelMetas, setTunnelMetas] = useState<Record<string, { favorite?: boolean; dangerous?: boolean; group?: "vpn" | "tunnel"; order?: number }> | null>(null);
+  const [tunnelGroups, setTunnelGroups] = useState<Array<{ id: string; label: string; order: number }> | null>(null);
   const [loginTargets, setLoginTargets] = useState<string[]>([]);
   // 隧道/provider 参数(schema 驱动,与 Ports 页同款)——ngrok 等类型需要 token/domain
   const [tunnelParams, setTunnelParams] = useState<Record<string, string>>({});
@@ -138,7 +140,7 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
   useEffect(() => {
     fetch(`${apiUrl("/api/extensions/service-tunnels/status")}?lang=${encodeURIComponent(selfLocale)}`)
       .then((r) => r.json())
-      .then((d: { providerOrder?: string[]; defaultProvider?: string; tunnelSchemas?: Record<string, ParamSpec[]>; tunnelMetas?: Record<string, { favorite?: boolean; dangerous?: boolean }>; loginTargets?: string[]; authProviderSchemas?: Record<string, ParamSpec[]>; authMetas?: Record<string, { label?: string }>; userManagers?: string[] }) => {
+      .then((d: { providerOrder?: string[]; defaultProvider?: string; tunnelSchemas?: Record<string, ParamSpec[]>; tunnelMetas?: Record<string, { favorite?: boolean; dangerous?: boolean; group?: "vpn" | "tunnel"; order?: number }>; tunnelGroups?: Array<{ id: string; label: string; order: number }>; loginTargets?: string[]; authProviderSchemas?: Record<string, ParamSpec[]>; authMetas?: Record<string, { label?: string }>; userManagers?: string[] }) => {
         // provider 顺序/默认值由库下发(authelia 可用性、Windows 回退等都在
         // service-tunnels 内决定)——oauth2-proxy 等在此出现,无硬编码
         const order = d.providerOrder ?? ["portal", "basic"];
@@ -147,6 +149,7 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
         if (self?.auth && order.includes(self.auth)) setAuth(self.auth);
         if (d.tunnelSchemas) setTunnelSchemas(d.tunnelSchemas);
         if (d.tunnelMetas) setTunnelMetas(d.tunnelMetas);
+        if (Array.isArray(d.tunnelGroups)) setTunnelGroups(d.tunnelGroups);
         if (Array.isArray(d.loginTargets)) setLoginTargets(d.loginTargets);
         if (d.authProviderSchemas) setAuthSchemas(d.authProviderSchemas);
         if (d.authMetas) setAuthMetas(d.authMetas);
@@ -576,18 +579,19 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
             <label style={{ fontSize: 12, color: "var(--text-muted)" }}>
               {t("services.selfTunnel")}:
               <select value={tunnel} onChange={(e) => setTunnel(e.target.value)} style={{ ...select, marginLeft: 4 }}>
-                {[...Object.entries(tunnelSchemas ?? {})]
-                  // 与 Ports 页同一过滤:dangerous 类型(纯 command 等)不出现
-                  .filter(([p]) => !tunnelMetas?.[p]?.dangerous && p !== "command")
-                  .sort((a, b) => {
-                    const fa = tunnelMetas?.[a[0]]?.favorite ? 1 : 0;
-                    const fb = tunnelMetas?.[b[0]]?.favorite ? 1 : 0;
-                    if (fa !== fb) return fb - fa;
-                    return a[1].length - b[1].length;
-                  })
-                  .map(([k]) => (
-                    <option key={k} value={k}>{k}{tunnelMetas?.[k]?.favorite ? " ★" : ""}</option>
-                  ))}
+                {(() => {
+                  const entries = Object.entries(tunnelSchemas ?? {})
+                    // Same filter as the Ports tab: dangerous types (e.g. command) are hidden
+                    .filter(([p]) => !tunnelMetas?.[p]?.dangerous && p !== "command");
+                  const counts: Record<string, number> = Object.fromEntries(entries.map(([k, specs]) => [k, specs.length]));
+                  return groupTunnelOptions(entries.map(([k]) => k), tunnelMetas, tunnelGroups, counts).map((g) => (
+                    <optgroup key={g.id} label={g.label}>
+                      {g.types.map((k) => (
+                        <option key={k} value={k}>{k}{tunnelMetas?.[k]?.favorite ? " ★" : ""}</option>
+                      ))}
+                    </optgroup>
+                  ));
+                })()}
               </select>
             </label>
           )}

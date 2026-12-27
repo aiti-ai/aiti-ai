@@ -83,7 +83,7 @@ import {
   getBaseDomains,
   getLocalhostVhostUrls,
 } from "./proxy-shared.ts";
-import { detectProtocol, type TunnelConfig, type ParamSpec } from "service-tunnels";
+import { detectProtocol, localizeTunnelGroups, type TunnelConfig, type ParamSpec } from "service-tunnels";
 import { getInjectRegistry } from "./inject-registry.ts";
 // M3 分域：新功能域（先于遗留 if 链尝试；null = 非本域 → 继续遗留路由）
 import { handleExtrasApi } from "./api/extras.ts";
@@ -508,6 +508,7 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
         providerOrder: st.auth.providerOrder(),
         defaultProvider: st.auth.defaultProvider(),
         tunnelSchemas: st.schemas.tunnels(lang),
+        tunnelGroups: typeof st.schemas.tunnelGroups === "function" ? st.schemas.tunnelGroups(lang) : localizeTunnelGroups(lang),
         tunnelMetas: st.schemas.metas(),
         // Tunnel types that declare a CLI sign-in spec (st.login.targets()); the
         // client shows a generic sign-in panel when one of these is selected.

@@ -74,6 +74,13 @@ function easytierAvailable(toolStatus: unknown, allowDownload: boolean): boolean
   return (entry.source ?? null) !== null || allowDownload;
 }
 
+/** Tailscale CLI availability: system-only tool (never auto-downloaded). */
+function tailscaleAvailable(toolStatus: unknown): boolean {
+  const list = Array.isArray(toolStatus) ? toolStatus as Array<{ name?: string; source?: unknown }> : [];
+  const entry = list.find((t) => t?.name === "tailscale");
+  return !!entry && (entry.source ?? null) !== null;
+}
+
 /** 部署域名（剔 IP 字面量后；getBaseDomains 已剔，这里再兜一层）。 */
 function baseDomains(): string[] {
   return getBaseDomains().filter((d) => {
@@ -105,6 +112,10 @@ interface RecoCandidate {
   https?: boolean;
   badges?: string[];
   reason?: string | null;
+  /** Display group; "vpn" is listed first (EasyTier then Tailscale). */
+  group?: "vpn";
+  /** Sort order within the group (lower first). */
+  order?: number;
 }
 
 export async function handleSelfRecoApi(
@@ -191,9 +202,30 @@ export async function handleSelfRecoApi(
       tunnel: "easytier",
       badges: ["password-only", "any-network", "easytier"],
       reason: null,
+      group: "vpn",
+      order: 10,
     });
   } else {
-    candidates.push({ id: "easytier", available: false, reason: "no-easytier-tool" });
+    candidates.push({ id: "easytier", available: false, reason: "no-easytier-tool", group: "vpn", order: 10 });
+  }
+
+  // ②c tailscale —— Serve over a private tailnet (default) or Funnel; system CLI
+  // must be installed + logged in (expose reports `tailscale up` hint when needed).
+  // Array order keeps recommendation priority vhost -> tunnel -> easytier -> tailscale.
+  if (tailscaleAvailable(toolList)) {
+    candidates.push({
+      id: "tailscale",
+      available: true,
+      mode: "tunnel",
+      auth: "portal",
+      tunnel: "tailscale",
+      badges: ["password-only", "any-network", "tailscale"],
+      reason: null,
+      group: "vpn",
+      order: 20,
+    });
+  } else {
+    candidates.push({ id: "tailscale", available: false, reason: "no-tailscale-tool", group: "vpn", order: 20 });
   }
 
   // ③ lan —— 局域网直连（唯一无认证候选；只在清单出现，永不推荐）

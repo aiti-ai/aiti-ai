@@ -14,7 +14,7 @@ import { useI18n, apiUrl, showToast } from "./host-shim";
 import { usePresent } from "@aiti-ai/ext-shared/ext-float-dock";
 import { qrDataUrl, downloadQrPng } from "./qr";
 import { FaceCaptureModal } from "./face-capture";
-import { MOBILE_KEY, REMEMBER_KEY, tierParams, confirmNeeded, pickCandidate, pickTunnelTool, resolveReadyUrl, upgradeToPageProto, faceSelectable, schemeKey, appendQuery, launchUrlSafe, exposeToUrls, loadSourceMemory, saveSourceMemory, pageReachability, type Source, type MobileLaunch, type Reco, type RecoCandidate, type PhoneAccessInfo } from "./mobile-logic";
+import { MOBILE_KEY, REMEMBER_KEY, tierParams, confirmNeeded, pickCandidate, pickTunnelTool, resolveReadyUrl, upgradeToPageProto, faceSelectable, schemeKey, groupCandidates, appendQuery, launchUrlSafe, exposeToUrls, loadSourceMemory, saveSourceMemory, pageReachability, type Source, type MobileLaunch, type Reco, type RecoCandidate, type PhoneAccessInfo } from "./mobile-logic";
 import { NoAuthBadge } from "./dialog/shared";
 import { BotChannelsColumn } from "./bot-channels";
 
@@ -270,13 +270,14 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
           mode: c.mode ?? "proxy",
           provider: c.auth === "none" ? "none" : (c.auth ?? "portal"),
           policy: params.policy,
-          ...(c.id === "tunnel" ? { tunnel: pickTunnelTool(c, tunnelTool) } : c.id === "easytier" ? { tunnel: "easytier" } : {}),
+          ...(c.id === "tunnel" ? { tunnel: pickTunnelTool(c, tunnelTool) } : c.id === "easytier" ? { tunnel: "easytier" } : c.id === "tailscale" ? { tunnel: "tailscale", tunnelParams: { access: "serve" } } : {}),
           ...(params.providerParams ? { providerParams: params.providerParams } : {}),
         };
         const d = await post("self-expose", body);
         if (d.error) { setError(String(d.error)); return; }
-        const directPhone = (d.result as { phoneAccess?: PhoneAccessInfo } | undefined)?.phoneAccess;
-        if (directPhone) setPhoneAccess(directPhone);
+        const res = d.result as { phoneAccess?: PhoneAccessInfo; error?: unknown } | undefined;
+        if (res?.error) { setError(String(res.error)); return; }
+        if (res?.phoneAccess) setPhoneAccess(res.phoneAccess);
       }
       remember(c.id);
       load(false);
@@ -358,6 +359,19 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
 
   const riskyNote = candidate ? confirmNeeded(candidate) : false; // 确认弹层单独渲染
   void riskyNote;
+
+  const schemeGroups = (list: RecoCandidate[]) => groupCandidates(list).map((g) => (
+    <div key={g.id} style={{ ...row, flexWrap: "wrap" }}>
+      <span style={{ color: "var(--text-muted)", fontSize: 11 }}>{g.id === "vpn" ? t("mobile.groupVpn") : t("mobile.scheme")}:</span>
+      {g.candidates.map((c) => (
+        <button key={c.id} type="button" disabled={busy}
+          onClick={() => { setCandidate(c); setTunnelTool(pickTunnelTool(c, tunnelTool)); setTier(faceSelectable(c, pageHttps()) ? "face" : "password"); }}
+          style={{ ...btn, fontSize: 11, padding: "0 8px", height: 26, background: candidate?.id === c.id ? "var(--accent)" : "var(--bg-hover)", color: candidate?.id === c.id ? "#fff" : "var(--text)", borderColor: candidate?.id === c.id ? "var(--accent)" : "var(--border)" }}>
+          {t(schemeKey(c.id))}
+        </button>
+      ))}
+    </div>
+  ));
 
   // Tunnel tool picker row (only when the tunnel candidate has >1 usable tool —
   // trycloudflare.com is occasionally unreachable, so cloudflared/ngrok/frpc are switchable)
@@ -476,17 +490,10 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
                     })}
                   </div>
                   {tier === "face" && !candidate.https && <div style={{ ...row, color: "var(--text-muted)", fontSize: 11 }}>{t("mobile.httpsHint")}</div>}
-                  <div style={{ ...row, flexWrap: "wrap" }}>
-                    <span style={{ color: "var(--text-muted)", fontSize: 11 }}>{t("mobile.scheme")}:</span>
-                    {(reco?.candidates ?? []).filter((c) => c.available && !confirmNeeded(c)).map((c) => (
-                      <button key={c.id} type="button" disabled={busy}
-                        onClick={() => { setCandidate(c); setTunnelTool(pickTunnelTool(c, tunnelTool)); setTier(faceSelectable(c, pageHttps()) ? "face" : "password"); }}
-                        style={{ ...btn, fontSize: 11, padding: "0 8px", height: 26, background: candidate.id === c.id ? "var(--accent)" : "var(--bg-hover)", color: candidate.id === c.id ? "#fff" : "var(--text)", borderColor: candidate.id === c.id ? "var(--accent)" : "var(--border)" }}>
-                        {t(schemeKey(c.id))}
-                      </button>
-                    ))}
-                    {(candidate.badges ?? []).map(badge)}
-                  </div>
+                  {schemeGroups((reco?.candidates ?? []).filter((c) => c.available && !confirmNeeded(c)))}
+                  {(candidate.badges ?? []).length > 0 && (
+                    <div style={{ ...row, flexWrap: "wrap" }}>{(candidate.badges ?? []).map(badge)}</div>
+                  )}
                   {tunnelToolRow}
                 </>
               )}
@@ -502,17 +509,10 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
           {/* 已有用户：只暴露 */}
           {view === "expose-only" && candidate && (
             <div>
-              <div style={{ ...row, flexWrap: "wrap" }}>
-                <span style={{ color: "var(--text-muted)", fontSize: 11 }}>{t("mobile.scheme")}:</span>
-                {(reco?.candidates ?? []).filter((c) => c.available && !confirmNeeded(c)).map((c) => (
-                  <button key={c.id} type="button" disabled={busy}
-                    onClick={() => { setCandidate(c); setTunnelTool(pickTunnelTool(c, tunnelTool)); setTier(faceSelectable(c, pageHttps()) ? "face" : "password"); }}
-                    style={{ ...btn, fontSize: 11, padding: "0 8px", height: 26, background: candidate.id === c.id ? "var(--accent)" : "var(--bg-hover)", color: candidate.id === c.id ? "#fff" : "var(--text)", borderColor: candidate.id === c.id ? "var(--accent)" : "var(--border)" }}>
-                    {t(schemeKey(c.id))}
-                  </button>
-                ))}
-                {(candidate.badges ?? []).map(badge)}
-              </div>
+              {schemeGroups((reco?.candidates ?? []).filter((c) => c.available && !confirmNeeded(c)))}
+              {(candidate.badges ?? []).length > 0 && (
+                <div style={{ ...row, flexWrap: "wrap" }}>{(candidate.badges ?? []).map(badge)}</div>
+              )}
               {tunnelToolRow}
               <div style={{ ...row, justifyContent: "flex-end" }}>
                 <button type="button" style={btn} disabled={busy} onClick={() => { setView("list"); load(true); }}>{t("mobile.switchScheme")}</button>
@@ -613,27 +613,34 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
           {/* S5 清单（换个方案 / deep 探测） */}
           {view === "list" && (
             <div>
-              {(reco?.candidates ?? []).map((c) => {
-                const label = t(`mobile.scheme${c.id.charAt(0).toUpperCase()}${c.id.slice(1)}`);
-                const deepPending = c.reason === "deep-only";
-                return (
-                  <div key={c.id} style={{ ...row, justifyContent: "space-between", borderTop: "1px solid var(--border)", paddingTop: 8 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>
-                      <strong>{label}</strong>
-                      {c.recommended && h_chip("★")}
-                      {(c.badges ?? []).map((b) => h_chip(t(`mobile.badge.${b}`), b === "no-auth"))}
-                      {!c.available && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{t(`mobile.reason.${c.reason}`)}</span>}
-                      {deepPending && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("mobile.reason.deep-only")}</span>}
-                    </div>
-                    {c.available && (
-                      <button type="button" style={btn} disabled={busy}
-                        onClick={() => { setCandidate(c); setTunnelTool(pickTunnelTool(c, tunnelTool)); if (confirmNeeded(c)) setView("confirm"); else if (!reco?.hasUsers) setView("first"); else void doExpose(c); }}>
-                        {t("mobile.exposeOnly")}
-                      </button>
-                    )}
+              {groupCandidates(reco?.candidates ?? []).map((g) => (
+                <div key={g.id}>
+                  <div style={{ fontSize: 10, color: "var(--text-muted)", fontWeight: 600, marginTop: 6 }}>
+                    {g.id === "vpn" ? t("mobile.groupVpn") : t("mobile.groupOther")}
                   </div>
-                );
-              })}
+                  {g.candidates.map((c) => {
+                    const label = t(`mobile.scheme${c.id.charAt(0).toUpperCase()}${c.id.slice(1)}`);
+                    const deepPending = c.reason === "deep-only";
+                    return (
+                      <div key={c.id} style={{ ...row, justifyContent: "space-between", borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>
+                          <strong>{label}</strong>
+                          {c.recommended && h_chip("★")}
+                          {(c.badges ?? []).map((b) => h_chip(t(`mobile.badge.${b}`), b === "no-auth"))}
+                          {!c.available && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{t(`mobile.reason.${c.reason}`)}</span>}
+                          {deepPending && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("mobile.reason.deep-only")}</span>}
+                        </div>
+                        {c.available && (
+                          <button type="button" style={btn} disabled={busy}
+                            onClick={() => { setCandidate(c); setTunnelTool(pickTunnelTool(c, tunnelTool)); if (confirmNeeded(c)) setView("confirm"); else if (!reco?.hasUsers) setView("first"); else void doExpose(c); }}>
+                            {t("mobile.exposeOnly")}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
               <div style={{ ...row, justifyContent: "flex-end" }}>
                 <button type="button" style={btn} onClick={onOpenSelf} title={t("mobile.fullSettingsTitle")}>{t("mobile.fullSettings")}</button>
               </div>

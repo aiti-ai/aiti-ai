@@ -121,6 +121,15 @@ export interface RecoCandidate {
   https?: boolean;
   badges?: string[];
   reason?: string | null;
+  /** Display group: VPN candidates (EasyTier, Tailscale) render first. */
+  group?: "vpn";
+  /** Sort order within the group (lower first). */
+  order?: number;
+}
+
+export interface CandidateGroup {
+  id: "vpn" | "other";
+  candidates: RecoCandidate[];
 }
 
 export interface PhoneAccessInfo {
@@ -172,6 +181,24 @@ export function pickCandidate(reco: Reco, remembered?: { id?: string } | null): 
   }
   const rec = reco.candidates.find((c) => c.recommended && c.available && !c.risk) ?? null;
   return { candidate: rec, rememberedGone: !!(remembered?.id && rec) };
+}
+
+/** Display grouping for candidate buttons: VPN group first (ordered by
+ *  candidate.order, so EasyTier precedes Tailscale), then everything else in
+ *  its original order. Does not affect recommendation (computed server-side
+ *  in candidate-array order: vhost -> tunnel -> easytier -> tailscale). */
+export function groupCandidates(candidates: RecoCandidate[]): CandidateGroup[] {
+  const indexed = candidates.map((c, i) => ({ c, i }));
+  const vpn = indexed.filter(({ c }) => c.group === "vpn").sort((a, b) => {
+    const oa = typeof a.c.order === "number" ? a.c.order : 100;
+    const ob = typeof b.c.order === "number" ? b.c.order : 100;
+    return oa !== ob ? oa - ob : a.i - b.i;
+  });
+  const other = indexed.filter(({ c }) => c.group !== "vpn");
+  const out: CandidateGroup[] = [];
+  if (vpn.length) out.push({ id: "vpn", candidates: vpn.map(({ c }) => c) });
+  if (other.length) out.push({ id: "other", candidates: other.map(({ c }) => c) });
+  return out;
 }
 
 /** Tunnel tool choice for the tunnel candidate: the remembered tool if still

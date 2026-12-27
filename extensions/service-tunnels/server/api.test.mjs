@@ -106,6 +106,8 @@ test("GET /status — 完整状态形状（providers/schemas/exposes/self/preset
   assert.equal(d.exposes[0].params.token, "••••oken");
   assert.deepEqual(d.providers, ["basic", "authelia"]);
   assert.ok(d.tunnelSchemas.cloudflared);
+  assert.deepEqual(d.tunnelGroups.map((g) => g.id), ["vpn", "tunnel"]);
+  assert.equal(d.tunnelGroups[0].label, "VPN");
   assert.deepEqual(d.loginTargets, ["acme", "devtunnel"]);
   assert.ok(d.authProviderSchemas.basic);
   assert.equal(d.self.port, 3000);

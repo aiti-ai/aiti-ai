@@ -176,4 +176,22 @@ test("pageReachability：回环/局域网/公网三档（v2 当前页源可达�
   assert.equal(logic.pageReachability(null), "public");
 });
 
+test("groupCandidates：VPN 组置顶（EasyTier→Tailscale），其余候选保持原顺序", () => {
+  const list = [
+    { id: "vhost", available: true },
+    { id: "easytier", available: true, group: "vpn", order: 10 },
+    { id: "tailscale", available: true, group: "vpn", order: 20 },
+    { id: "tunnel", available: true },
+    { id: "lan", available: true },
+  ];
+  const groups = logic.groupCandidates(list);
+  assert.deepEqual(groups.map((g) => g.id), ["vpn", "other"]);
+  assert.deepEqual(groups[0].candidates.map((c) => c.id), ["easytier", "tailscale"]);
+  assert.deepEqual(groups[1].candidates.map((c) => c.id), ["vhost", "tunnel", "lan"]);
+  // order overrides original position inside VPN group; only VPN present → single group
+  assert.deepEqual(logic.groupCandidates([{ id: "tailscale", available: true, group: "vpn", order: 20 }, { id: "easytier", available: true, group: "vpn", order: 10 }])[0].candidates.map((c) => c.id), ["easytier", "tailscale"]);
+  assert.deepEqual(logic.groupCandidates([{ id: "vhost", available: true }]).map((g) => g.id), ["other"]);
+  assert.deepEqual(logic.groupCandidates([]), []);
+});
+
 test("清理", () => { rmSync(tmp, { recursive: true, force: true }); });
