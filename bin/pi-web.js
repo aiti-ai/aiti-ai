@@ -108,7 +108,6 @@ function runStart(launchOptions) {
     });
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
       process.on(signal, () => {
-        if (!moved) return;
         try {
           child.kill(signal);
         } catch {
