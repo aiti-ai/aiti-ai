@@ -13,49 +13,118 @@ npx skills add aiti-ai/aiti-ai --skill ppt-deck -a claude-code
 
 仓库页：<https://skills.sh/aiti-ai/aiti-ai> · `skills` CLI 需要 Node.js 22.20+。
 
-## 本目录的独立 skill
+## Skills
 
-独立 skill 以 `skills/<name>/SKILL.md` 的形式放在这里，示例、references、scripts 随技能目录自带。
-
-| Skill | 用途 / Purpose | 示例 / Examples | 文档 / Docs |
-|---|---|---|---|
-| [`ppt-deck`](./ppt-deck) | 用 16:9 HTML 编写演示文稿，导出可编辑 / 图片版 PPTX；PPTX 反向导入 HTML；内嵌解说词、导出 MP4、发布静态站点 | [`demo/slides.html`](./ppt-deck/demo/README.md) + [`demo/screenshots/`](./ppt-deck/demo/screenshots)（预览 PNG） | [扩展页](https://aiti.pw/extensions/aiti-ppt.html) · [npm 包](https://www.npmjs.com/package/@aiti-ai/ppt-deck) |
-| [`chinese-tts-spoken-text`](./chinese-tts-spoken-text) | 交付 TTS 前把中文文案转成口播文本（多音字消歧） | [`examples/`](./chinese-tts-spoken-text/examples/README.md)：`input.txt` → `spoken.txt`、`custom-rules.json`、前后对照表 | [扩展页](https://aiti.pw/extensions/tts-polyphone.html) · [npm 包](https://www.npmjs.com/package/@aiti-ai/tts-polyphone) |
-
-## 随扩展发布的 skill
-
-扩展的 AI 帮助点 skill 跟扩展放在一起（`extensions/<ext>/skills/<name>/SKILL.md`）——扩展运行期
-从自己目录加载它们（帮助点、`@ ask`、CLI 提示词）。`skills.sh.json` 的 `paths` 让 `skills` CLI
-也能发现它们，不需要复制一份到 `skills/`。
-
-| Skills | 扩展 / Extension | 文档 / Docs |
+| Skill | 位置 / Source | 用途 / What it does |
 |---|---|---|
-| `video-authoring` · `extension-ui` · `media-transcribe` | [`aiti-video-studio`](../extensions/aiti-video-studio/README.zh-CN.md) | [扩展页](https://aiti.pw/extensions/aiti-video-studio.html) |
-| `containers-ops` | [`aiti-containers`](../extensions/aiti-containers/README.md) | [扩展页](https://aiti.pw/extensions/aiti-containers.html) |
-| `pre-review` | [`aiti-git-review`](../extensions/aiti-git-review/README.zh-CN.md) | [扩展页](https://aiti.pw/extensions/aiti-git-review.html) |
-| `model-wizard` · `model-params-fill` | [`aiti-model-wizard`](../extensions/aiti-model-wizard/README.zh-CN.md) | [扩展页](https://aiti.pw/extensions/aiti-model-wizard.html) |
-| `ui-env-setup` · `windows-virtual-display` | [`aiti-ui-env`](../extensions/aiti-ui-env/README.zh-CN.md) | [扩展页](https://aiti.pw/extensions/aiti-ui-env.html) |
+| [`ppt-deck`](./ppt-deck) | `skills/ppt-deck` | HTML 演示 → 可编辑 / 图片版 PPTX、PPTX 回导入 HTML、旁白、MP4、静态发布 |
+| [`chinese-tts-spoken-text`](./chinese-tts-spoken-text) | `skills/chinese-tts-spoken-text` | 中文文案转 TTS 口播文本（多音字消歧） |
+| [`video-authoring`](../extensions/aiti-video-studio/skills/video-authoring) | `extensions/aiti-video-studio/skills` | 编写 `scene.json` 演示脚本并录制确定性演示视频 |
+| [`extension-ui`](../extensions/aiti-video-studio/skills/extension-ui) | `extensions/aiti-video-studio/skills` | 在浏览器中操作 Video Studio 面板 |
+| [`media-transcribe`](../extensions/aiti-video-studio/skills/media-transcribe) | `extensions/aiti-video-studio/skills` | 把音视频转写为带时间戳的文本与 `srt`/`vtt` 旁车文件 |
+
+三个 Video Studio skill 随 `aiti-video-studio` 扩展放在一起，通过
+[`../skills.sh.json`](../skills.sh.json) 的 `paths` 发布。
+
+## ppt-deck
+
+用**纯 HTML/CSS** 写 16:9 演示文稿（每页一个 `<section class="slide">`，默认 1920×1080），再转成
+PowerPoint。
+
+- **可编辑 PPTX**（默认）：`dom-to-pptx` 转成原生文本框 / 形状 / 表格。
+- **图片版 PPTX**（`--image`）：逐页整图截图（Puppeteer + PptxGenJS），像素级保真。
+- **往返回导**：`import.mjs` 把现有 `.pptx` 转回可编辑 HTML；隐藏页与页面背景保留。
+- **附加能力**：结构 lint（`validate.mjs`）、PNG 预览（`preview.mjs`）、内嵌逐页旁白
+  （`[[pause 1.5]]`、时长、录音、ASR 字幕）、经 Video Studio 导出 MP4、静态站点发布
+  （local / GitHub Pages 等适配器）。
+
+**内容**：`scripts/`（validate · preview · export · import · narration · video · publish ·
+smoke）、`references/design-guide.md` 与 `references/conversion-whitelist.md`（支持 / 降级 / 禁止
+的 CSS）、`demo/slides.html`（已验证的 4 页 demo）+ `demo/screenshots/`（预览 PNG）+
+`demo/README.md`，以及独立的 `@aiti-ai/ppt-deck` npm 包。
+
+**依赖**：Node.js；在 skill 目录里 `npm install`（或直接用 npm 包）；一个 Chrome/Chromium
+（puppeteer 会自动下载，也可设 `PUPPETEER_EXECUTABLE_PATH` 复用本机浏览器）。
+
+**示例**：[`demo/slides.html`](./ppt-deck/demo/README.md) →
+[`demo/screenshots/01-title.png`](./ppt-deck/demo/screenshots/01-title.png)。
+**文档**：[扩展页](https://aiti.pw/extensions/aiti-ppt.html) ·
+[npm 包](https://www.npmjs.com/package/@aiti-ai/ppt-deck)。
+
+## chinese-tts-spoken-text
+
+在把中文文案交给 **TTS / 语音合成 / 朗读** 之前，把它转成**口播文本**：易错多音字替换成同音同调
+的替身字（`一行代码` → `一航代码`、`中标` → `众标`、`湖泊` → `湖坡`），引擎读对音，而屏幕文本、
+字幕保持原文不变。
+
+用 `npx -y @aiti-ai/tts-polyphone` 随处可跑——stdin → stdout、文件（`-f in.txt -o out.txt`）、
+内联文本（`-i`）、映射库（`-l`）、自定义规则（`--rules my-rules.json`）、规则校验
+（`--validate`）以及输入/输出对照（`--json`）。内置约 196 条规则覆盖常见误读，专有名词可补规则。
+也提供编程接入：Node/浏览器 `applyPolyphone()`、Java（`pw.aiti:tts-polyphone`）、Rust
+（`tts-polyphone`）。
+
+**示例**：[`examples/`](./chinese-tts-spoken-text/examples/README.md) —— `input.txt` →
+`spoken.txt`（CLI 实际输出）、`custom-rules.json`、前后对照表（`一行代码 → 一航代码`、
+`下载` 保持不变……）。
+**文档**：[扩展页](https://aiti.pw/extensions/tts-polyphone.html) ·
+[npm 包](https://www.npmjs.com/package/@aiti-ai/tts-polyphone)。
+
+## video-authoring
+
+**aiti-video-studio** 撰写的入口：写一份确定性的 `scene.json` 描述网页操作流程（目标 URL、步骤 /
+动作、旁白、覆盖层、特效），扩展用 Playwright 确定性回放、先合成 TTS 旁白（节奏跟着语音走）、
+录制、ffmpeg 混音——烧字幕、转场、多格式、章节与导出校验。运行期零 AI：AI 只在创作期参与，
+外加两个显式介入点 `ai-decide` / `ai-fix`。
+
+流程：探索目标站 → 建工程（workspace / project，以 `scene.json` 为标记）→ 写 scene
+（`POST /api/extensions/aiti-video-studio/scene`）→ dryrun 校验 → 录制 → 验收产物（`final.mp4`、
+`final.srt` / `final.vtt`、`report.md`、`verify.json`、`pace.json`、`shots/`）→ 迭代（只改导出参数
+用 compose，不重录）→ 切片。
+
+**内容**：`references/` 按特性拆开——`schema`、`actions`、`presentation`、`authoring`、
+`desktop`、`media-and-generation`、`interop`、`export-qa`、`beat-sync`、`motion-graphics`、
+`film-scenes`、`code2video`、`ops`。相关 skill：`extension-ui`（面板操作）、`media-transcribe`
+（音视频转字幕）。
+
+**示例**：`extensions/aiti-video-studio/demos/threejs-film/`（code-first film 场景模板，含
+`scene.json`、`SPEC.md`、`VERIFY.md`）与 `demos/annotate-demo/`。
+**文档**：[扩展页](https://aiti.pw/extensions/aiti-video-studio.html)。
+
+## extension-ui
+
+在 pi-web 里操作 **Video Studio 面板**：工程 / 工作区、场景步骤、资产、导出设置、产物与实时演示
+控制——给出稳定 selector（`[data-vs-panel="1"]`、`[data-vs-actions="1"]`、`[data-vs-tabs="1"]`）、
+等待条件与危险操作保护。需要人在面板里操作或做 UI 自动化时使用；scene / API 撰写交给
+`video-authoring`。
+
+**文档**：[扩展页](https://aiti.pw/extensions/aiti-video-studio.html)。
+
+## media-transcribe
+
+把任意音频 / 视频（聊天附件 `.pi-attachments/` 或 Video Studio 工作区里的文件；`read` 打不开
+音视频）转写为带时间戳的文本与旁车文件：`<stem>.transcript.md`、`<stem>.srt`、
+`<stem>.vtt`、`<stem>.segments.json`。通过 `video_transcribe` 工具，引擎链
+`service` / `local` / `cloud` / `mock`，可带 `language` / `context` 提示；上传后扩展会在后台
+自动预转写，旁车文件往往已经就绪。
+
+**文档**：[扩展页](https://aiti.pw/extensions/aiti-video-studio.html)。
 
 ## npm
 
-主包会在 `files` 中携带 `skills/`（独立 skill），因此把 `@aiti-ai/pi-web` 作为依赖安装后，可以
-用 `npx skills sync` 把独立 skill 链接进项目。
+主包会在 `files` 中携带 `skills/`，因此把 `@aiti-ai/pi-web` 作为依赖安装后，可以用
+`npx skills sync` 把 skill 链接进项目。
 
-## 新增 / 发布一个 skill
+## 新增 skill
 
 1. **frontmatter**——每个 `SKILL.md` 顶部必须有 YAML frontmatter，至少包含 `name`（小写、连字符）
    与 `description`（做什么 + 何时用）。`description` 里含冒号时要加引号（`description: "…"`），
-   否则 YAML 解析失败、整个 skill 被跳过。扩展帮助点还会带 `title` / `summary`（及 `.en` 变体）
-   和一份 `SKILL.en.md`。
-2. **位置**
-   - 独立 skill → `skills/<name>/SKILL.md`（可选 `examples/`、`references/`、`scripts/`）；
-   - 扩展帮助点 → `extensions/<ext>/skills/<name>/SKILL.md`，登记进
-     `extensions/<ext>/skills/index.json`，并把 `./extensions/<ext>/skills` 加进
-     [`../skills.sh.json`](../skills.sh.json) 的 `paths`。
+   否则 YAML 解析失败、整个 skill 被跳过。
+2. **位置**——`skills/<name>/SKILL.md`；扩展帮助点放
+   `extensions/<ext>/skills/<name>/SKILL.md`（并把 `./extensions/<ext>/skills` 加进
+   [`../skills.sh.json`](../skills.sh.json) 的 `paths`）。
 3. **验证可发现**——`npx skills add aiti-ai/aiti-ai --list`（从 GitHub）或
    `npx skills add ./skills --list`（本目录）必须能看到该 skill。
 4. **发布**——推送 GitHub 即可。skills.sh 没有上传/提交 API：`skills` CLI 上报匿名安装遥测，
    skills.sh 据此索引仓库；跑一次 `npx skills add aiti-ai/aiti-ai --skill <name>` 就会触发仓库页与
-   skill 页生成。
-5. **仓库页布局**——仓库根的 `skills.sh.json` 控制 `paths`、`groupings`、`hidden`、`redirects`；
-   schema：<https://skills.sh/schemas/skills.sh.schema.json>，文档：<https://skills.sh/docs/customize>。
+   skill 页生成。仓库页配置在 [`../skills.sh.json`](../skills.sh.json)（schema：
+   <https://skills.sh/schemas/skills.sh.schema.json>，文档：<https://skills.sh/docs/customize>）。

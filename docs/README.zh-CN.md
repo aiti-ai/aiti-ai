@@ -186,14 +186,8 @@ npx skills add aiti-ai/aiti-ai --skill ppt-deck -a claude-code
 | `video-authoring` | 编写 `scene.json` 演示脚本并录制确定性的演示视频 / Author scenes and record demo videos |
 | `extension-ui` | 在浏览器中操作 aiti-video-studio 面板 / Operate the Video Studio panel |
 | `media-transcribe` | 把音视频转写为带时间戳的文本与 `srt`/`vtt` 旁车文件 / Transcribe audio and video |
-| `containers-ops` | 用 aiti-containers 排障容器（docker / podman / nerdctl） / Container troubleshooting |
-| `pre-review` | 用 aiti-git-review 对 git 变更做 AI 预审 / AI pre-review of git changes |
-| `model-wizard` | 搜提供商 → 填 token → 测连通 → 写 `models.json` / Model wizard |
-| `model-params-fill` | 查权威参数并回填模型向导的参数面板 / Fill model parameters |
-| `ui-env-setup` | 按场景选显示模式（桌面 / 无头 / 虚拟屏） / Pick the display mode |
-| `windows-virtual-display` | 在 Windows 上安装/修复 IddCx 虚拟显示器 / Windows virtual display |
 
-完整目录（位置、示例、文档链接）：[`skills/README.zh-CN.md`](../skills/README.zh-CN.md)。
+示例、文档与撰写说明：[`skills/README.zh-CN.md`](../skills/README.zh-CN.md)。
 
 npm 包也携带 `skills/` 下的独立技能，作为依赖安装 `@aiti-ai/pi-web` 后可运行 `npx skills sync` 同步。需要 `skills` CLI 支持的 Node.js 22.20+。
 

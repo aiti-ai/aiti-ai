@@ -1,12 +1,6 @@
 {
   "$schema": "https://skills.sh/schemas/skills.sh.schema.json",
-  "paths": [
-    "./extensions/aiti-video-studio/skills",
-    "./extensions/aiti-containers/skills",
-    "./extensions/aiti-git-review/skills",
-    "./extensions/aiti-model-wizard/skills",
-    "./extensions/aiti-ui-env/skills"
-  ],
+  "paths": ["./extensions/aiti-video-studio/skills"],
   "groupings": [
     {
       "title": "Video Studio",
@@ -17,16 +11,6 @@
       "title": "Slides & speech",
       "description": "Build HTML presentations exported to PPTX and prepare Chinese copy for TTS narration.",
       "skills": ["ppt-deck", "chinese-tts-spoken-text"]
-    },
-    {
-      "title": "Dev workflow",
-      "description": "AI pre-review for git changes, container troubleshooting and display setup for UI tests.",
-      "skills": ["pre-review", "containers-ops", "ui-env-setup", "windows-virtual-display"]
-    },
-    {
-      "title": "Models & providers",
-      "description": "Search providers, fill in tokens and model parameters, then test connectivity.",
-      "skills": ["model-wizard", "model-params-fill"]
     }
   ]
 }

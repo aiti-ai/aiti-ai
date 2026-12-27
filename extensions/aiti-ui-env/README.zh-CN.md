@@ -89,13 +89,3 @@ MCP 配置示例（可用 `ui-env mcp-json --name chrome-devtools --display auto
 
 MIT
 
-
-## Agent skill
-
-skills.sh 生态可单装本扩展的 agent skill（`ui-env-setup`——按场景选显示模式（桌面/无头/虚拟屏））：
-
-```sh
-npx skills add aiti-ai/aiti-ai --skill ui-env-setup -a claude-code
-```
-
-也支持免安装直接用：`npx skills use aiti-ai/aiti-ai@ui-env-setup`。
