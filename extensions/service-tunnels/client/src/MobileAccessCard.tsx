@@ -692,7 +692,6 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
                   </div>
                   {g.candidates.map((c) => {
                     const label = t(`mobile.scheme${c.id.charAt(0).toUpperCase()}${c.id.slice(1)}`);
-                    const deepPending = c.reason === "deep-only";
                     const st = g.id === "vpn" ? vpnCardStatus(c.id) : null;
                     return (
                       <div key={c.id} style={{ ...row, justifyContent: "space-between", borderTop: "1px solid var(--border)", paddingTop: 8, marginTop: 8 }}>
@@ -702,7 +701,6 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
                           {c.recommended && h_chip("★")}
                           {(c.badges ?? []).map((b) => h_chip(t(`mobile.badge.${b}`), b === "no-auth"))}
                           {!c.available && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{t(`mobile.reason.${c.reason}`)}</span>}
-                          {deepPending && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("mobile.reason.deep-only")}</span>}
                         </div>
                         {c.available && (
                           <button type="button" style={btn} disabled={busy}
