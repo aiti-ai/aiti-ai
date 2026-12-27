@@ -931,13 +931,17 @@ function redactRulesForStep(scene, step) {
 /** Runs at document start on every navigation. */
 const REDACT_INIT = (initialPlan) => {
   let cleanup = null;
+  // Latest requested plan. A step switch can reach a frame before its DOM exists;
+  // the DOMContentLoaded hook then installs this instead of the initial plan.
+  let desiredPlan = initialPlan;
 
   const apply = (nextPlan) => {
+    const plan = nextPlan && typeof nextPlan === "object" ? nextPlan : { css: "", canvas: [], overlay: [] };
+    desiredPlan = plan;
     try { cleanup?.(); } catch { /* ignore */ }
     cleanup = null;
     const root = document.documentElement;
     if (!root) return;
-    const plan = nextPlan && typeof nextPlan === "object" ? nextPlan : { css: "", canvas: [], overlay: [] };
 
     // Remove any stale masks/style before installing the new active plan.
     document.querySelectorAll("[data-vs-redact]").forEach((el) => { try { el.remove(); } catch { /* ignore */ } });
@@ -1074,7 +1078,7 @@ const REDACT_INIT = (initialPlan) => {
   window.__vsRedactApply = apply;
   window.__vsRedactCleanup = () => { try { cleanup?.(); } catch { /* ignore */ } cleanup = null; };
   if (document.documentElement) apply(initialPlan);
-  else document.addEventListener("DOMContentLoaded", () => apply(initialPlan), { once: true });
+  else document.addEventListener("DOMContentLoaded", () => apply(desiredPlan), { once: true });
 };
 
 const CURSOR_FN = ({ color, radius, pulse, clickRipple, opacity, mode, skipIfPresent }) => {
@@ -2363,6 +2367,45 @@ async function main(job) {
   }
   const initialRedactPlan = buildRedactPlan(globalRedactRules(scene));
   let currentRedactPlan = initialRedactPlan;
+  let redactFrameWarned = false;
+  // A Page target fans out to every frame (main frame plus iframes); a Frame target
+  // updates that frame alone.
+  const redactFrameTargets = (target) => {
+    if (!target) return [];
+    if (typeof target.mainFrame === "function" && typeof target.frames === "function") {
+      try { return target.frames(); } catch { return []; }
+    }
+    if (typeof target.childFrames === "function") {
+      try { return [target, ...target.childFrames()]; } catch { return [target]; }
+    }
+    return [target];
+  };
+  const applyRedactPlanToTarget = async (plan, target) => {
+    if (!hasRedaction || check) return;
+    for (const frame of redactFrameTargets(target)) {
+      try {
+        if (typeof frame.isDetached === "function" && frame.isDetached()) continue;
+        const installed = await frame.evaluate((p) => {
+          const fn = window.__vsRedactApply;
+          if (typeof fn !== "function") return false;
+          fn(p);
+          return true;
+        }, plan);
+        // Frames that predate addInitScript (e.g. an iframe already in the DOM when
+        // the page was attached) install the controller here and apply the plan.
+        if (!installed) await frame.evaluate(REDACT_INIT, plan);
+      } catch (e) {
+        // Detached frames are routine during navigation; skip quietly. A frame that
+        // refuses evaluate (sandboxed/cross-origin) is skipped with one warning.
+        if (typeof frame.isDetached === "function" && frame.isDetached()) continue;
+        if (redactFrameWarned) continue;
+        redactFrameWarned = true;
+        let where = "";
+        try { where = String(frame.url?.() || "").slice(0, 120); } catch { /* detached */ }
+        emit({ t: "warn", msg: `redact apply skipped for frame${where ? ` ${where}` : ""}: ${String(e?.message || e)}` });
+      }
+    }
+  };
   const applyRedactPlan = async (plan, target = page) => {
     currentRedactPlan = plan;
     if (aiTools.ctx) {
@@ -2374,15 +2417,7 @@ async function main(job) {
       ].map((r) => String(r?.selector || "")).filter(Boolean);
       aiTools.ctx.redactSelectors = [...new Set([...(aiTools.ctx.redactSelectors || []), ...from])];
     }
-    if (!hasRedaction || check) return;
-    try {
-      await target.evaluate((p) => {
-        const fn = window.__vsRedactApply;
-        if (typeof fn === "function") fn(p);
-      }, plan);
-    } catch (e) {
-      emit({ t: "warn", msg: `redact apply failed: ${String(e?.message || e)}` });
-    }
+    await applyRedactPlanToTarget(plan, target);
   };
   const applyStepRedact = async (step) => applyRedactPlan(buildRedactPlan(redactRulesForStep(scene, step)));
   const applyGlobalRedact = async () => applyRedactPlan(initialRedactPlan);
@@ -2392,8 +2427,10 @@ async function main(job) {
     redactionPages.add(p);
     try { await p.addInitScript(REDACT_INIT, initialRedactPlan); } catch (e) { emit({ t: "warn", msg: `redact injection failed: ${String(e?.message || e)}` }); }
     p.on("framenavigated", (frame) => {
-      if (frame !== p.mainFrame()) return;
-      void applyRedactPlan(currentRedactPlan, p);
+      // addInitScript only seeds the initial global plan at document start; every frame
+      // (main or same-origin iframe) picks up the currently active step plan here.
+      const plan = currentRedactPlan;
+      void applyRedactPlanToTarget(plan, frame);
     });
     if (applyNow) await applyRedactPlan(currentRedactPlan, p);
   };
