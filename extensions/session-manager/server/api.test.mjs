@@ -1373,3 +1373,98 @@ test("sessions: recreated wrapper file wins over its archived row (no same-id do
     await rmRf(dir, { closeSessionIndex: true, sessionIndexConfigDir: cfgOf(dir) });
   }
 });
+
+test("sessions round 3: archived=0 live-only / archived=1 archive channel / scoped omits archived / patch covers live only", async () => {
+  globalThis.__smBootAt = Date.now() - 61_000;
+  const dir = mkdtempSync(join(tmpdir(), "sm-channels-"));
+  const { writeFileSync, unlinkSync } = await import("fs");
+  try {
+    const now = new Date().toISOString();
+    const header = (id) => JSON.stringify({ type: "session", version: 3, id, timestamp: now, cwd: "/w" });
+    const msg = (id, role, text) => JSON.stringify({ type: "message", id, parentId: null, timestamp: now, message: { role, content: role === "assistant" ? [{ type: "text", text }] : text } });
+    const ids = ["sA", "sB", "sC", "sD", "sE", "sF", "sG"];
+    const files = Object.fromEntries(ids.map((id) => [id, join(dir, `${id}.jsonl`)]));
+    writeFileSync(files.sA, [header("sA"), msg("a1", "user", "hello"), msg("a2", "assistant", "world")].join("\n") + "\n");
+    writeFileSync(files.sB, [header("sB"), msg("b1", "user", "archive me")].join("\n") + "\n");
+    writeFileSync(files.sC, [header("sC"), msg("c1", "user", "archive me too")].join("\n") + "\n");
+    for (const id of ["sD", "sE", "sF", "sG"]) {
+      writeFileSync(files[id], [header(id), msg(id + "-m1", "user", `live ${id}`)].join("\n") + "\n");
+    }
+    const core = {
+      async listSessions() {
+        return Object.entries(files).filter(([, p]) => existsSync(p)).map(([id, p]) => ({
+          id, path: p, cwd: "/w", projectRoot: "/w", projectKey: "/w", created: now, modified: now,
+          messageCount: 1, firstMessage: "x", lastMessage: "y",
+        }));
+      },
+      async getRunningSessionIds() { return []; },
+      async getAliveSessionIds() { return []; },
+    };
+    const { runtime } = await import("./runtime.ts");
+    const { decodeSessionsPayload, decodeArchivedPayload } = await import("./payload.ts");
+    const idx = runtime(cfgOf(dir)).index;
+    await idx.sync(Object.entries(files).map(([id, path]) => ({ path, id, cwd: "/w" })));
+    // Archive sB by moving its file out (as the archive pipeline does).
+    idx.markArchived("ref-b.pwarc", ["sB"]);
+    unlinkSync(files.sB);
+
+    const call = (query, extra = {}) => api(new Request(`http://x/api/extensions/session-manager/sessions${query ? "?" + query : ""}`, extra), {
+      configDir: cfgOf(dir), path: ["sessions"], searchParams: new URLSearchParams(query), core,
+    });
+
+    // Legacy combined response (no archived param) keeps both buckets.
+    const legacy = await (await call("fmt=2")).json();
+    assert.deepEqual(decodeSessionsPayload(legacy).map((r) => r.id).sort(), ["sA", "sC", "sD", "sE", "sF", "sG"]);
+    const legacyArch = decodeArchivedPayload(legacy);
+    assert.deepEqual(legacyArch.map((r) => r.id), ["sB"]);
+    assert.equal(legacyArch[0].lastRole, "user", "archived batch meta resolves the last message role");
+
+    // archived=0 → live-only channel: no archived rows, archivedCount + rev + ETag/304, compact fmt=2.
+    const liveRes = await call("fmt=2&archived=0");
+    assert.equal(liveRes.status, 200);
+    const liveBody = await liveRes.json();
+    assert.equal(liveBody.archived, undefined, "live-only response carries no archived bucket");
+    assert.equal(liveBody.archivedCount, 1);
+    assert.equal(liveBody.fmt, 2);
+    assert.deepEqual(decodeSessionsPayload(liveBody).map((r) => r.id).sort(), ["sA", "sC", "sD", "sE", "sF", "sG"]);
+    const liveEtag = liveRes.headers.get("etag");
+    assert.ok(liveEtag && liveBody.rev);
+    const live304 = await call("fmt=2&archived=0", { headers: { "if-none-match": liveEtag } });
+    assert.equal(live304.status, 304, "live-only channel keeps conditional 304 semantics");
+
+    // Archiving sC leaves the live bucket → patch rm carries it, rev/patch stay live-only.
+    idx.markArchived("ref-c.pwarc", ["sC"]);
+    unlinkSync(files.sC);
+    const patchBody = await (await call(`fmt=2&archived=0&since=${encodeURIComponent(liveBody.rev)}`)).json();
+    assert.ok(patchBody.patch, "since within the snapshot ring returns a patch");
+    assert.deepEqual(patchBody.patch.rm, ["sC"], "archived row leaves the live channel via rm");
+    assert.equal(patchBody.archived, undefined);
+    assert.equal(patchBody.archivedCount, 2);
+    assert.deepEqual(decodeSessionsPayload({ fmt: 2, cwds: patchBody.cwds, sessions: patchBody.patch.up }).map((r) => r.id), []);
+
+    // Scoped POST channel: live rows only, no archived field.
+    const scopedRes = await api(new Request("http://x/api/extensions/session-manager/sessions", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fmt: 2, project: "/w" }),
+    }), { configDir: cfgOf(dir), path: ["sessions"], searchParams: new URLSearchParams(), core });
+    assert.equal(scopedRes.status, 200);
+    const scopedBody = await scopedRes.json();
+    assert.equal(scopedBody.archived, undefined, "scoped channel no longer ships archived rows");
+    assert.deepEqual(decodeSessionsPayload(scopedBody).map((r) => r.id).sort(), ["sA", "sD", "sE", "sF", "sG"]);
+
+    // archived=1 → archive channel: archived bucket alone with its own rev/ETag/304.
+    const archRes = await call("fmt=2&archived=1");
+    assert.equal(archRes.status, 200);
+    const archBody = await archRes.json();
+    assert.equal(archBody.sessions, undefined, "archive channel does not ship live rows");
+    assert.ok(Array.isArray(archBody.cwds) && archBody.fmt === 2);
+    const decodedArch = decodeArchivedPayload(archBody);
+    assert.deepEqual(decodedArch.map((r) => r.id).sort(), ["sB", "sC"]);
+    assert.equal(decodedArch.find((r) => r.id === "sB").lastRole, "user");
+    const archEtag = archRes.headers.get("etag");
+    assert.ok(archEtag && archBody.rev);
+    const arch304 = await call("fmt=2&archived=1", { headers: { "if-none-match": archEtag } });
+    assert.equal(arch304.status, 304, "archive channel supports conditional 304");
+  } finally {
+    await rmRf(dir, { closeSessionIndex: true, sessionIndexConfigDir: cfgOf(dir) });
+  }
+});

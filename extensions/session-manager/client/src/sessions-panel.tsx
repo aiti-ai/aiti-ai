@@ -12,7 +12,7 @@ import { focusAdjacentSessionRow, focusFirstSessionRow } from "./sidebar/row-key
 import { cancelHoverPrefetch, prefetchSessionNow, prefetchSessionOnHover } from "./sidebar/prefetch";
 import { SM_MOTION_MS } from "./motion";
 import {
-  store, useStore, panelOpen, managerOpen, refreshSessions, refreshListChannels, ensureTags, collapsePanelIfCovering,
+  store, useStore, panelOpen, managerOpen, refreshSessions, refreshArchived, refreshListChannels, ensureTags, collapsePanelIfCovering,
   collapseViewersIfCovering,
   archiveSessions, restoreSession, deleteArchivedSession, act, notifySessionsChanged, hideExtSession,
   sharedFilter, clearSharedFilter, useSharedFilter, toggleSharedFilter, setPendingSearch, consumePendingSearch, consumePendingArchived,
@@ -1189,6 +1189,9 @@ export function SessionsPanel(props: any) {
   useEffect(() => {
     if (!open) return;
     void refreshSessions();
+    // The panel merges archived rows (default view shows archived external rows and
+    // favourites; the 📦 chip switches to archived-only): ensure the lazy bucket is loaded.
+    void refreshArchived();
     void ensureTags();
     void refreshSources();
     refreshArchStatus();
@@ -1285,7 +1288,8 @@ export function SessionsPanel(props: any) {
   // listed because removing an external row from the sidebar is view-layer only:
   // All Sessions and its search must still find it (2026-12-09).
   const favIds = new Set<string>(data.favoriteIds);
-  const archivedCount = base.reduce((n, x) => n + (x.archived ? 1 : 0), 0);
+  // Before the lazy archived bucket lands, fall back to the server-reported count.
+  const archivedCount = s.archivedLoaded ? base.reduce((n, x) => n + (x.archived ? 1 : 0), 0) : (s.archivedCount ?? 0);
   const agentOf = (x: any) => x.agent ?? "pi";
   const filtered = base.filter((sess) =>
     agentFilter.has(agentOf(sess))

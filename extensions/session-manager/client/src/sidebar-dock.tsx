@@ -19,7 +19,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { apiUrl, t, getLocale } from "./host-shim";
-import { useStore, refreshSessions, refreshListChannels, refreshWorkspaces, refreshProjectSessions, isProjectSessionsLoaded, noteDraftSession, removePendingDraft, ensureTags, togglePinSession, togglePinProject, hidePendingRow, hasLoadedSessionsOnce, subscribePendingRemovals, collapsePanelIfCovering, useSessionRunLines, type WorkspaceEntry } from "./store";
+import { useStore, refreshSessions, refreshArchived, refreshListChannels, refreshWorkspaces, refreshProjectSessions, isProjectSessionsLoaded, noteDraftSession, removePendingDraft, ensureTags, togglePinSession, togglePinProject, hidePendingRow, hasLoadedSessionsOnce, subscribePendingRemovals, collapsePanelIfCovering, useSessionRunLines, type WorkspaceEntry } from "./store";
 import { matchesTags, tagPath } from "./helpers";
 import {
   PROJECTS_COLLAPSED_KEY,
@@ -458,9 +458,12 @@ export function SidebarList(props: SidebarDockProps) {
     if (props.initialSessionId && selectedSession.id === props.initialSessionId
       && !selectedSession.id.includes(":new-")) return;
     if ((store.sessions ?? []).some((x) => x.id === selectedSession.id)) return;
+    // Archived bucket is lazy: fetch it before deciding this unknown id is a draft
+    // (an archived session opened by URL must not become a draft + refresh=1 retry chain).
+    if (!store.archivedLoaded) { void refreshArchived(); return; }
     if ((store.archived ?? []).some((x) => x.id === selectedSession.id)) return;
     noteDraftSession(selectedSession);
-  }, [selectedSession, store.sessions, store.archived, props.initialSessionId]);
+  }, [selectedSession, store.sessions, store.archived, store.archivedLoaded, props.initialSessionId]);
   // 选中 id 被宿主规范化迁移（new-*/别名 → 真实复合 id，同会话）：旧 id 的草稿行
   // 已被列表行取代，移除防双行（普通切换会话不触发此事件，草稿保留语义不变）。
   useEffect(() => {

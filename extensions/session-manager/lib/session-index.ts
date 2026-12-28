@@ -10,6 +10,7 @@
  * matches Chinese for ≥3-char queries; 2-char queries fall back to LIKE.
  */
 import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 import { readFileSync, statSync, existsSync, openSync, readSync, closeSync } from "node:fs";
 import { parseSessionFile, type IndexedMessage, type SessionFileMeta, type ParsedSessionFile } from "./session-file.ts";
 import type { ExtSessionRef } from "./agents/types.ts";
@@ -45,6 +46,8 @@ export interface SessionIndex {
   refreshExtTimestamps(agent: string, fresh: Array<{ sid: string; timeUpdatedMs?: number; title?: string }>): number;
   /** M1: rows of activated external sources (merged-list tail). */
   extRows(agents?: string[]): Array<IndexedSessionRow & { agent: string }>;
+  /** Lightweight projection of extRows (no preview text columns): fingerprint + id/cwd checks. */
+  extRowsLite(agents?: string[]): Array<{ id: string; modified: string; parentSid: string | null; name: string | null; cwd: string }>;
   /** Mark sessions archived (called by the archive pipeline before deletion). */
   markArchived(packageRef: string, sessionIds: string[]): { changed: number };
   /** Import one archived session (parsed from its .pwarc block) into the index as archived=1.
@@ -93,6 +96,10 @@ export interface SessionIndex {
   getSessionBatch(sessionIds: string[]): Map<string, IndexedSessionRow>;
   /** Archived sessions for the merged list (live list comes from core). */
   archivedRows(): Array<{ id: string; path: string | null; cwd: string; name?: string; created: string; modified: string; messageCount: number; firstMessage: string; lastMessage: string; projectRoot?: string; worktreeBranch?: string; archived: boolean; archiveRef: string | null; agent?: string | null }>;
+  /** Cheap archived-id list: live-bucket dedupe / counts without loading archived rows. */
+  archivedIds(): string[];
+  /** Cheap (id|modified) fingerprint of the archived bucket (memo key for the archive channel). */
+  archivedVersion(): string;
   /** Restore an archived row back to live WITHOUT touching its messages/FTS rows
    *  (the restored file is byte-identical — sha256 verified — so the index stays valid). */
   restoreToLive(id: string, path: string): void;
@@ -727,6 +734,17 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
       ).all(...params) as unknown as Array<IndexedSessionRow & { agent: string }>;
     },
 
+    /** Projection of extRows for memo keys / live-id sets: skips the preview text
+     *  columns (the full row query reads ~4000 text blobs and measured 19-24ms per
+     *  request even when the assembly memo then hits). */
+    extRowsLite(agents?: string[]): Array<{ id: string; modified: string; parentSid: string | null; name: string | null; cwd: string }> {
+      const where = agents && agents.length ? `WHERE agent IN (${agents.map(() => "?").join(",")}) AND ext_id IS NULL AND archived = 0` : "WHERE agent != 'pi' AND ext_id IS NULL AND archived = 0";
+      const params = agents && agents.length ? agents : [];
+      return db.prepare(
+        `SELECT id, modified, parent_sid as parentSid, name, cwd FROM sessions ${where}`,
+      ).all(...params) as unknown as Array<{ id: string; modified: string; parentSid: string | null; name: string | null; cwd: string }>;
+    },
+
     /** Mark sessions archived (called by the archive pipeline before deletion).
      *  Returns the number of rows actually flipped — an unindexed session id (no
      *  row) updates 0 rows and must be treated as an integrity failure by the
@@ -1022,19 +1040,26 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
       return db.prepare("SELECT model, role FROM messages WHERE session_id = ? ORDER BY rowid DESC LIMIT 1").get(sessionId) as { model: string | null; role: string } | undefined;
     },
 
-    /** 批量 lastMeta：一条 SQL 取全部会话的最后消息 role/model（merged 列表用，
-     *  避免 472 条逐会话 SQL）。返回 Map<sessionId, {role, model}>。 */
+    /** Batched lastMeta: correlated subqueries pick the last message per id (idx_messages_session
+     *  is ordered by (session_id, rowid), so ORDER BY rowid DESC LIMIT 1 is one index seek).
+     *  Measured on 3968 archived ids: old JOIN+MAX(rowid) 140ms -> 32ms, identical results
+     *  (sessions without messages stay out of the Map). */
     lastMetaBatch(sessionIds) {
       if (sessionIds.length === 0) return new Map();
-      const placeholders = sessionIds.map(() => "?").join(",");
-      const rows = db.prepare(
-        `SELECT m.session_id, m.model, m.role FROM messages m
-         JOIN (SELECT session_id, MAX(rowid) AS max_rowid FROM messages
-               WHERE session_id IN (${placeholders}) GROUP BY session_id) latest
-           ON m.session_id = latest.session_id AND m.rowid = latest.max_rowid`,
-      ).all(...sessionIds) as Array<{ session_id: string; model: string | null; role: string }>;
       const map = new Map<string, { model: string | null; role: string }>();
-      for (const r of rows) map.set(r.session_id, { model: r.model, role: r.role });
+      const CHUNK = 500; // keep the VALUES list / bound-variable count modest
+      for (let i = 0; i < sessionIds.length; i += CHUNK) {
+        const chunk = sessionIds.slice(i, i + CHUNK);
+        const values = chunk.map(() => "(?)").join(",");
+        const rows = db.prepare(
+          `WITH ids(id) AS (VALUES ${values})
+           SELECT ids.id AS session_id,
+             (SELECT role FROM messages m WHERE m.session_id = ids.id ORDER BY m.rowid DESC LIMIT 1) AS role,
+             (SELECT model FROM messages m WHERE m.session_id = ids.id ORDER BY m.rowid DESC LIMIT 1) AS model
+           FROM ids`,
+        ).all(...chunk) as Array<{ session_id: string; role: string | null; model: string | null }>;
+        for (const r of rows) if (r.role != null) map.set(r.session_id, { model: r.model, role: r.role });
+      }
       return map;
     },
 
@@ -1085,6 +1110,15 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
         `SELECT id, path, cwd, name, created, modified, message_count as messageCount, first_message as firstMessage, last_message as lastMessage, archived, archive_ref as archiveRef, ext_id as extId, agent, parent_sid as parentSid FROM sessions WHERE id IN (${placeholders})`,
       ).all(...sessionIds) as unknown as IndexedSessionRow[];
       return new Map(rows.map((r) => [r.id, r]));
+    },
+
+    archivedIds() {
+      return (db.prepare("SELECT id FROM sessions WHERE archived = 1").all() as Array<{ id: string }>).map((r) => String(r.id));
+    },
+
+    archivedVersion() {
+      const rows = db.prepare("SELECT id, modified FROM sessions WHERE archived = 1").all() as Array<{ id: string; modified: string }>;
+      return createHash("sha1").update(rows.map((r) => `${r.id}|${r.modified}`).join(";")).digest("hex").slice(0, 16);
     },
 
     archivedRows() {

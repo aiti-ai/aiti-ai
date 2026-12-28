@@ -60,8 +60,13 @@ export const store = {
    *  [通道拆分] 全量通道：宿主 catalog（家族树）/All Sessions/看板/搜索用；侧栏列表改用
    *  projectSessions（scoped 通道）。 */
   sessions: [] as any[],
-  /** 归档行独立桶（同 id 不跨桶共存；归档=移桶）。面板归档视图按需合并。 */
+  /** Archived bucket (rows never coexist with the live bucket; archive = move bucket).
+   *  Lazy channel (round 3): populated by refreshArchived() on demand (panel/archive view);
+   *  `archivedLoaded` stays false until the first archived response landed. */
   archived: [] as any[],
+  archivedLoaded: false,
+  /** Server-reported archived row count (live-only channel); chip count before rows load. */
+  archivedCount: 0,
   /** [通道拆分] 项目列表通道：服务端 /workspaces 项目级聚合（轻量、不依赖 1MB 全量）。 */
   workspaces: [] as WorkspaceEntry[],
   /** [通道拆分] 当前 workspace 的会话列表（scoped /sessions?project=<key>）。 */
@@ -422,11 +427,15 @@ function prunePendingRemovals() {
   for (const [id, v] of [...pendingRemovals]) {
     const gone = v.bucket === "live"
       ? (!liveIds.has(id) && !projIds.has(id))
-      : !archIds.has(id);
+      : (store.archivedLoaded && !archIds.has(id));
     if (gone) { pendingRemovals.delete(id); if (!optimisticMoved.has(id)) disarmPendingTtl(id); changed = true; }
   }
   for (const [id, m] of [...optimisticMoved]) {
-    const present = m.to === "live" ? liveIds.has(id) : archIds.has(id);
+    const present = m.to === "live"
+      ? liveIds.has(id)
+      // Archived bucket not loaded yet: the live-side removal is the only observable
+      // confirmation; the archive view fetches fresh rows when it opens.
+      : (store.archivedLoaded ? archIds.has(id) : (!liveIds.has(id) && !projIds.has(id)));
     if (present) { optimisticMoved.delete(id); if (!pendingRemovals.has(id)) disarmPendingTtl(id); changed = true; }
   }
   if (changed) notifyPendingRemovals();
@@ -795,7 +804,7 @@ export function onSessionCreatedFrame(frame: Record<string, unknown>) {
   if (!id) return;
   const cwd = typeof frame.cwd === "string" ? frame.cwd : "";
   if ((store.sessions ?? []).some((x) => String(x.id) === id)) return;
-  if ((store.archived ?? []).some((x) => String(x.id) === id)) return;
+  if (store.archivedLoaded && (store.archived ?? []).some((x) => String(x.id) === id)) return;
   if ((store.pendingDrafts ?? []).some((p) => String(p.session.id) === id)) return;
   noteDraftSession({
     path: "",
@@ -824,7 +833,7 @@ export function onSessionActivityFrame(frame: Record<string, unknown>) {
   // 会话不在列表（无行可刷；如 TUI 桥独占的嵌套 fork 子代理）→ 跳过。
   // 新会话的「出现」由 sm:session-created 草稿行通道负责，不在此代偿。
   const known = ((store.sessions ?? []) as Record<string, unknown>[]).some((x) => String(x.id) === id)
-    || ((store.archived ?? []) as Record<string, unknown>[]).some((x) => String(x.id) === id);
+    || (store.archivedLoaded && ((store.archived ?? []) as Record<string, unknown>[]).some((x) => String(x.id) === id));
   if (!known) return;
   // 数据帧（2026-09-15）：行数据随帧下发 → 直接 patch store，零请求。
   // 帧无 row（旧服务端/服务端行缓存未命中）→ 回退既有增量刷新。
@@ -858,8 +867,11 @@ function applyActivityRow(row: Record<string, unknown>): void {
   const id = String(row.id);
   const byId = new Map(((store.sessions ?? []) as Record<string, unknown>[]).map((r) => [String(r.id), r]));
   const archById = new Map(((store.archived ?? []) as Record<string, unknown>[]).map((r) => [String(r.id), r]));
-  if (row.archived) { byId.delete(id); archById.set(id, row); }
-  else { archById.delete(id); byId.set(id, row); }
+  if (row.archived) {
+    byId.delete(id);
+    // Do not seed a partial archived bucket while the lazy channel is unloaded.
+    if (store.archivedLoaded) archById.set(id, row); else archById.delete(id);
+  } else { archById.delete(id); byId.set(id, row); }
   store.sessions = [...byId.values()] as any[];
   store.archived = [...archById.values()] as any[];
   syncScopedActivityRow(row);
@@ -1114,6 +1126,65 @@ function syncWorkspacesFromRows(): void {
 
 let sessionsEtag = "";
 let sessionsRev = ""; // 增量同步凭据（服务端全局 rev = etag 裸值；payload 方案 §9）
+// Lazy archived channel state (round 3): separate ETag + in-flight coalescing.
+let archivedEtag = "";
+let archivedInFlight: Promise<void> | null = null;
+let archivedForceChain: Promise<void> | null = null;
+
+/** Drop the cached archived ETag (post-mutation when the bucket is not loaded yet). */
+export function invalidateArchivedCache(): void {
+  archivedEtag = "";
+}
+
+async function refreshArchivedOnce(force: boolean): Promise<void> {
+  try {
+    const url = apiUrl("/api/extensions/session-manager/sessions?fmt=2&archived=1");
+    const res = await fetch(url, {
+      headers: !force && archivedEtag ? { "if-none-match": archivedEtag } : undefined,
+      cache: "no-store",
+      signal: listFetchSignal(),
+    });
+    if (res.status === 304) {
+      store.archivedLoaded = true;
+      const next = res.headers.get("etag");
+      if (next) archivedEtag = next;
+      emit();
+      return;
+    }
+    if (!res.ok) return;
+    const d = await res.json() as { fmt?: number; cwds?: unknown; archived?: unknown };
+    const nextEtag = res.headers.get("etag");
+    // Compact payload without cwds is malformed: keep the previous rows.
+    if (d.fmt === 2 && !Array.isArray(d.cwds)) return;
+    const decoded = (decodeArchivedPayload(d) ?? []) as any[];
+    store.archived = decoded;
+    store.archivedLoaded = true;
+    store.archivedCount = decoded.length;
+    if (nextEtag) archivedEtag = nextEtag;
+    prunePendingRemovals();
+    reconcileLocalNames();
+    emit();
+  } catch { /* keep last */ }
+}
+
+/** Load/refresh the archived bucket (lazy channel, ETag/304). In-flight calls coalesce;
+ *  force waits for the in-flight landing and then re-fetches once (post-mutation). */
+export async function refreshArchived(opts: { force?: boolean } = {}): Promise<void> {
+  const force = opts.force === true;
+  if (archivedInFlight) {
+    if (!force) return archivedInFlight;
+    if (!archivedForceChain) {
+      archivedForceChain = archivedInFlight
+        .catch(() => { /* keep last */ })
+        .then(() => refreshArchivedOnce(true))
+        .finally(() => { archivedForceChain = null; });
+    }
+    return archivedForceChain;
+  }
+  const p = refreshArchivedOnce(force).finally(() => { if (archivedInFlight === p) archivedInFlight = null; });
+  archivedInFlight = p;
+  return p;
+}
 
 /**
  * [通道拆分] workspace 列表刷新（轻量项目级聚合端点）。
@@ -1318,6 +1389,10 @@ export function refreshListChannels(opts: { force?: boolean; refresh?: boolean }
   // force passes through to the scoped channel: the post-mutation scoped alignment must
   // land post-mutation data (see the force-chain comment above)
   if (key) void refreshProjectSessions(key, { refresh: opts.refresh, force: opts.force });
+  // Archived bucket: refresh when it was loaded (the user has the archive view open);
+  // otherwise just drop the ETag so the next open fetches fresh rows.
+  if (store.archivedLoaded) void refreshArchived({ force: true });
+  else invalidateArchivedCache();
   notifySessionsChanged();
 }
 
@@ -1400,7 +1475,8 @@ async function refreshSessionsInner(opts?: { refresh?: boolean }): Promise<void>
     // refresh=1：绕过 core 5s 扫描缓存强制重扫（pending draft 等落盘专用）——
     // 此时不带 if-none-match/since（全量最可靠，rev 顺带推进）。
     const refresh = opts?.refresh === true;
-    const url = apiUrl("/api/extensions/session-manager/sessions?fmt=2"
+    // archived=0: live-only channel (archived rows load lazily via refreshArchived).
+    const url = apiUrl("/api/extensions/session-manager/sessions?fmt=2&archived=0"
       + (refresh ? "&refresh=1" : "")
       + (sessionsRev && !refresh ? `&since=${encodeURIComponent(sessionsRev)}` : ""));
     // snapshot capture moment (taken before the request fires): same semantics as the refreshRunning / applyRunningSnapshot contract
@@ -1440,10 +1516,11 @@ async function refreshSessionsInner(opts?: { refresh?: boolean }): Promise<void>
     const newRows = (d as { sessions?: unknown[] }).sessions;
     const archRowsRaw = (d as { archived?: unknown[] }).archived;
     const isFullPayload = Array.isArray(newRows);
-    const incoming = isFullPayload
-      ? newRows.length + (Array.isArray(archRowsRaw) ? archRowsRaw.length : 0)
-      : 0;
-    const prevCount = (store.sessions ?? []).length + (store.archived ?? []).length;
+    // Legacy combined payloads carry the archived array; the live-only channel only
+    // carries archivedCount. Compare like with like so the sanity check still works.
+    const hasArchivedBucket = Array.isArray(archRowsRaw);
+    const incoming = isFullPayload ? newRows.length + (hasArchivedBucket ? archRowsRaw.length : 0) : 0;
+    const prevCount = (store.sessions ?? []).length + (hasArchivedBucket ? (store.archived ?? []).length : 0);
     if (isFullPayload && prevCount > 50 && incoming > 0 && incoming < prevCount * 0.5) {
       console.warn("[sm] sessions 全量行数骤降疑似残缺集，丢弃——prev:", prevCount, "incoming:", incoming,
         "rev:", (d as { rev?: string }).rev);
@@ -1469,23 +1546,41 @@ async function refreshSessionsInner(opts?: { refresh?: boolean }): Promise<void>
       for (const raw of p.patch.up ?? []) {
         const row = v2cwds ? decodeRowV2(raw, v2cwds) : raw;
         const id = String(row.id);
-        if (row.archived) { byId.delete(id); archById.set(id, row); }
+        if (row.archived) { byId.delete(id); if (store.archivedLoaded) archById.set(id, row); else archById.delete(id); }
         else { archById.delete(id); byId.set(id, row); }
       }
       for (const id of p.patch.rm ?? []) { byId.delete(id); archById.delete(id); }
       store.sessions = [...byId.values()] as any[];
       store.archived = [...archById.values()] as any[];
+      const patchArchCount = (d as { archivedCount?: unknown }).archivedCount;
+      if (typeof patchArchCount === "number") {
+        store.archivedCount = patchArchCount;
+        if (store.archivedLoaded && store.archived.length !== patchArchCount) void refreshArchived();
+      }
     } else {
-      // 全量形态（首次/降级）——decodeSessionsPayload 对旧形态原样返回 d.sessions；
-      // archived 桶独立解码（旧服务端无该字段 → undefined → keep last）。
+      // Full payload: legacy combined responses still carry `archived`; the live-only
+      // channel omits it and reports archivedCount (rows load lazily via refreshArchived).
       sessionsRev = (d as { rev?: string }).rev ?? sessionsRev;
       const decodedLive = (decodeSessionsPayload(d) ?? []) as any[];
-      const decodedArch = (decodeArchivedPayload(d) ?? []) as any[];
-      // 防御：服务端双桶共存窗口（宿主 core.listSessions 5s 扫描缓存 vs sqlite 已标
-      // archived）——归档权威优先，live 桶剔重；否则 dock 全量应用后归档行残留（实测复现）。
-      const archIdSet = new Set(decodedArch.map((r) => String(r.id)));
-      store.sessions = decodedLive.filter((r) => !archIdSet.has(String(r.id)));
-      store.archived = decodedArch;
+      const decodedArch = decodeArchivedPayload(d);
+      if (decodedArch !== undefined) {
+        // Legacy combined payload (old server ignoring archived=0, or a cached bundle's
+        // response): both buckets present, apply as before.
+        const archIdSet = new Set(decodedArch.map((r) => String(r.id)));
+        store.sessions = decodedLive.filter((r) => !archIdSet.has(String(r.id)));
+        store.archived = decodedArch as any[];
+        store.archivedLoaded = true;
+        store.archivedCount = decodedArch.length;
+      } else {
+        store.sessions = decodedLive;
+        const ac = (d as { archivedCount?: unknown }).archivedCount;
+        if (typeof ac === "number") {
+          store.archivedCount = ac;
+          // Cross-tab archive/restore changed the count: pull the loaded bucket again
+          // (ETag makes an unchanged 304 cheap; unloaded buckets wait for on-demand load).
+          if (store.archivedLoaded && store.archived.length !== ac) void refreshArchived();
+        }
+      }
       // 真归档能力名单只随全量下发（静态属性，patch 不重复带）；旧服务端无此字段
       // → 保留上次值，绝不清空（清空等于对不支持的源重新显示「真归档」）。
       const aa = (d as { archiveAgents?: unknown }).archiveAgents;
@@ -2269,6 +2364,9 @@ export function savePendingMap(map: Record<string, string[]>) {
  * 查看器 UI 本体仍在 sessions-panel（懒 chunk），经本状态 + dock 状态机门控渲染。 */
 const viewerState = { sessionId: null as string | null, subs: new Set<() => void>() };
 export function openViewer(id: string) {
+  // The archive viewer works off its own archive/session fetch; make sure the lazy
+  // archived bucket is loaded so restore/delete optimistic bookkeeping has row ids.
+  if (!store.archivedLoaded) void refreshArchived();
   viewerState.sessionId = id;
   for (const l of viewerState.subs) l();
   openFloat(ARCHIVED_VIEWER_KEY);

@@ -48,6 +48,8 @@ export interface NewSessionWidgetItem {
   w: number;
   /** Grid row height 1..3. */
   h: number;
+  /** Optional minimum cell height in px (reserved before late widget content loads; CLS). */
+  minH?: number;
   /** Default-order weight (ascending, stable). */
   priority: number;
 }
@@ -86,6 +88,7 @@ export function normalizeWidgetItem(
     defaultArea: areas.includes(defaultArea) ? defaultArea : areas[0],
     w: clampInt(raw.w ?? 4, 1, 8, 4),
     h: clampInt(raw.h ?? 1, 1, 3, 1),
+    ...(typeof raw.minH === "number" && Number.isFinite(raw.minH) && raw.minH > 0 ? { minH: Math.min(600, Math.round(raw.minH)) } : {}),
     priority: typeof raw.priority === "number" && Number.isFinite(raw.priority) ? raw.priority : 0,
   };
 }

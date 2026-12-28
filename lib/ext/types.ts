@@ -985,6 +985,9 @@ export interface NewSessionWidgetMeta {
   w?: number;
   /** Grid row height 1..3, default 1 (row-height baseline lives in the NewSessionWidgets component). */
   h?: number;
+  /** Minimum cell height in px, reserved before the widget content renders (keeps the
+   *  welcome-page layout stable while a lazy widget client materializes). */
+  minH?: number;
   /** Display name (customization panel / placeholder when content is empty). */
   title?: string;
   /** Default order weight (ascending; new entries without a saved preference are stably appended by it); defaults to registration order. */

@@ -86,6 +86,7 @@ function useNewSessionWidgetItems(): NewSessionWidgetItem[] {
           defaultArea: meta.defaultArea,
           w: meta.w,
           h: meta.h,
+          minH: meta.minH,
           priority: meta.priority,
         }),
       );
@@ -354,7 +355,7 @@ export function NewSessionWidgetZone({
               gridColumn: `span ${span}`,
               gridRow: item.h > 1 ? `span ${Math.min(item.h, 3)}` : undefined,
               minWidth: 0,
-              minHeight: 0,
+              minHeight: item.minH ?? 0,
               overflow: "hidden",
             }}
           >

@@ -41,10 +41,10 @@ test("WIDGET_METAS: 4 cards, layout matches the plan, sizes inside the host's cl
   // shortcuts w8 (same full width as guide); areas open in both regions (⚙ can move it across top/bottom)
   // streaming p15: the "while it runs" concept card (icons mirror the host streaming button row; the card is the legend)
   const BOTH = ["top", "bottom"];
-  assert.deepEqual(byId.get("guide"), { id: "guide", areas: BOTH, defaultArea: "top", w: 8, h: 1, priority: -1 });
-  assert.deepEqual(byId.get("shortcuts"), { id: "shortcuts", areas: BOTH, defaultArea: "top", w: 8, h: 1, priority: 10 });
-  assert.deepEqual(byId.get("streaming"), { id: "streaming", areas: BOTH, defaultArea: "top", w: 8, h: 1, priority: 15 });
-  assert.deepEqual(byId.get("examples"), { id: "examples", areas: BOTH, defaultArea: "bottom", w: 8, h: 1, priority: 20 });
+  assert.deepEqual(byId.get("guide"), { id: "guide", areas: BOTH, defaultArea: "top", w: 8, h: 1, minH: 168, priority: -1 });
+  assert.deepEqual(byId.get("shortcuts"), { id: "shortcuts", areas: BOTH, defaultArea: "top", w: 8, h: 1, minH: 98, priority: 10 });
+  assert.deepEqual(byId.get("streaming"), { id: "streaming", areas: BOTH, defaultArea: "top", w: 8, h: 1, minH: 120, priority: 15 });
+  assert.deepEqual(byId.get("examples"), { id: "examples", areas: BOTH, defaultArea: "bottom", w: 8, h: 1, minH: 104, priority: 20 });
   for (const m of logic.WIDGET_METAS) {
     assert.ok(m.w >= 1 && m.w <= 8, `w out of range: ${m.id}`);
     assert.ok(m.h >= 1 && m.h <= 3, `h out of range: ${m.id}`);
@@ -191,6 +191,7 @@ test("manifest static entries match WIDGET_METAS one-to-one", () => {
     assert.equal(s.meta.defaultArea, m.defaultArea);
     assert.equal(s.meta.w, m.w);
     assert.equal(s.meta.h, m.h);
+    assert.equal(s.meta.minH, m.minH);
     assert.equal(s.meta.priority, m.priority);
   }
 });

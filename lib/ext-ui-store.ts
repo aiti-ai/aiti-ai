@@ -342,12 +342,17 @@ export function registerStaticItems(
     const compositeId = `${extId}:${decl.id}`;
     // Declared icon (verbatim; the toolbar renderer re-resolves it with extId).
     const icon = decl.meta?.icon ?? decl.icon;
+    // Preserve slot-specific meta fields declared in the manifest (e.g. newSessionWidgets
+    // w/h/areas/defaultArea/priority/minH): dropping them made static widget cells render
+    // with default half-width/top-area placeholders and jump on materialization (CLS).
+    const declaredMeta = (decl.meta ?? {}) as Record<string, unknown>;
     return {
       ...decl,
       id: compositeId,
       extId,
       static: true,
       meta: {
+        ...declaredMeta,
         label: decl.meta?.label ?? decl.label,
         title: decl.meta?.title ?? decl.title,
         badge: decl.meta?.badge ?? decl.badge,
@@ -366,7 +371,7 @@ export function registerStaticItems(
         onClick: (e?: unknown) => {
           void Promise.resolve(staticClickHandler?.(extId, compositeId, slot, e)).catch(() => {});
         },
-      },
+      } as ExtUiItemRegistered["meta"],
     };
   });
   const prev = (store.staticItems[slot] ?? []).filter((it) => it.extId !== extId);

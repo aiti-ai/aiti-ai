@@ -530,31 +530,149 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
   const projectParam = pick("project");
   const projectFilter = projectParam ? normalizeWorkspaceKeyServer(projectParam) : null;
   const scoped = projectFilter != null;
+  // Channel split (round 3): `archived=0` → full channel live-only (+archivedCount);
+  // `archived=1` → on-demand archive channel (archived rows only, own rev/ETag);
+  // no param → legacy combined response (back-compat for old clients/tools/tests).
+  // Scoped lists never carry archived rows (the client discarded them: 1.3MB of 1.85MB).
+  const archivedMode = pick("archived");
+  const archivedOnly = !scoped && archivedMode === "1";
+  const liveOnly = scoped || archivedMode === "0";
+  const includeArchivedBucket = !liveOnly;
   const liveAll = await core.listSessions(forceRefresh ? { refresh: true } : undefined);
   const live = scoped
     ? liveAll.filter((s) => normalizeWorkspaceKeyServer((s as { projectKey?: string }).projectKey ?? (s as { projectRoot?: string }).projectRoot ?? s.cwd) === projectFilter)
     : liveAll;
   const idx = runtime(ctx.configDir).index;
+
+  // Shared row helpers (live, scoped and archived channels all use them).
+  const PREVIEW_LEN = 60;
+  const truncate = (t?: string | null) => (t && t.length > PREVIEW_LEN ? t.slice(0, PREVIEW_LEN) + "…" : t ?? "");
+  const pickRow = (s: Record<string, unknown>) => ({
+    id: s.id,
+    cwd: s.cwd,
+    created: s.created,
+    modified: s.modified,
+    messageCount: s.messageCount,
+    firstMessage: s.firstMessage,
+    lastMessage: s.lastMessage,
+    name: s.name,
+    parentSessionId: s.parentSessionId,
+    relation: s.relation,
+    projectRoot: s.projectRoot,
+    projectKey: s.projectKey,
+    agent: s.agent,
+    lastRole: s.lastRole,
+    model: s.model,
+    lastRun: s.lastRun,
+    archived: s.archived,
+    archiveRef: s.archiveRef,
+    extId: s.extId,
+    canRename: s.canRename,
+  });
+  const bareId = (id: string): string => { const c = id.indexOf(":"); return c > 0 ? id.slice(c + 1) : id; };
+  const rowRevOf = (s: Record<string, unknown>) => {
+    let payload: string;
+    try {
+      payload = JSON.stringify(Object.keys(s).sort().map((k) => [k, s[k]]));
+    } catch {
+      payload = Object.keys(s).sort().map((k) => `${k}=${String(s[k])}`).join("|");
+    }
+    return createHash("sha256").update(payload).digest("hex").slice(0, 16);
+  };
+
+  // ── On-demand archived channel (`archived=1`) ────────────────────────────────
+  // Only called when the All Sessions panel / archive view needs archived rows.
+  // Returns the archived bucket alone with its own rev/ETag; no since/patch (full
+  // fetch + 304 reuse). Memoized separately from the live assembly.
+  if (archivedOnly) {
+    const tagVerNow = (readTagData(ctx.configDir) as { version?: number }).version ?? 0;
+    const archVer = idx.archivedVersion();
+    const ARCH_SCHEMA = 1;
+    type SmArchivedMemo = {
+      schema: number; liveRef: unknown; tagVer: number; archVer: string;
+      assembled: { archived: Record<string, unknown>[]; rowRevs: Map<string, string>; etag: string; etagBare: string };
+    };
+    const archMemo = (globalThis as { __smArchivedMemo?: SmArchivedMemo }).__smArchivedMemo;
+    const archMemoHit = !!archMemo && archMemo.schema === ARCH_SCHEMA && archMemo.liveRef === liveAll
+      && archMemo.tagVer === tagVerNow && archMemo.archVer === archVer;
+    const archAssembled = archMemoHit
+      ? (archMemo as SmArchivedMemo).assembled
+      : await (async () => {
+        const archRowsNow = idx.archivedRows();
+        const livePathById = new Map<string, string>();
+        for (const s of liveAll) {
+          const p = (s as { path?: unknown; id?: unknown }).path;
+          if (typeof p === "string" && p) livePathById.set(bareId(String((s as { id?: unknown }).id ?? "")), p);
+        }
+        const archIdsList = archRowsNow.filter((r) => {
+          const p = livePathById.get(String(r.id));
+          return !(p && existsSync(p));
+        });
+        const archMeta = idx.lastMetaBatch(archIdsList.map((r) => r.id));
+        // Text fallback only for rows that lack last_message (336/3968): running the
+        // batch over all archived ids measured ~495ms on the 10GB index.
+        const missingArchMsg = archIdsList.filter((r) => !r.lastMessage).map((r) => r.id);
+        const archText = missingArchMsg.length ? idx.lastMessageTextBatch(missingArchMsg) : new Map<string, string>();
+        const archived = archIdsList.map((r) => pickRow({
+          ...r,
+          lastMessage: truncate(r.lastMessage || archText.get(r.id) || ""),
+          firstMessage: truncate(r.firstMessage),
+          lastRole: archMeta.get(r.id)?.role,
+          model: archMeta.get(r.id)?.model ?? undefined,
+        }));
+        try {
+          let annTimer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            (globalThis as { __piWebExt?: { dispatchSessionAnnotations?: (rows: unknown[]) => Promise<void> } })
+              .__piWebExt?.dispatchSessionAnnotations?.(archived),
+            new Promise<void>((res) => { annTimer = setTimeout(res, 500); }),
+          ]);
+          clearTimeout(annTimer);
+        } catch { /* annotation failure never blocks the archive channel */ }
+        const rowRevs = new Map<string, string>();
+        for (const s of archived) rowRevs.set(String((s as Record<string, unknown>).id), rowRevOf(s as Record<string, unknown>));
+        const etag = `"${createHash("sha256").update([...rowRevs.values()].join("|")).digest("hex")}"`;
+        return { archived, rowRevs, etag, etagBare: etag.replace(/"/g, "") };
+      })();
+    if (!archMemoHit) {
+      (globalThis as { __smArchivedMemo?: SmArchivedMemo }).__smArchivedMemo = { schema: ARCH_SCHEMA, liveRef: liveAll, tagVer: tagVerNow, archVer, assembled: archAssembled };
+    }
+    const { archived, etag, etagBare } = archAssembled;
+    const isPost = req?.method === "POST";
+    if (!isPost && req?.headers.get("if-none-match") === etag) {
+      return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "no-store" } });
+    }
+    if (isPost && req?.headers.get("if-none-match") === etag) {
+      return json({ unchanged: true, rev: etagBare }, 200, { ETag: etag });
+    }
+    if (pick("fmt") === "2") {
+      const enc = encodeSessionsV2([], archived as Record<string, unknown>[]);
+      return json({ fmt: enc.fmt, cwds: enc.cwds, archived: enc.archived ?? [], rev: etagBare }, 200, { ETag: etag });
+    }
+    return json({ archived, rev: etagBare }, 200, { ETag: etag });
+  }
+  const activeExt = activeAgents(ctx.configDir);
   // §10 guarantee: a deleted session's tag assignments are cleaned up lazily.
   // Two-round confirmation: a stale id is only pruned if it stays absent from
   // core's list for a grace period (60s) — core's list can lag a freshly
   // created session by one scan, and a naive GC would wipe its just-assigned tags.
-  const liveIds = new Set(live.map((s) => s.id));
-  const archIds = new Set(idx.archivedRows().map((r) => r.id));
-  // M1: external-source rows count as alive — otherwise the lazy GC would prune
-  // tags/favorites just assigned to an external session (~60s later).
-  const activeExt = activeAgents(ctx.configDir);
-  const extRowsAllRaw = activeExt.length ? idx.extRows(activeExt) : [];
-  // 作用域模式：外部 agent 行按 cwd 过滤（与 live 行同 key 口径）
-  const extRowsAll = scoped ? extRowsAllRaw.filter((r) => normalizeWorkspaceKeyServer(r.cwd) === projectFilter) : extRowsAllRaw;
-  for (const r of extRowsAll) liveIds.add(r.id);
+  // Liveness uses the FULL live list + all active ext rows + archived ids: scoped
+  // requests used to pass only the scoped subset, which could mark other projects'
+  // sessions stale in the tag GC. Full set is strictly safer (never prunes more).
+  const archIdList = idx.archivedIds();
+  const archIds = new Set(archIdList);
+  const extLiteRaw = activeExt.length ? idx.extRowsLite(activeExt) : [];
+  const extLite = scoped ? extLiteRaw.filter((r) => normalizeWorkspaceKeyServer(r.cwd) === projectFilter) : extLiteRaw;
+  const gcLiveIds = new Set<string>();
+  for (const s of liveAll) { const id = String((s as { id?: unknown }).id ?? ""); if (id) gcLiveIds.add(id); }
+  for (const r of extLiteRaw) gcLiveIds.add(String(r.id));
 
   const pending = (globalThis as { __smGcPending?: Map<string, number> }).__smGcPending ??= new Map();
   const graceMs = (globalThis as { __smGcGraceMs?: number }).__smGcGraceMs ?? 60_000;
   const gc = () => {
     const now = Date.now();
     const stale = Object.keys(readTagData(ctx.configDir).sessionTags ?? {})
-      .filter((id) => !liveIds.has(id) && !archIds.has(id));
+      .filter((id) => !gcLiveIds.has(id) && !archIds.has(id));
     // ids that came back into the list stop counting toward confirmation
     for (const id of [...pending.keys()]) if (!stale.includes(id)) pending.delete(id);
     const toPrune = stale.filter((id) => {
@@ -578,79 +696,56 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
     }
   };
   try { gc(); } catch { /* best-effort */ }
-  // ── P0-2 装配级 memo（2026-09-12，方案 pi-web-session-list-server-triage-watch-plan.md）──
-  // 304/patch 路径此前每请求全量重算（批查询 ~150ms + 富化循环 + dispatch 标注 ≤500ms
-  // + 1575 行 SHA1 + 编码；实测 304 全程 1.84s）。key = (liveRef, tagVer, extFp, archFp)：
-  //   · liveRef：宿主 listAllSessions TTL 缓存窗口内返回同一数组引用 → 引用比较 O(1)；
-  //     重扫 / refresh=1 后新数组 → 自动 miss。依赖宿主「TTL 内同引用」约定（listAllSessions
-  //     每次重建 data，现状成立；若未来破坏则退化为每请求重算，不更差）。
-  //   · tagVer：gc 后读（gc 可能写 tagData 提升 version）。
-  //   · extFp / archFp：extRowsAll / archivedRows 的 (id|modified) 指纹（查询本身 ms 级）。
-  // 命中：sessions/archived/rowRevs/etag 全复用，跳过 dispatch 标注——标注设计本就允许
-  // 迟到（「缺标行由下一轮拉取经 rev/patch 通道自然补齐」），滞后 ≤ 宿主 5s 重扫窗口。
-  // 未命中：正常组装后存 memo。单槽（globalThis），双实例各进程独立。
-  // schema：memo 存活于 globalThis，跨扩展 reload 保留；代码新增行字段时旧组装仍在，
-  // 指纹不变就会一直命中旧 payload（canRename 上线后实测）。改动行形状时 +1。
-  const ASSEMBLY_SCHEMA = 2;
+  // ── Assembly-level memo (extended round 3) ──
+  // key = (mode, liveRef, tagVer, extFp, archFp):
+  //   · liveRef: host list cache returns the same array reference within its watcher window.
+  //   · extFp: fingerprint of the lightweight ext-row projection (ids/modified/parentSid/name).
+  //   · archFp: legacy combined mode = archivedRows (id|modified) fingerprint; live-only/
+  //     scoped mode = archived-id membership fingerprint (archived rows are never loaded).
+  // Hits reuse sessions/archived/rowRevs/etag and skip index batching + annotations.
+  // Single slot on globalThis (survives extension reloads) — bump schema when row shape changes.
+  const ASSEMBLY_SCHEMA = 3;
+  type SmAssemblyValue = {
+    sessions: Record<string, unknown>[]; archived: Record<string, unknown>[];
+    rowRevs: Map<string, string>; etag: string; etagBare: string; archivedCount: number;
+  };
   type SmAssemblyMemo = {
-    schema: number; liveRef: unknown; tagVer: number; extFp: string; archFp: string;
-    assembled: { sessions: Record<string, unknown>[]; archived: Record<string, unknown>[]; rowRevs: Map<string, string>; etag: string; etagBare: string };
+    schema: number; mode: "both" | "live"; liveRef: unknown; tagVer: number; extFp: string; archFp: string;
+    assembled: SmAssemblyValue;
+  };
+  type SmAssemblyInflight = {
+    schema: number; mode: "both" | "live"; liveRef: unknown; tagVer: number; extFp: string; archFp: string;
+    promise: Promise<SmAssemblyValue>;
   };
   const memoSlot = scoped ? undefined : (globalThis as { __smAssemblyMemo?: SmAssemblyMemo }).__smAssemblyMemo;
   const tagVerNow = (readTagData(ctx.configDir) as { version?: number }).version ?? 0;
-  // 指纹含 parentSid：源内父子链回填/变化时 parentSessionId 变但 modified 不变，
-  // 漏掉会让 memo 命中旧 payload（同 rowRev 白名单漏 name 的历史事故同型）。同理含
-  // name：解析升级回填的外部会话名（custom-title）不改 modified，漏掉则 memo 供旧空名。
-  const extFp = createHash("sha1").update(extRowsAll.map((r) => `${r.id}|${r.modified}|${r.parentSid ?? ""}|${r.name ?? ""}`).join(";")).digest("hex").slice(0, 16);
-  const archRowsNow = idx.archivedRows();
-  const archFp = createHash("sha1").update(archRowsNow.map((r) => `${r.id}|${r.modified}`).join(";")).digest("hex").slice(0, 16);
-  const memoHit = !!memoSlot && memoSlot.schema === ASSEMBLY_SCHEMA && memoSlot.liveRef === live && memoSlot.tagVer === tagVerNow
-    && memoSlot.extFp === extFp && memoSlot.archFp === archFp;
-  const assembled = memoHit
-    ? (memoSlot as SmAssemblyMemo).assembled
-    : await (async () => {
-  // §14.4: attach lastMessage + lastRole + model (from the index) for row summaries/filters.
-  // 批量：一条 SQL 取全部 lastMeta/兜底文本，避免 472 条逐会话 SQL（实测 ~0.5-0.7s → ~ms）。
-  // lastMessage/firstMessage 只回预览（~100 字符）：客户端仅展示前 60 字符（L927 slice(0,60)），
-  // 全文列表会让响应膨胀到 ~1MB（单条最大 34-125KB）——详情按需单条拉取。
-  const PREVIEW_LEN = 60;
-  const truncate = (t?: string | null) => (t && t.length > PREVIEW_LEN ? t.slice(0, PREVIEW_LEN) + "…" : t ?? "");
-  // 响应白名单：客户端只消费这些字段（逐字段核实过 panel/kanban/entries/topbar）。
-  // path 单字段就占响应 18%（~34KB gz，深路径项目），branch/archiveRef/
-  // transient 客户端零读取——全量 spread 在 1257 行下响应膨胀到 834KB。
-  // 新字段要进列表响应时在这里显式加。
-  // relation：fork 子代理可见化（2026-09-07）后 dock 需要区分 subagent/分支图标与
-  // 折叠 title——透传宿主行的 relation（仅带 parentSessionId 的行有值，~KB 级）。
-  // projectKey：Windows 项目 key 过滤必需（2026-09-08）。服务端 projectIdentityKey
-  // win32 semantics are normalize+lowercase (e.g. d:\workspace\demo-repo), unlike projectRoot/cwd
-  // 原始形态不同形——曾因「客户端零读取」被丢弃，dock sessionsForProject 精确 ===
-  // 过滤全部不匹配 → 列表闪现后被清空。dock 已加 normalizeWorkspaceKey 兜底，
-  // 此处恢复宿主同构（getRecentProjects 也不再因形态差分裂重复项目条目）。
-  const pickRow = (s: Record<string, unknown>) => ({
-    id: s.id,
-    cwd: s.cwd,
-    created: s.created,
-    modified: s.modified,
-    messageCount: s.messageCount,
-    firstMessage: s.firstMessage,
-    lastMessage: s.lastMessage,
-    name: s.name,
-    parentSessionId: s.parentSessionId,
-    relation: s.relation,
-    projectRoot: s.projectRoot,
-    projectKey: s.projectKey,
-    agent: s.agent,
-    lastRole: s.lastRole,
-    model: s.model,
-    // 会话运行终态（failed/aborted/interrupted + error 摘要）：随行下发供 dock/面板
-    // 异常标记；rowRev 整行反射自动纳入（304/patch 通道自动传播）。
-    lastRun: s.lastRun,
-    archived: s.archived,
-    archiveRef: s.archiveRef,
-    extId: s.extId,
-    // 外部行能否按源格式改名（claude-like custom-title）；客户端据此决定给不给「重命名」
-    canRename: s.canRename,
-  });
+  // Fingerprint includes parentSid + name: both can change without touching `modified`
+  // (source-internal parent backfill / parsed custom title); dropping them served stale rows.
+  const extFp = createHash("sha1").update(extLite.map((r) => `${r.id}|${r.modified}|${r.parentSid ?? ""}|${r.name ?? ""}`).join(";")).digest("hex").slice(0, 16);
+  let archRowsNow: ReturnType<typeof idx.archivedRows> | null = null;
+  let archFp: string;
+  if (includeArchivedBucket) {
+    archRowsNow = idx.archivedRows();
+    archFp = createHash("sha1").update(archRowsNow.map((r) => `${r.id}|${r.modified}`).join(";")).digest("hex").slice(0, 16);
+  } else {
+    archFp = createHash("sha1").update([...archIds].sort().join(";")).digest("hex").slice(0, 16);
+  }
+  const mode: "both" | "live" = liveOnly ? "live" : "both";
+  const memoHit = !!memoSlot && memoSlot.schema === ASSEMBLY_SCHEMA && memoSlot.mode === mode && memoSlot.liveRef === live
+    && memoSlot.tagVer === tagVerNow && memoSlot.extFp === extFp && memoSlot.archFp === archFp;
+  const inflight = (globalThis as { __smAssemblyInflight?: SmAssemblyInflight }).__smAssemblyInflight;
+  let assemblePromise: Promise<SmAssemblyValue>;
+  if (memoHit) {
+    assemblePromise = Promise.resolve((memoSlot as SmAssemblyMemo).assembled);
+  } else if (inflight && inflight.schema === ASSEMBLY_SCHEMA && inflight.mode === mode && inflight.liveRef === live
+      && inflight.tagVer === tagVerNow && inflight.extFp === extFp && inflight.archFp === archFp) {
+    assemblePromise = inflight.promise;
+  } else {
+    assemblePromise = (async (): Promise<SmAssemblyValue> => {
+  // Full external-source rows are loaded only when the assembly actually runs (memo
+  // miss); the memo-hit path uses the lightweight projection fetched up front.
+  const extRowsAllRaw = activeExt.length ? idx.extRows(activeExt) : [];
+  const extRowsAll = scoped ? extRowsAllRaw.filter((r) => normalizeWorkspaceKeyServer(r.cwd) === projectFilter) : extRowsAllRaw;
   const liveWithId = live.filter((s) => s.id);
   const ids = liveWithId.map((s) => s.id as string);
   const metaBatch = idx.lastMetaBatch(ids);
@@ -747,29 +842,42 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
   }
   if (missingExt.length > 0) void enrichExtPlaceholders(ctx.configDir, idx as never, missingExt);
   // Same id must not live in both buckets: when the host really has a file on disk for an
-  // archived row, the session has been regenerated (see livePathById) — drop it from the
-  // archive bucket so the row cannot render twice.
-  const bareId = (id: string): string => { const c = id.indexOf(":"); return c > 0 ? id.slice(c + 1) : id; };
+  // archived row, the session has been regenerated — drop it from the archive bucket so
+  // the row cannot render twice. Live-only/scoped channels skip building archived rows;
+  // they still build the filtered id set so a regenerated session is not suppressed.
   const livePathById = new Map<string, string>();
   for (const s of liveWithId) {
     const p = (s as { path?: unknown }).path;
     if (typeof p === "string" && p) livePathById.set(bareId(String(s.id)), p);
   }
-  const archIdsList = (scoped ? archRowsNow.filter((r) => normalizeWorkspaceKeyServer(r.projectRoot ?? r.cwd) === projectFilter) : archRowsNow)
-    .filter((r) => {
+  let archived: Record<string, unknown>[] = [];
+  let archIdSet: Set<string>;
+  if (includeArchivedBucket) {
+    const archIdsList = (archRowsNow ?? []).filter((r) => {
       const p = livePathById.get(String(r.id));
       return !(p && existsSync(p));
-    }); // P0-2: archRowsNow was already queried for the memo key (archFp); reuse it here
-  const archMeta = idx.lastMetaBatch(archIdsList.map((r) => r.id));
-  const archText = idx.lastMessageTextBatch(archIdsList.map((r) => r.id));
-  const archived = archIdsList.map((r) => pickRow({
-    ...r,
-    // §14.4: same fallback as live rows (rows indexed before the last_message migration)
-    lastMessage: truncate(r.lastMessage || archText.get(r.id) || ""),
-    firstMessage: truncate(r.firstMessage),
-    lastRole: archMeta.get(r.id)?.role,
-    model: archMeta.get(r.id)?.model ?? undefined,
-  }));
+    });
+    const archMeta = idx.lastMetaBatch(archIdsList.map((r) => r.id));
+    // Text fallback only for archived rows that lack last_message (336/3968 measured):
+    // running the batch over all archived ids cost ~495ms on the 10GB index.
+    const missingArchMsg = archIdsList.filter((r) => !r.lastMessage).map((r) => r.id);
+    const archText = missingArchMsg.length ? idx.lastMessageTextBatch(missingArchMsg) : new Map<string, string>();
+    archived = archIdsList.map((r) => pickRow({
+      ...r,
+      lastMessage: truncate(r.lastMessage || archText.get(r.id) || ""),
+      firstMessage: truncate(r.firstMessage),
+      lastRole: archMeta.get(r.id)?.role,
+      model: archMeta.get(r.id)?.model ?? undefined,
+    }));
+    archIdSet = new Set(archived.map((r) => String(r.id)));
+  } else {
+    archIdSet = new Set<string>();
+    for (const id of archIds) {
+      const p = livePathById.get(String(id));
+      if (p && existsSync(p)) continue; // regenerated live session: do not suppress its live row
+      archIdSet.add(id);
+    }
+  }
   // M1: activated external sources append as live rows (composite ids, agent field set).
   // 外部子代理链接（piweb-job-provider 落 <dataRoot>/external-subagent-links.json）：
   // 真实复合 id → 父会话。给对应行补 parentSessionId —— 🤖 徽标 + 父子树嵌套原生生效；
@@ -816,7 +924,6 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
   // Live wins only when the file verified exists (filtered out of archIdsList above);
   // a ghost handle (reopened archived pi session, file gone) or the ≤5s scan cache keeps
   // the archive authoritative.
-  const archIdSet = new Set(archived.map((r) => String(r.id)));
   // Host rows carry composite ids ("pi:<uuid>") while the archive index keys bare uuids —
   // exact-match filtering missed ghost rows: an archived session reopened via its old URL
   // keeps a live composite-id row in the host's active list (same-id empty wrapper session),
@@ -865,15 +972,6 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
   // 序列化失败（循环引用/BigInt 等理论上不该出现的行值——annotations 会就地注入
   // 扩展字段）退化为顶层字符串拼接，保指纹推进能力、绝不让整个 /sessions 500
   //（旧模板串实现静默强转无此风险，整行反射需自带兜底）。
-  const rowRevOf = (s: Record<string, unknown>) => {
-    let payload: string;
-    try {
-      payload = JSON.stringify(Object.keys(s).sort().map((k) => [k, s[k]]));
-    } catch {
-      payload = Object.keys(s).sort().map((k) => `${k}=${String(s[k])}`).join("|");
-    }
-    return createHash("sha256").update(payload).digest("hex").slice(0, 16);
-  };
   const rowRevs = new Map<string, string>();
   for (const s of [...sessions, ...archived]) {
     const rec = s as Record<string, unknown>;
@@ -883,12 +981,22 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
   // 冷启动窗口（restart 后 60s）：扫描/sqlite 索引/外部源未达稳态，首轮可能残缺；
   // 禁用 patch 一律全量，避免把冷启动残缺差量当删除传播给未刷新的旧页面。
   const etagBare = etag.replace(/"/g, "");
-      return { sessions, archived, rowRevs, etag, etagBare };
+      return { sessions, archived, rowRevs, etag, etagBare, archivedCount: archIdSet.size };
     })();
-  if (!memoHit && !scoped) {
-    (globalThis as { __smAssemblyMemo?: SmAssemblyMemo }).__smAssemblyMemo = { schema: ASSEMBLY_SCHEMA, liveRef: live, tagVer: tagVerNow, extFp, archFp, assembled };
+    // Single-flight: concurrent requests missing the same memo key share one assembly.
+    const slot: SmAssemblyInflight = { schema: ASSEMBLY_SCHEMA, mode, liveRef: live, tagVer: tagVerNow, extFp, archFp, promise: assemblePromise };
+    (globalThis as { __smAssemblyInflight?: SmAssemblyInflight }).__smAssemblyInflight = slot;
+    void assemblePromise.catch(() => undefined).finally(() => {
+      if ((globalThis as { __smAssemblyInflight?: SmAssemblyInflight }).__smAssemblyInflight === slot) {
+        (globalThis as { __smAssemblyInflight?: SmAssemblyInflight }).__smAssemblyInflight = undefined;
+      }
+    });
   }
-  const { sessions, archived, rowRevs, etag, etagBare } = assembled;
+  const assembled = await assemblePromise;
+  if (!memoHit && !scoped) {
+    (globalThis as { __smAssemblyMemo?: SmAssemblyMemo }).__smAssemblyMemo = { schema: ASSEMBLY_SCHEMA, mode, liveRef: live, tagVer: tagVerNow, extFp, archFp, assembled };
+  }
+  const { sessions, archived, rowRevs, etag, etagBare, archivedCount } = assembled;
   // 行缓存登记（活动数据帧通道，server/activity-bus.ts）：message_end 广播随帧带行数据。
   // 每次调用（引用去重 O(1)）：memo 命中同一组装不重复登记；扩展 reload 后宿主持有
   // 旧 memo、本模块缓存已清 → 同引用重入此处仍会重新登记（不留空窗）。
@@ -941,14 +1049,21 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
       // 注意：只放 patch.up 一份行（不可 ...enc 展开——会把 sessions 顶层多带一份致响应翻倍）。
       if (pick("fmt") === "2") {
         const enc = encodeSessionsV2(up);
-        return json({ rev: etagBare, fmt: enc.fmt, cwds: enc.cwds, patch: { up: enc.sessions, rm } }, 200, { ETag: etag });
+        return json({ rev: etagBare, fmt: enc.fmt, cwds: enc.cwds, patch: { up: enc.sessions, rm }, ...(liveOnly ? { archivedCount } : {}) }, 200, { ETag: etag });
       }
-      return json({ rev: etagBare, patch: { up, rm } }, 200, { ETag: etag });
+      return json({ rev: etagBare, patch: { up, rm }, ...(liveOnly ? { archivedCount } : {}) }, 200, { ETag: etag });
     }
   }
   if (pick("fmt") === "2") {
+    if (liveOnly) {
+      const enc = encodeSessionsV2(sessions as Record<string, unknown>[]);
+      return json({ ...enc, rev: etagBare, archivedCount, archiveAgents: archiveCapableAgents() }, 200, { ETag: etag });
+    }
     const enc = encodeSessionsV2(sessions as Record<string, unknown>[], archived as Record<string, unknown>[]);
     return json({ ...enc, rev: etagBare, archiveAgents: archiveCapableAgents() }, 200, { ETag: etag });
+  }
+  if (liveOnly) {
+    return json({ sessions, rev: etagBare, archivedCount, archiveAgents: archiveCapableAgents() }, 200, { ETag: etag });
   }
   return json({ sessions, archived, rev: etagBare, archiveAgents: archiveCapableAgents() }, 200, { ETag: etag });
 }

@@ -51,10 +51,10 @@ export default {
     // 点击/渲染触发物化后由 client 同 id 注册条目接管。meta 仅数据（无 onClick 函数），
     // title 用 zh 字面（与 extman sidebarFooter 静态条目同约定），client 接管后走 t() 多语。
     newSessionWidgets: [
-      { id: "guide", meta: { title: "快速上手", areas: ["top", "bottom"], defaultArea: "top", w: 8, h: 1, priority: -1 } },
-      { id: "shortcuts", meta: { title: "快捷操作", areas: ["top", "bottom"], defaultArea: "top", w: 8, h: 1, priority: 10 } },
-      { id: "streaming", meta: { title: "任务运行时", areas: ["top", "bottom"], defaultArea: "top", w: 8, h: 1, priority: 15 } },
-      { id: "examples", meta: { title: "试试这样问", areas: ["top", "bottom"], defaultArea: "bottom", w: 8, h: 1, priority: 20 } },
+      { id: "guide", meta: { title: "快速上手", areas: ["top", "bottom"], defaultArea: "top", w: 8, h: 1, minH: 168, priority: -1 } },
+      { id: "shortcuts", meta: { title: "快捷操作", areas: ["top", "bottom"], defaultArea: "top", w: 8, h: 1, minH: 98, priority: 10 } },
+      { id: "streaming", meta: { title: "任务运行时", areas: ["top", "bottom"], defaultArea: "top", w: 8, h: 1, minH: 120, priority: 15 } },
+      { id: "examples", meta: { title: "试试这样问", areas: ["top", "bottom"], defaultArea: "bottom", w: 8, h: 1, minH: 104, priority: 20 } },
     ],
     // Workspace 下拉底部动作区（上传/管理旁）：获取工作区 Hub 入口（日常可达，不只首用）
     workspacePickerActions: [{ id: "acquire", label: "获取工作区…", title: "获取工作区：Git 克隆 / 上传 / 本地目录 / 新建", icon: "icons/rocket.svg" }],

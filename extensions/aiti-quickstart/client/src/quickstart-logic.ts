@@ -29,6 +29,9 @@ export interface QuickstartWidgetMeta {
   w: number;
   /** 1..3 (the host clamps). */
   h: number;
+  /** Minimum cell height in px: reserves the final card height before the lazy client
+   *  materializes / async chips load, so the welcome page does not shift (CLS). */
+  minH?: number;
   priority: number;
 }
 
@@ -48,14 +51,14 @@ export const WIDGET_METAS: QuickstartWidgetMeta[] = [
   // areas open in both regions (user asked "can these move?", 2026-11-07): the ⚙ panel can
   // move a card across top/bottom; defaultArea keeps each card's semantic default (the pref
   // persists once a card is moved).
-  { id: "guide", areas: ["top", "bottom"], defaultArea: "top", w: 8, h: 1, priority: -1 },
+  { id: "guide", areas: ["top", "bottom"], defaultArea: "top", w: 8, h: 1, minH: 168, priority: -1 },
   // shortcuts w8 (user call, 2026-11-07: same full width as quickstart); 4 kbd columns (3 rows with the registry rows).
-  { id: "shortcuts", areas: ["top", "bottom"], defaultArea: "top", w: 8, h: 1, priority: 10 },
+  { id: "shortcuts", areas: ["top", "bottom"], defaultArea: "top", w: 8, h: 1, minH: 98, priority: 10 },
   // streaming p15 (between shortcuts 10 and examples 20): the "while it runs" concept card —
   // icons/colors mirror the host ChatInput streaming button row (fork / side chat / steer /
   // follow-up / continue); the card doubles as the button legend.
-  { id: "streaming", areas: ["top", "bottom"], defaultArea: "top", w: 8, h: 1, priority: 15 },
-  { id: "examples", areas: ["top", "bottom"], defaultArea: "bottom", w: 8, h: 1, priority: 20 },
+  { id: "streaming", areas: ["top", "bottom"], defaultArea: "top", w: 8, h: 1, minH: 120, priority: 15 },
+  { id: "examples", areas: ["top", "bottom"], defaultArea: "bottom", w: 8, h: 1, minH: 104, priority: 20 },
 ];
 
 /** Rows of the "while it runs" card (descKey is the matching description key; icons and

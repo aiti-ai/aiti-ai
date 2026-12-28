@@ -97,6 +97,8 @@ const archRow = { id: "arch-b", cwd: "/c", modified: "2026-11-01T00:00:00Z", arc
 function seed() {
   store.sessions = [liveRow];
   store.archived = [archRow];
+  // Legacy combined payload semantics: the archived bucket is (already) loaded.
+  store.archivedLoaded = true;
 }
 
 test("regression: stale LIVE frame for an archived id must NOT move the row back to live", () => {
@@ -133,6 +135,16 @@ test("live frame for a live id → content refresh applies", () => {
   assert.equal((store.sessions ?? []).length, 1, "row stays live");
   assert.equal(store.sessions[0].name, "refreshed", "content updated");
   assert.equal(store.archived.length, 1);
+});
+
+test("lazy archived bucket: archived frame while unloaded leaves live without seeding a partial archive", () => {
+  store.sessions = [liveRow];
+  store.archived = [];
+  store.archivedLoaded = false;
+  onSessionActivityFrame({ type: "sm:session-activity", sessionId: "live-a", row: { ...liveRow, archived: true, name: "landed" } });
+  assert.equal((store.sessions ?? []).length, 0, "row left the live bucket");
+  assert.equal(store.archived.length, 0, "unloaded archived bucket is not partially seeded");
+  assert.equal(store.archivedLoaded, false);
 });
 
 /* ── dock-scoped prune regression (2026-11 anti-flicker round 2) ──

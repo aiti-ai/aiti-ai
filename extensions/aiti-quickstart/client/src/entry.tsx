@@ -32,6 +32,7 @@ export default function register(ctx: Record<string, any>): () => void {
       defaultArea: m.defaultArea,
       w: m.w,
       h: m.h,
+      minH: m.minH,
       priority: m.priority,
     },
     ...(m.id === "examples"
