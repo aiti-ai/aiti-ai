@@ -1544,12 +1544,10 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
     });
   };
 
-  // ── jump to the head / tail of the whole log ──────────────────────────────
+  // ── jump to the head / tail of the active file ────────────────────────────
   const jumpFirst = () => {
-    const f = L().files[0];
+    const f = activeFile();
     if (!f) return;
-    activePathRef.current = f.path;
-    setActivePath(f.path);
     winElsRef.current.clear();
     L().stickBottom = false;
     L().pendingTop = true;
@@ -1557,11 +1555,8 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
     bump((x) => x + 1);
   };
   const jumpLast = () => {
-    const files = L().files;
-    const f = files[files.length - 1];
+    const f = activeFile();
     if (!f) return;
-    activePathRef.current = f.path;
-    setActivePath(f.path);
     winElsRef.current.clear();
     const n = winCount(f.path);
     L().stickBottom = true;
