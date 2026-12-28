@@ -46,7 +46,7 @@ export default {
     // registers the same id and takes over rendering (two-stage entry, same contract as toolbar).
     composerTools: [{ id: "ports-entry", label: "i18n:st.ports.label", title: "i18n:st.ports.title", icon: "icons/globe.svg" }],
     // aiti-float dock v3：停靠槽静态声明（懒扩展物化触发 + 静态入口；id 与 client 注册一致）
-    rightFileDock: [{ id: "ports", label: "i18n:st.ports.label" }],
+    rightFileDock: [{ id: "ports", label: "i18n:st.ports.label" }, { id: "launch-card", label: "i18n:up.launch.title" }],
     dialogs: [{ id: "ports", label: "i18n:it.ports-dialog.label" }],
     banners: [{ id: "self-expose-alert", label: "i18n:feat.self-expose-alert" }],
     // 「手机访问」底行静态声明（懒扩展零 bundle 入口；id 与 client registerItems 一致，

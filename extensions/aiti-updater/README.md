@@ -130,7 +130,9 @@ other's service.
 The toolbar **Updater** button and every launch open the assistant card (service-tunnels
 `LaunchCard`) — the single window for the whole flow: version state, check again, the
 two-phase buttons (① download / ② install and restart), live launch progress/retry,
-assistant addresses, public expose, boot log/terminal and stop/close. The card carries the
+assistant addresses, public expose, boot log/terminal and stop/close. The card floats by
+default and can be docked to the right panel from the ⇱ position menu (or pulled back to a
+float from the dock tab menu). The card carries the
 update controls for the upgrade plan only; restart/stop/register plans show the same card
 without them. Deliberately no progress stepper, no run history: a stale `lock.json` from a
 finished upgrade used to render as a fake progress list. Live observation belongs to the

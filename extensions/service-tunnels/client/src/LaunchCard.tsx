@@ -21,6 +21,9 @@ import type { ExposeInfo } from "./dialog/types";
 const ST_API = "/api/extensions/service-tunnels";
 const UPD_API = "/api/extensions/aiti-updater";
 
+/** Present-state key (= rightFileDock composite id "service-tunnels:launch-card"). */
+export const LAUNCH_KEY = "service-tunnels:launch-card";
+
 interface Caps { portIdentity?: boolean; exposeModes?: string[]; libVersion?: string }
 interface Expose { port?: number; url?: string; mode?: string; auth?: string; name?: string }
 
@@ -50,9 +53,11 @@ function changelogUrl(): string {
     : "https://aiti.pw/en/changelogs/";
 }
 
-export function LaunchCard({ t, onClose }: {
+export function LaunchCard({ t, onClose, embedded = false }: {
   t: (k: string, p?: Record<string, string | number>) => string;
   onClose: () => void;
+  /** Docked face (right panel): fills DockBody, no float attrs/border/drag handle/own ✕ */
+  embedded?: boolean;
 }) {
   const [port, setPort] = useState<number | null>(null);
   const [exposes, setExposes] = useState<Expose[]>([]);
@@ -418,16 +423,28 @@ export function LaunchCard({ t, onClose }: {
   } as const;
   const muted = { fontSize: 11, color: "var(--text-dim)", lineHeight: 1.5 } as const;
   const progressPlan = ls && ["starting", "waiting", "still-starting", "failed"].includes(ls.phase);
+  const floatAttrs: Record<string, string> = embedded ? {} : {
+    "data-ext-float": "1",
+    "data-ext-float-key": LAUNCH_KEY,
+    "data-ext-float-full": "1",
+    "data-ext-float-dock": "right-panel",
+    "data-ext-float-w": "720",
+    "data-ext-float-h": "620",
+  };
+  const rootStyle: React.CSSProperties = embedded
+    ? { display: "flex", flexDirection: "column", flex: "1 1 auto", height: "100%", minHeight: 0, minWidth: 0, background: "var(--bg-panel, var(--bg))", overflow: "hidden" }
+    : { display: "flex", flexDirection: "column", height: "100%", background: "var(--bg-panel, var(--bg))", border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", boxShadow: "0 10px 40px rgba(0,0,0,.28)" };
 
   return (
     <div
-      data-ext-float="1"
+      {...floatAttrs}
       data-launch-card="1"
-      data-ext-float-w="720"
-      data-ext-float-h="620"
-      style={{ display: "flex", flexDirection: "column", height: "100%", background: "var(--bg-panel, var(--bg))", border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", boxShadow: "0 10px 40px rgba(0,0,0,.28)" }}
+      style={rootStyle}
     >
-      <div data-ext-float-drag style={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderBottom: "1px solid var(--border)", cursor: "move" }}>
+      <div
+        {...(embedded ? {} : { "data-ext-float-drag": "1" })}
+        style={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 8, padding: embedded ? "8px 12px" : "10px 12px", borderBottom: "1px solid var(--border)", cursor: embedded ? "default" : "move" }}
+      >
         <b style={{ fontSize: 13 }}>{t(titleKey)}</b>
         <span style={{ fontSize: 11, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>{port ? `:${port}` : "…"}</span>
         <span style={{ flex: 1 }} />
@@ -436,7 +453,9 @@ export function LaunchCard({ t, onClose }: {
         ) : null}
         <button onClick={() => void loadLogs()} style={headerBtn}>{t("up.launch.log")}</button>
         <button onClick={closeAndStop} title={t("up.launch.closeHint")} style={{ ...headerBtn, color: "var(--danger, #f87171)" }}>{t("up.launch.close")}</button>
-        <button onClick={dismiss} title={t("up.launch.dismissHint")} aria-label={t("up.launch.dismiss")} style={{ ...headerBtn, color: "var(--text-muted)" }}>✕</button>
+        {embedded ? null : (
+          <button onClick={dismiss} title={t("up.launch.dismissHint")} aria-label={t("up.launch.dismiss")} style={{ ...headerBtn, color: "var(--text-muted)" }}>✕</button>
+        )}
       </div>
 
       <div style={{ flex: "1 1 auto", overflow: "auto", padding: "10px 12px" }}>

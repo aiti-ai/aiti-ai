@@ -9,21 +9,20 @@
  * API 走 /api/extensions/service-tunnels/*（宿主 catch-all 分发，DNS-rebinding
  * 门禁由宿主完成）。文件打开经 aiti_open_file postMessage（宿主 AppShell 监听）。
  */
-import { __setCtx, openFileInHost, setHostCwd, translate } from "./host-shim";
+import { __setCtx, extSvc, openFileInHost, setHostCwd, translate } from "./host-shim";
 import { useI18n as useI18nShim } from "./host-shim";
 // 库 CATALOG 新域键合并进 I18N（构建期静态；模块副作用——必须先于消费组件求值）
 import "./lib-i18n";
 import { ST_KEY, ServicesDialog } from "./ServicesDialog";
-import { LaunchCard } from "./LaunchCard";
+import { LaunchCard, LAUNCH_KEY } from "./LaunchCard";
 import { SelfExposeAlert } from "./SelfExposeAlert";
 import { MobileAccessCard } from "./MobileAccessCard";
 import { MOBILE_KEY, type MobileLaunch } from "./mobile-logic";
 import { UrlExposeDialogHost, openUrlExpose } from "./UrlExposeDialog";
 // dock v3（P3 批）：面板显隐收口展示状态机 + 右栏停靠 face
-import { usePresent, DockBody, openFloat, closePanel, seedDockDefault } from "@aiti-ai/ext-shared/ext-float-dock";
+import { usePresent, DockBody, openFloat, closePanel } from "@aiti-ai/ext-shared/ext-float-dock";
 
 // 对话框开关 + 初始页签（工具栏按钮 / 告警条幅共用）；显隐收口展示状态机
-const LAUNCH_KEY = "service-tunnels:launch-card";
 let initialTab: "ports" | "self" | "users" = "ports";
 /** Deep-link target port (expanded in the ports tab); set by openDialog({ port }). */
 let initialPort: number | null = null;
@@ -72,7 +71,7 @@ export default function register(ctx: {
 }) {
   // 1) 先把 ctx 交给 shim（react hooks / apiUrl / i18n 委托）
   __setCtx(ctx as Record<string, unknown>);
-  const { h, useState, useEffect } = ctx;
+  const { h, useState, useEffect, useRef } = ctx;
 
   // （原 usePulse 脉冲已移除：自暴露告警改为事件驱动，不再轮询）
 
@@ -340,8 +339,9 @@ export default function register(ctx: {
     },
   }]);
   ctx.registerItems("dialogs", [{ id: "ports", render: DialogsSlot }]);
-  // The upgrade assistant gets its OWN float (not a detour through the Ports tab): the
-  // service card's Update and the updater's launch both land here.
+  // The upgrade assistant gets its own surface (float, or the right-panel dock tab after
+  // the user picks dock via ⇱): the service card's Update and the updater's launch both
+  // land here.
   function LaunchCardSlot() {
     const st = usePresent(LAUNCH_KEY);
     const { t } = useI18nShim();
@@ -350,6 +350,16 @@ export default function register(ctx: {
     // assistant and leaves a dead window on screen.
     const [dismissed, setDismissed] = useState(false);
     useEffect(() => { if (st === "floating") setDismissed(false); }, [st]);
+    // Clear the shared launch snapshot whenever the card is closed by any path (✕, TabBar
+    // close, host command) so the next open starts clean instead of showing a stale state.
+    const prevStRef = useRef<string | null>(null);
+    useEffect(() => {
+      const prev = prevStRef.current;
+      prevStRef.current = st;
+      if (st === "closed" && prev && prev !== "closed") {
+        try { extSvc<{ clear?: () => void }>("aiti-updater.launch-state")?.clear?.(); } catch { /* ignore */ }
+      }
+    }, [st]);
     if (st !== "floating" || dismissed) return null;
     return h(LaunchCard, {
       t,
@@ -363,6 +373,25 @@ export default function register(ctx: {
     });
   }
   ctx.registerItems("dialogs", [{ id: "launch", render: LaunchCardSlot }]);
+
+  // Right-panel dock face for the assistant card: same card embedded in DockBody (tab
+  // chrome). Gated on docked:right-panel — the state machine keeps float and dock exclusive.
+  function LaunchDockFace() {
+    const st = usePresent(LAUNCH_KEY);
+    const { t } = useI18nShim();
+    if (st !== "docked:right-panel") return null;
+    return h(DockBody, {
+      itemKey: LAUNCH_KEY,
+      zone: "right-panel",
+      title: t("up.launch.title"),
+      chrome: "tab",
+      zones: ["right-panel"],
+    }, h(LaunchCard, {
+      t,
+      embedded: true,
+      onClose: () => { try { closePanel(LAUNCH_KEY); } catch { /* ignore */ } },
+    }));
+  }
   // composerTools: service-ports entry next to the timeline / run-status buttons (the static
   // placeholder hands over to this registration after the first click materializes the client)
   ctx.registerItems("composerTools", [{
@@ -402,7 +431,10 @@ export default function register(ctx: {
   }
   // 「手机访问」底行按钮（sidebarFooter slot = 底行最右端，「扩展」之后；extman 同款范式）
   ctx.registerItems?.("sidebarFooter", [{ id: "service-tunnels-mobile", render: MobileFooterButton, meta: { label: "i18n:mobile.footerLabel", title: "i18n:mobile.footerTitle", icon: "icons/qr-code.svg", onClick: () => openMobile() } }]);
-  // aiti-float dock v3（P3 批）：右栏「服务端口」tab
-  ctx.registerItems("rightFileDock", [{ id: "ports", render: TunnelDockFace, meta: { title: "i18n:st.ports.label" } }]);
+  // aiti-float dock v3: right-panel tabs for Service ports and the upgrade assistant
+  ctx.registerItems("rightFileDock", [
+    { id: "ports", render: TunnelDockFace, meta: { title: "i18n:st.ports.label" } },
+    { id: "launch-card", render: LaunchDockFace, meta: { title: "i18n:up.launch.title" } },
+  ]);
   ctx.registerItems("banners", [{ id: "self-expose-alert", render: BannersSlot }]);
 }
