@@ -378,6 +378,22 @@ export async function startTailscaleLogin(st: ServiceTunnels, opts?: { resolveTo
   });
 }
 
+/**
+ * Disconnect this machine from the tailnet (`tailscale down`): tailscaled stops
+ * forwarding and the backend state becomes Stopped; sign-in prefs are kept, so
+ * a later `tailscale up` reconnects without logging in again.
+ */
+export async function stopTailscale(st: ServiceTunnels, opts?: { resolveTool?: (name: string) => string | null }): Promise<{ ok: true }> {
+  const bin = opts?.resolveTool ? opts.resolveTool("tailscale") : resolveToolInfo(st, "tailscale", undefined).path;
+  if (!bin) throw new Error("Tailscale CLI is not installed");
+  const res = await runCli(bin, ["down"], 15_000);
+  if (res.code !== 0) {
+    const detail = (res.stderr || res.stdout || "").trim().slice(-600);
+    throw new Error(`tailscale down failed${detail ? `: ${detail}` : ` (exit ${res.code})`}`);
+  }
+  return { ok: true };
+}
+
 export function pendingTailscaleLogin(): { pending: boolean; authUrl: string | null; startedAt: number } {
   return {
     pending: !!(loginChild && loginChild.exitCode === null && !loginChild.killed),

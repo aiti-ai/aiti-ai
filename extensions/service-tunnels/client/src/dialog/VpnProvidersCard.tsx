@@ -96,6 +96,13 @@ export function VpnProvidersCard({ t, onChanged, providers, authMetas }: {
     onChanged?.();
   });
 
+  const disconnect = () => run("ts-down", async () => {
+    await vpnAction("tailscale-down");
+    await reload(true);
+    setMsg({ tone: "ok", text: t("vpn.status.stopped") });
+    onChanged?.();
+  });
+
   const askStopRule = (rule: TailscaleServeRule) => {
     setConfirm({
       title: t("vpn.rules.stopConfirmTitle"),
@@ -226,6 +233,11 @@ export function VpnProvidersCard({ t, onChanged, providers, authMetas }: {
             {ts?.installed && (ts.needsLogin || ts.stopped) && (
               <button type="button" style={btn("primary")} disabled={busy !== null} onClick={signIn}>
                 {busy === "ts-login" ? t("vpn.action.signingIn") : t("vpn.action.signIn")}
+              </button>
+            )}
+            {ts?.installed && ts.connected && (
+              <button type="button" style={btn("secondary")} disabled={busy !== null} onClick={disconnect}>
+                {busy === "ts-down" ? "…" : t("vpn.action.stop")}
               </button>
             )}
           </div>

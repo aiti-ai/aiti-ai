@@ -6,6 +6,7 @@ import { getServiceTunnels } from "../integration.ts";
 import {
   readVpnStatus,
   startTailscaleLogin,
+  stopTailscale,
   stopTailscaleRule,
   installEasytierCore,
   stopVpnTunnel,
@@ -51,6 +52,10 @@ export async function handleVpnApi(
     switch (action) {
       case "tailscale-up": {
         const res = await startTailscaleLogin(st);
+        return json(res);
+      }
+      case "tailscale-down": {
+        const res = await stopTailscale(st);
         return json(res);
       }
       case "tailscale-fix": {

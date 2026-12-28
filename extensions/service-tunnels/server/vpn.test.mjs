@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, chmodSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, chmodSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,6 +8,7 @@ import {
   parseServeRules,
   readVpnStatus,
   startTailscaleLogin,
+  stopTailscale,
   stopTailscaleRule,
   installEasytierCore,
   stopVpnTunnel,
@@ -275,5 +276,46 @@ test("handleVpnApi tailscale-fix: runs the privileged fix in an aiti-cmd termina
   } finally {
     if (prev === undefined) delete globalThis.__piServiceTunnels;
     else globalThis.__piServiceTunnels = prev;
+  }
+});
+
+test("stopTailscale / tailscale-down disconnects via `tailscale down`", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "st-vpn-down-"));
+  const prev = globalThis.__piServiceTunnels;
+  try {
+    const log = join(dir, "args.txt");
+    const bin = join(dir, "tailscale");
+    writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, args.join(' ') + '\\n');
+if (process.env.ST_FAIL_DOWN === '1') { process.stderr.write('Access denied'); process.exit(1); }
+process.exit(0);
+`);
+    chmodSync(bin, 0o755);
+
+    const res = await stopTailscale({}, { resolveTool: () => bin });
+    assert.deepEqual(res, { ok: true });
+    assert.equal(readFileSync(log, "utf8").trim(), "down");
+
+    // API action resolves the tool through the service-tunnels instance
+    globalThis.__piServiceTunnels = {
+      tools: { resolve: () => bin, allowDownload: () => false },
+      tunnels: { list: () => [], configs: () => [] },
+    };
+    const ctx = { method: "POST", path: ["vpn-action"], searchParams: new URLSearchParams() };
+    const apiRes = await handleVpnApi(new Request("http://x/vpn-action", { method: "POST", body: JSON.stringify({ action: "tailscale-down" }) }), ctx);
+    assert.equal(apiRes.status, 200);
+    assert.deepEqual(await apiRes.json(), { ok: true });
+    assert.equal(readFileSync(log, "utf8").trim().split("\n").length, 2);
+
+    // Failure surfaces the CLI error
+    process.env.ST_FAIL_DOWN = "1";
+    await assert.rejects(() => stopTailscale({}, { resolveTool: () => bin }), /tailscale down failed: Access denied/);
+  } finally {
+    delete process.env.ST_FAIL_DOWN;
+    if (prev === undefined) delete globalThis.__piServiceTunnels;
+    else globalThis.__piServiceTunnels = prev;
+    rmSync(dir, { recursive: true, force: true });
   }
 });

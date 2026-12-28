@@ -63,6 +63,17 @@ export function VpnStatusBar({ t, onManage }: {
     } finally { setBusy(null); }
   };
 
+  const disconnect = async () => {
+    setBusy("ts-down"); setMsg(null);
+    try {
+      await vpnAction("tailscale-down");
+      await reload(true);
+      setMsg({ tone: "ok", text: t("vpn.status.stopped") });
+    } catch (e) {
+      setMsg({ tone: "danger", text: `${t("vpn.actionFailed")}: ${e instanceof Error ? e.message : String(e)}` });
+    } finally { setBusy(null); }
+  };
+
   const bar = {
     minWidth: 0, display: "flex", alignItems: "center", gap: 8,
     border: "1px solid var(--border)", borderRadius: 9, padding: "7px 9px",
@@ -104,6 +115,11 @@ export function VpnStatusBar({ t, onManage }: {
           {ts?.installed && (ts.needsLogin || ts.stopped) && (
             <button type="button" style={btnStyle("primary", true)} disabled={busy !== null} onClick={signIn}>
               {busy === "ts-login" ? "…" : t("vpn.action.signIn")}
+            </button>
+          )}
+          {ts?.installed && ts.connected && (
+            <button type="button" style={btnStyle("secondary", true)} disabled={busy !== null} onClick={disconnect}>
+              {busy === "ts-down" ? "…" : t("vpn.action.stop")}
             </button>
           )}
         </div>
