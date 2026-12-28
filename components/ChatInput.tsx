@@ -2218,6 +2218,12 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const dirtyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const valueRef = useRef(value);
   const attachedImagesRef = useRef(attachedImages);
+  // A draft submission may wait on the async pre-send gate (an extension's scan or
+  // confirmation dialog). The composer clears only after the gate resolves, so a
+  // repeated Enter/click while the app is busy (no visible feedback yet) would gate
+  // the same draft again and enqueue 2-3 identical follow-ups from one input. One
+  // gate at a time; duplicates are dropped.
+  const submitGateRef = useRef(false);
   // True once the user (or a draft restore) put content into the box — the
   // save effect must NOT touch the stored draft while the box is merely empty
   // on open (that draft may be awaiting recovery in the dialog).
@@ -3166,19 +3172,23 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   }, [attachedImages.length, clearInput, onBuiltinCommand]);
 
   const handleSend = useCallback(async () => {
-    const msg = value.trim();
+    // Read the live draft (valueRef), not the render closure: after a send clears the
+    // composer the closure `value` stays stale until React commits — while the app is
+    // busy a repeated Enter would otherwise send the old text again.
+    const msg = valueRef.current.trim();
+    const liveImages = attachedImagesRef.current;
     // Recalling-to-edit: Enter always = put back at the original queue position
     // (order unchanged); if the edit was emptied, the original text is requeued —
     // an entry is never lost. Requeueing is a pure queue operation, equally valid
     // while streaming.
     const recalled = recalledRef.current;
-    if (!msg && !attachedImages.length && !(recalled && recalled.text)) return;
+    if (!msg && !liveImages.length && !(recalled && recalled.text)) return;
     onAudioUnlock?.();
     if (recalled) {
       recalledRef.current = null;
       setRecalledVisible(false);
       if (onRequeueAt) {
-        const ok = await onRequeueAt(recalled.kind, recalled.index, msg || recalled.text, attachedImages.length ? attachedImages : recalled.images);
+        const ok = await onRequeueAt(recalled.kind, recalled.index, msg || recalled.text, liveImages.length ? liveImages : recalled.images);
         if (!ok) {
           // Failed to requeue: restore the edit state so the user can retry.
           recalledRef.current = { ...recalled, text: msg || recalled.text };
@@ -3188,7 +3198,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
         return;
       }
       // Host without onRequeueAt and the edit was emptied: nothing to do, do not send an empty message
-      if (!msg && !attachedImages.length) return;
+      if (!msg && !liveImages.length) return;
     }
     // Upstream v0.8.10: builtin slash commands may also run while streaming (whitelisted
     // commands do not interrupt the agent); the upstream-evolved offers… additionally
@@ -3199,24 +3209,31 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // (upstream #1541 — this fork's streaming Enter routes steer/follow-up through
     // sendQueued, whose `!` guard sends shell drafts back here; the fork pipeline
     // below then applies to the admitted `!` draft too).
-    if (isStreaming && !(msg.startsWith("!") && !attachedImages.length)) return;
+    if (isStreaming && !(msg.startsWith("!") && !liveImages.length)) return;
     // Pre-send gate (async): an enhancer may await the user (e.g. "this looks like
     // a credential — mask / send as-is / cancel"). Cancelling keeps the composer
     // untouched so the user can edit instead of losing the draft.
     // Snapshot first: the gate can stay open for seconds (confirmation dialog) and
     // the user may keep typing meanwhile — that new text must survive.
     const snapshotValue = msg;
-    const gate = await runComposerGate(msg, attachedImages.length);
+    if (submitGateRef.current) return;
+    submitGateRef.current = true;
+    let gate: { text: string; cancel: boolean };
+    try {
+      gate = await runComposerGate(msg, liveImages.length);
+    } finally {
+      submitGateRef.current = false;
+    }
     if (gate.cancel) return;
     // Composer enhancement contract: pre-send chained hooks → extension chat hooks (the existing [element N]/[answer N]/[error N] replacement)
-    const submittedMsg = runComposerSubmit(gate.text, attachedImages.length);
+    const submittedMsg = runComposerSubmit(gate.text, liveImages.length);
     const finalMsg = applyChatHooks(submittedMsg);
-    onSend(finalMsg, attachedImages.length ? attachedImages : undefined, attachedFiles.length ? attachedFiles : undefined);
+    onSend(finalMsg, liveImages.length ? liveImages : undefined, attachedFiles.length ? attachedFiles : undefined);
     setAttachedFiles([]);
 
     // Only clear what was actually sent (same guard as the fork path).
     if (valueRef.current.trim() === snapshotValue) clearInput();
-  }, [value, attachedImages, attachedFiles, isStreaming, runBuiltinCommand, onSend, clearInput, onAudioUnlock, onRequeueAt, applyChatHooks]);
+  }, [attachedFiles, isStreaming, runBuiltinCommand, onSend, clearInput, onAudioUnlock, onRequeueAt, applyChatHooks]);
 
   /** "New session" fork (right-edge group button in the input row): uses the
    *  current input as the new session's first user message, auto-run in the
@@ -3227,8 +3244,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [forkingNew, setForkingNew] = useState(false);
   const forkingNewRef = useRef(false);
   const handleForkNew = useCallback(async () => {
-    const msg = value.trim();
-    if ((!msg && !attachedImages.length) || forkingNewRef.current) return;
+    const msg = valueRef.current.trim();
+    const liveImages = attachedImagesRef.current;
+    if ((!msg && !liveImages.length) || forkingNewRef.current) return;
     onAudioUnlock?.();
     forkingNewRef.current = true;
     setForkingNew(true);
@@ -3236,15 +3254,15 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // keep typing/changing attachments — on success only the submitted snapshot
     // content is cleared, never newer input.
     const snapshotValue = msg;
-    const snapshotImages = attachedImages;
+    const snapshotImages = liveImages;
     // Forking into a new session is a send path: same pre-send gate. Cancelling
     // keeps the input so the user can edit instead of losing the draft.
-    const gate = await runComposerGate(msg, attachedImages.length);
+    const gate = await runComposerGate(msg, liveImages.length);
     if (gate.cancel || !gate.text.trim()) return;
     try {
       const ok = await onForkNew?.(
         gate.text,
-        attachedImages.length ? attachedImages : undefined,
+        liveImages.length ? liveImages : undefined,
         attachedFiles.length ? attachedFiles : undefined,
       );
       if (ok !== false
@@ -3257,7 +3275,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
       forkingNewRef.current = false;
       setForkingNew(false);
     }
-  }, [value, attachedImages, attachedFiles, onForkNew, clearInput, onAudioUnlock]);
+  }, [attachedFiles, onForkNew, clearInput, onAudioUnlock]);
 
   /** Extension-driven programmatic send (prompts extension etc.): same pipeline as
    *  user input — applyChatHooks applies; while the agent streams, mode routes to
@@ -3851,22 +3869,34 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     sessionId, cwd, context: extSeamContext, compact: extSeamCompact, isMobile: true,
   }), [sessionId, cwd, extSeamContext, extSeamCompact]);
   const sendToSideChat = useCallback(() => {
-    const msg = value.trim();
-    if (!msg || attachedImages.length || !onSideChat) return;
+    const msg = valueRef.current.trim();
+    if (!msg || attachedImagesRef.current.length || !onSideChat) return;
     // Side chat is another destination for composer text: same pre-send gate.
     void (async () => {
-      const gate = await runComposerGate(msg, 0);
+      if (submitGateRef.current) return;
+      submitGateRef.current = true;
+      let gate: { text: string; cancel: boolean };
+      try {
+        gate = await runComposerGate(msg, 0);
+      } finally {
+        submitGateRef.current = false;
+      }
       if (gate.cancel || !gate.text.trim()) return;
-      if (valueRef.current.trim() === msg) clearInput();
+      if (valueRef.current.trim() !== msg) return;
+      clearInput();
       onSideChat(gate.text);
     })();
-  }, [value, attachedImages, onSideChat, clearInput]);
+  }, [onSideChat, clearInput]);
 
   const sendQueued = useCallback((mode: "steer" | "followup") => {
-    const msg = value.trim();
+    // Live draft (valueRef), not the render closure: after a send clears the composer
+    // the closure `value` stays stale until React commits — while the app is busy a
+    // repeated Enter would otherwise queue the same follow-up again.
+    const msg = valueRef.current.trim();
+    const liveImages = attachedImagesRef.current;
     // No typed text: the steer button dispatches the first queued follow-up
     // as a steer (interrupt now) instead of doing nothing.
-    if (!msg && !attachedImages.length) {
+    if (!msg && !liveImages.length) {
       if (mode === "steer") {
         // Recalling-to-edit (input emptied): do not grab-dispatch the first queued entry — press Enter first to requeue the current edit, avoiding orphaning
         if (recalledRef.current) return;
@@ -3902,13 +3932,13 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
       }
       return;
     }
-    if (msg.startsWith("!") && !attachedImages.length) {
+    if (msg.startsWith("!") && !liveImages.length) {
       // A shell command is never steered into the run as text (upstream #1541).
       void handleSend();
       return;
     }
     onAudioUnlock?.();
-    if (!attachedImages.length && onBuiltinCommand && canRunBuiltinSlashCommandWhileStreaming(msg)) {
+    if (!liveImages.length && onBuiltinCommand && canRunBuiltinSlashCommandWhileStreaming(msg)) {
       void runBuiltinCommand(msg);
       return;
     }
@@ -3916,7 +3946,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // such instead of putting the recalled entry back into the queue.
     recalledRef.current = null;
     setRecalledVisible(false);
-    const images = attachedImages.length ? attachedImages : undefined;
+    const images = liveImages.length ? liveImages : undefined;
     // Steer / follow-up is a send path too: run the same pre-send gate (mask or
     // cancel) before anything leaves the composer, then the extension chat hooks
     // ([element N]/[answer N]/[error N]) on whatever survived the gate.
@@ -3924,8 +3954,21 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
       // pi's TUI puts a question in the editor's place: a message typed beside it is never
       // steered or queued; the draft stays until it is answered.
       if (holdsMessages) return;
-      const gate = await runComposerGate(msg, attachedImages.length);
+      // One gate at a time: while a slow gate (extension scan / confirmation) runs,
+      // the composer is still uncleared, so a repeated Enter/click arrives here again.
+      // Without this guard each repeat enqueues another identical follow-up.
+      if (submitGateRef.current) return;
+      submitGateRef.current = true;
+      let gate: { text: string; cancel: boolean };
+      try {
+        gate = await runComposerGate(msg, liveImages.length);
+      } finally {
+        submitGateRef.current = false;
+      }
       if (gate.cancel || !gate.text.trim()) return;
+      // The draft changed while the gate ran (a prior submit cleared it): this
+      // submission is stale and must not send the old text again.
+      if (valueRef.current.trim() !== msg) return;
       const finalMsg = applyChatHooks(gate.text);
       const streamingBehavior = mode === "steer" ? "steer" : "followUp";
       const clearSent = () => { if (valueRef.current.trim() === msg) clearInput(); };
@@ -3943,14 +3986,14 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     };
     // Settings › MCP opens when pi's built-in MCP extension owns /mcp; another
     // extension's /mcp is dispatched as before. Unhandled (or failed) → still dispatch.
-    if (!attachedImages.length && onBuiltinCommand && isBareMcpCommand(msg)) {
+    if (!liveImages.length && onBuiltinCommand && isBareMcpCommand(msg)) {
       void runBuiltinCommand(msg).then((handled) => {
         if (!handled) void dispatch();
       }, () => void dispatch());
       return;
     }
     void dispatch();
-  }, [value, attachedImages, queuedMessages, onPromptWithStreamingBehavior, onSteer, onFollowUp, onQueueSteerSend, onExportQueue, handleRemoveQueueItem, clearInput, onAudioUnlock, applyChatHooks, onBuiltinCommand, runBuiltinCommand, handleSend, holdsMessages]);
+  }, [queuedMessages, onPromptWithStreamingBehavior, onSteer, onFollowUp, onQueueSteerSend, onExportQueue, handleRemoveQueueItem, clearInput, onAudioUnlock, applyChatHooks, onBuiltinCommand, runBuiltinCommand, handleSend, holdsMessages]);
 
   const getNextSlashIndex = useCallback((direction: "up" | "down" | "left" | "right") => {
     const lastIndex = displayedSlashCommands.length - 1;
@@ -4410,7 +4453,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
           // it steers immediately (interrupt), degrading to the other mode
           // when that capability is missing. An empty input has no queueable
           // text to invert, so both keys promote the queue to a steer.
-          if (value.trim()) {
+          if (valueRef.current.trim()) {
             const wants = e.altKey ? "steer" : "followup";
             const fallback = e.altKey ? "followup" : "steer";
             sendQueued((wants === "steer" ? onSteer : onFollowUp) ? wants : fallback);

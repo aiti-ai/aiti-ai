@@ -213,14 +213,14 @@ test("streaming Enter queues a follow-up; Alt+Enter is the exact inverse (steer 
   ];
   for (const [name, keys, state, expected] of cases) {
     let action = "native";
-    const handler = script.runInNewContext({
+    const sandbox = {
       Date: { now: () => 1000 },
       COMPOSITION_END_ENTER_GRACE_MS: 100,
       isMobile: false, isStreaming: true, enterSendMode: "enter",
       isInterruptKey: (event) => event.key === "Escape",
       isComposingRef: { current: false }, lastCompositionEndAtRef: { current: 0 },
       recalledRef: { current: false }, historyNavIndexRef: { current: 0 },
-      valueRef: { current: "" }, isExactSlashCommand: () => false,
+      valueRef: { current: "typed text" }, isExactSlashCommand: () => false,
       historyNavTextRef: { current: null },
       extensionUiOpen: false,
       // The palette takeover gates the menus' Enter priority the same way the
@@ -247,7 +247,11 @@ test("streaming Enter queues a follow-up; Alt+Enter is the exact inverse (steer 
       navigateRecalled() {}, setValue() {}, setAtQuery() {}, applyHistoryNav() {},
       handleRecallOne() {},
       ...state,
-    });
+    };
+    // valueRef mirrors the rendered draft inside the component (valueRef.current = value
+    // on every render): a case that edits `value` must move the live ref with it.
+    if (Object.prototype.hasOwnProperty.call(state, "value")) sandbox.valueRef = { current: state.value };
+    const handler = script.runInNewContext(sandbox);
     handler({
       key: "Enter", shiftKey: false, altKey: false, ctrlKey: false, metaKey: false,
       nativeEvent: { isComposing: false, keyCode: 13 },
@@ -1070,6 +1074,8 @@ function chatInputCallback(name, context) {
     runComposerGate: async (text) => ({ text, cancel: false }),
     holdsMessages: false,
     valueRef: { current: typeof context?.value === "string" ? context.value : "" },
+    attachedImagesRef: { current: Array.isArray(context?.attachedImages) ? context.attachedImages : [] },
+    submitGateRef: { current: false },
     ...context,
   });
 }
@@ -1175,6 +1181,113 @@ test("handleSend lets a handled /mcp through while streaming and sends an unowne
   assert.deepEqual(await run("/mcp", { isStreaming: false, handled: false }), { builtin: ["/mcp"], sent: ["/mcp"] });
   // Streaming without steer handlers keeps any other message in the composer, as before.
   assert.deepEqual(await run("/mcp login", { isStreaming: true, handled: false }), { builtin: [], sent: [] });
+});
+
+test("a repeated Enter while the pre-send gate waits queues one follow-up, not 2-3", async () => {
+  const gate = Promise.withResolvers();
+  const calls = { queued: [], cleared: 0 };
+  const valueRef = { current: "continue the audit" };
+  const sendQueued = chatInputCallback("sendQueued", {
+    valueRef,
+    attachedImagesRef: { current: [] },
+    submitGateRef: { current: false },
+    recalledRef: { current: null },
+    setRecalledVisible() {},
+    onBuiltinCommand: undefined,
+    applyChatHooks: (text) => text,
+    attachedFiles: [], setAttachedFiles() {},
+    attachedImages: [],
+    onAudioUnlock() {},
+    runComposerGate: () => gate.promise,
+    clearInput() { calls.cleared += 1; valueRef.current = ""; },
+    runBuiltinCommand: async () => false,
+    onFollowUp: (message) => calls.queued.push(message),
+    onSteer: (message) => calls.queued.push(message),
+  });
+  sendQueued("followup");
+  sendQueued("followup"); // system busy: same draft still on screen, key pressed again
+  sendQueued("followup");
+  gate.resolve({ text: "continue the audit", cancel: false });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls.queued, ["continue the audit"]);
+  assert.equal(calls.cleared, 1);
+});
+
+test("a stale render closure cannot queue an already-consumed draft again", async () => {
+  const calls = [];
+  const sendQueued = chatInputCallback("sendQueued", {
+    // React has not committed the clear yet: the closure still holds the sent text,
+    // while the live draft was cleared synchronously by the first send.
+    value: "queued once",
+    valueRef: { current: "" },
+    attachedImagesRef: { current: [] },
+    submitGateRef: { current: false },
+    recalledRef: { current: null },
+    setRecalledVisible() {},
+    onBuiltinCommand: undefined,
+    applyChatHooks: (text) => text,
+    attachedFiles: [], setAttachedFiles() {},
+    attachedImages: [],
+    onAudioUnlock() {},
+    clearInput() { calls.push("cleared"); },
+    runBuiltinCommand: async () => false,
+    onFollowUp: (message) => calls.push(message),
+    onSteer: (message) => calls.push(message),
+  });
+  sendQueued("followup");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, []);
+});
+
+test("a repeated Enter while handleSend's gate waits sends once", async () => {
+  const gate = Promise.withResolvers();
+  const calls = { sent: [] };
+  const valueRef = { current: "one prompt" };
+  const handleSend = chatInputCallback("handleSend", {
+    valueRef,
+    attachedImagesRef: { current: [] },
+    submitGateRef: { current: false },
+    recalledRef: { current: null }, setRecalledVisible() {},
+    chatHooksRef: { current: [] },
+    applyChatHooks: (submitted) => (submitted && typeof submitted === "object" ? submitted.text : submitted),
+    runComposerSubmit: (msg) => ({ text: msg, images: [] }),
+    attachedImages: [], attachedFiles: [], setAttachedFiles() {},
+    onAudioUnlock() {},
+    isStreaming: false,
+    offersBuiltinSlashCommandWhileStreaming,
+    runBuiltinCommand: async () => false,
+    runComposerGate: () => gate.promise,
+    clearInput() { valueRef.current = ""; },
+    onSend: (message) => calls.sent.push(message),
+  });
+  const first = handleSend();
+  const second = handleSend();
+  gate.resolve({ text: "one prompt", cancel: false });
+  await Promise.all([first, second]);
+  assert.deepEqual(calls.sent, ["one prompt"]);
+});
+
+test("handleSend ignores a stale closure once its draft was consumed", async () => {
+  const calls = [];
+  const handleSend = chatInputCallback("handleSend", {
+    value: "already sent",
+    valueRef: { current: "" },
+    attachedImagesRef: { current: [] },
+    submitGateRef: { current: false },
+    recalledRef: { current: null }, setRecalledVisible() {},
+    chatHooksRef: { current: [] },
+    applyChatHooks: (submitted) => (submitted && typeof submitted === "object" ? submitted.text : submitted),
+    runComposerSubmit: (msg) => ({ text: msg, images: [] }),
+    attachedImages: [], attachedFiles: [], setAttachedFiles() {},
+    onAudioUnlock() {},
+    isStreaming: false,
+    offersBuiltinSlashCommandWhileStreaming,
+    runBuiltinCommand: async () => false,
+    clearInput() {},
+    onSend: (message) => calls.push(message),
+  });
+  await handleSend();
+  assert.deepEqual(calls, []);
 });
 
 test("restores text and base64 images when editing a user message", () => {
