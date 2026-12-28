@@ -46,7 +46,9 @@ export function VpnStatusBar({ t, onManage }: {
       const res = await vpnAction("tailscale-up");
       await reload(true);
       const url = typeof res.authUrl === "string" ? res.authUrl : null;
-      setMsg({ tone: "warn", text: url ? t("vpn.tailscale.loginStarted") : t("vpn.tailscale.waitingLogin"), ...(url ? { link: url } : {}) });
+      if (url) setMsg({ tone: "warn", text: t("vpn.tailscale.loginStarted"), link: url });
+      else if (res.pending) setMsg({ tone: "warn", text: t("vpn.tailscale.waitingLogin") });
+      else setMsg({ tone: "ok", text: t("vpn.status.connected") });
     } catch (e) {
       setMsg({ tone: "danger", text: `${t("vpn.actionFailed")}: ${e instanceof Error ? e.message : String(e)}` });
     } finally { setBusy(null); }
