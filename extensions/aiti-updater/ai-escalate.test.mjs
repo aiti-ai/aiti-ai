@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const mod = await import(path.join(here, "client", "src", "ai-escalate.ts"));
-const { buildUpdateFailureText, appendToComposer, escalateLang, tailLines, handoffToComposer } = mod;
+const { buildUpdateFailureText, appendToComposer, escalateLang, tailLines, handoffToComposer, escalateUpdateFailure } = mod;
 
 const report = {
   target: "0.22.2-aiti.1",
@@ -83,4 +83,29 @@ test("handoffToComposer：追加到草稿并聚焦，不发送；没有 composer
   assert.equal(focused, 1, "the composer is focused so the user can review");
   assert.equal(handoffToComposer("REPORT", () => undefined), false);
   assert.equal(handoffToComposer("", (key) => services[key]), false);
+});
+
+test("escalateUpdateFailure：从 prefetch 失败态拼出报告并追加到草稿", () => {
+  let value = "";
+  const services = {
+    "pi-web.composer": {
+      get: (name) => (
+        name === "setInputValue" ? (v) => { value = v; }
+          : name === "focusComposer" ? () => {}
+            : name === "textareaRef" ? { current: { value } }
+              : undefined
+      ),
+    },
+  };
+  const ok = escalateUpdateFailure({
+    pre: { channel: "git", target: "0.27.0", installDir: "/src/aiti-ai" },
+    dl: { status: "failed", error: "build failed", log: ["$ npm run build", "boom"] },
+    ver: { latestVersion: "0.27.0" },
+    lang: "en",
+  }, (key) => services[key]);
+  assert.equal(ok, true);
+  assert.ok(value.includes("npm run build"), "failing command carried into the report");
+  assert.ok(value.includes("build failed"), "error carried into the report");
+  assert.ok(value.includes("0.27.0"), "target carried into the report");
+  assert.equal(escalateUpdateFailure({ pre: {}, dl: null }, () => undefined), false, "no composer → false");
 });

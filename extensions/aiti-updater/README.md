@@ -127,15 +127,19 @@ other's service.
 
 ## Management panel (browser UI)
 
-Toolbar **Updater** button opens a floating panel showing version state and two actions —
-check again, and the two-phase buttons (① download / ② install and restart). Deliberately
-no progress stepper, no run history: a stale `lock.json` from a finished upgrade used to
-render as a fake progress list. Live observation belongs to the assistant's own status
-page.
+The toolbar **Updater** button and every launch open the assistant card (service-tunnels
+`LaunchCard`) — the single window for the whole flow: version state, check again, the
+two-phase buttons (① download / ② install and restart), live launch progress/retry,
+assistant addresses, public expose, boot log/terminal and stop/close. The card carries the
+update controls for the upgrade plan only; restart/stop/register plans show the same card
+without them. Deliberately no progress stepper, no run history: a stale `lock.json` from a
+finished upgrade used to render as a fake progress list. Live observation belongs to the
+assistant's own status page.
 
-The panel also takes over the built-in **Update** button (DOM layer for sandbox/older
-hosts; the native branch consumes the `aiti-updater.launch` client service), and relays
-the assistant's "upgrade-done" message into a host toast prompting a refresh.
+The extension still takes over the built-in **Update** button (DOM layer for sandbox/older
+hosts; the native branch consumes the `aiti-updater.launch` client service), feeds the
+card's launch progress through `aiti-updater.launch-state`, and relays the assistant's
+"upgrade-done" message into a host toast prompting a refresh.
 
 ## Install
 

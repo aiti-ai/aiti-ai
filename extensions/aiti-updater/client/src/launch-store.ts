@@ -2,10 +2,11 @@
  * aiti-updater · launch progress store (client-local, cross-face pub/sub).
  *
  * The launch flow lives in entry.tsx (plain fetch, two-phase); the progress UI
- * lives in panel.tsx (React, floating panel + right-panel dock face). This module
- * is the contract between them: a tiny snapshot store with subscribe — no host
- * services, no globals, no polling (consumers re-render on set only; the elapsed
- * counter is a display timer inside the subscriber).
+ * lives in the service-tunnels LaunchCard (React). This module is the contract
+ * between them: a tiny snapshot store with subscribe — no host services, no
+ * globals, no polling (consumers re-render on set only; the elapsed counter is a
+ * display timer inside the subscriber). The card reads it through the
+ * aiti-updater.launch-state client service.
  */
 
 export type LaunchPhase =

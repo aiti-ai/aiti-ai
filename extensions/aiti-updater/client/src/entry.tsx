@@ -2,18 +2,17 @@
  * aiti-updater · client entry (JSX + TS + vite build; git-trace template shape).
  *
  * Assembly (docs/upgrade-assistant-plan.md §11.3):
- *   - dialogs slot: minimal upgrade panel (version state / one upgrade action / live progress /
- *     service-management jump; service ops live in the service-tunnels card)
+ *   - no dialogs slot: the assistant card (service-tunnels LaunchCard) is the single surface;
+ *     this client drives launch orchestration and exposes launch-state / escalation services
  *   - panel data source = extension server routes (/api/extensions/aiti-updater/*) → st CLI → vendored core
  *   - backup channel: during the pi-web self-upgrade downtime window the standalone st status page takes over
  */
 import { __setCtx, apiUrl, extSvc, t } from "./host-shim";
-import { UpdaterPanelSlot, UpdaterDockFace } from "./panel";
-import { setLaunchState } from "./launch-store";
+import { getLaunchState, setLaunchState, subscribeLaunch } from "./launch-store";
+import { escalateUpdateFailure } from "./ai-escalate";
 import { uiAlert } from "@aiti-ai/ext-shared/ui-dialogs";
 
 const EXT_API = "/api/extensions/aiti-updater";
-const UPDATER_KEY = "aiti-updater:panel";
 
 /** Browser-side reachability probe: a no-cors fetch resolves on ANY network
  *  response (opaque body is fine) and rejects only on network-level failure —
@@ -27,14 +26,14 @@ export async function probeFromBrowser(url: string): Promise<boolean> {
   }
 }
 
-/** Bring the updater panel (float window) forward so the launch progress is
- *  visible immediately. Best-effort: without aiti-float the dialogs-slot panel
- *  is already on screen. */
-function openUpdaterPanelWindow(): void {
+/** Bring the assistant card (service-tunnels LaunchCard) forward. It is the ONE
+ *  surface for every launch: progress, addresses, expose, log, stop and the
+ *  update controls. Absent service-tunnels → no-op. */
+function openLaunchCard(): void {
   try {
-    const f = (window as any).__piweFloat;
-    if (f && typeof f.present === "function") f.present(UPDATER_KEY, "open");
-  } catch { /* float absent */ }
+    const openCard = extSvc<(opts?: { port?: number }) => void>("service-tunnels.open-launch-card");
+    if (typeof openCard === "function") openCard();
+  } catch { /* service-tunnels not installed */ }
 }
 
 /** Launch + per-candidate browser-side probing + candidate list on the MAIN page.
@@ -51,10 +50,10 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
   const config = opts?.config;
   const sourcePage = { url: location.href.split("?tk=")[0], title: document.title };
   setLaunchState({ phase: "starting", startedAt: Date.now(), launchUrl, zh, ...(opts?.plan ? { plan: opts.plan } : {}) });
-  // Only the upgrade flow belongs to the updater panel (version + install & restart).
-  // Service restarts/stops get their own service-tunnels launch card instead — popping
-  // the updater panel there showed upgrade-only controls for a restart (2026-12-26).
-  if (!opts?.plan || opts.plan === "upgrade") openUpdaterPanelWindow();
+  // Every launch (upgrade / restart / stop / ...) gets the same assistant card and
+  // already shows its live progress there — no second window, no upgrade-only controls
+  // flashing on a service restart.
+  openLaunchCard();
   const post = (body: Record<string, unknown>) => fetch(launchUrl, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then((r) => r.json());
@@ -65,10 +64,7 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
     const recommended = String(j?.recommended || "");
     if (ph && recommended) { try { ph.location.href = recommended; } catch { /* closed */ } }
     try { ph?.focus(); } catch { /* closed */ }
-    try {
-      const openCard = extSvc<(opts?: { port?: number }) => void>("service-tunnels.open-launch-card");
-      if (typeof openCard === "function") openCard({ port: Number(j?.port) || undefined });
-    } catch { /* service-tunnels not installed */ }
+    openLaunchCard();
     if (j?.cmdSessionId) {
       try { (window as any).__aitiUpdaterLastLog = String(j.cmdSessionId); } catch { /* ignore */ }
     }
@@ -215,6 +211,18 @@ function takeoverUpdateButton(launchUrl: string) {
 export default function register(ctx: Record<string, any>) {
   __setCtx(ctx);
 
+  // Launch progress snapshot + subscription for the assistant card (service-tunnels
+  // LaunchCard). The card is the one UI window now; the launch orchestration still
+  // lives here (two-phase fetch + browser-side candidate probing).
+  ctx.registerExtService?.("aiti-updater.launch-state", {
+    get: () => getLaunchState(),
+    subscribe: (cb: () => void) => subscribeLaunch(cb),
+    clear: () => setLaunchState(null),
+  });
+
+  // Failure report builder + composer handoff for the card's "@ AI" button.
+  ctx.registerExtService?.("aiti-updater.escalate-update", (input: any) => escalateUpdateFailure(input, (key: string) => extSvc(key)));
+
   // Cross-extension client service: host-side takeover entry (consumed by the native ChatWindow branch;
   // without this extension the host falls back to UpdateGuideDialog). The host ctx's registerExtService
   // requires the full key ("<extId>.<name>" anti-impersonation assert) — no automatic prefixing.
@@ -234,15 +242,14 @@ export default function register(ctx: Record<string, any>) {
    *  loopback, so a hardcoded http://127.0.0.1:<port>/ is unreachable for anyone not on the
    *  host, and only this flow probes each candidate from the operator's own browser and
    *  offers the reachable ones as links. */
-  ctx.registerExtService?.("aiti-updater.launch-and-show", async (opts?: { exposeMode?: string; config?: string; plan?: string }) => {
+  ctx.registerExtService?.("aiti-updater.launch-and-show", async (opts?: { exposeMode?: string; config?: string; plan?: string; ph?: Window | null }) => {
     const zh = /^zh/i.test(navigator.language || "");
-    await launchAndShowCandidates(apiUrl(EXT_API + "/launch"), null, zh, { exposeMode: opts?.exposeMode, config: opts?.config, plan: opts?.plan });
+    await launchAndShowCandidates(apiUrl(EXT_API + "/launch"), opts?.ph ?? null, zh, { exposeMode: opts?.exposeMode, config: opts?.config, plan: opts?.plan });
     return { ok: true };
   });
 
-  // Toolbar entry: opens the panel through the aiti-float present state machine
-  // (data-ext-float="1" on the panel root is already picked up by aiti-float;
-  // graceful no-op when float is absent).
+  // Toolbar entry: the assistant card (service-tunnels LaunchCard) is the single
+  // window — update controls, launch progress, addresses and expose live there.
   ctx.registerItems?.("toolbar", [
     {
       id: "aiti-updater-open",
@@ -253,9 +260,12 @@ export default function register(ctx: Record<string, any>) {
         label: "i18n:up.toolbar.label",
         title: "i18n:up.toolbar.title",
         icon: "icons/refresh.svg",
-        onClick: () => {
-          const f = (typeof window !== "undefined") && (window as any).__piweFloat;
-          if (f && typeof f.present === "function") f.present(UPDATER_KEY, "open");
+        onClick: async () => {
+          const host = ctx as any;
+          try { await host.ensureMaterialized?.("service-tunnels"); } catch { /* maybe eager */ }
+          const openCard = extSvc<(opts?: { port?: number }) => void>("service-tunnels.open-launch-card");
+          if (typeof openCard === "function") { openCard(); return; }
+          void uiAlert({ message: t("需要 service-tunnels 扩展才能打开升级助手"), kind: "warn" });
         },
       },
     },
@@ -288,18 +298,6 @@ export default function register(ctx: Record<string, any>) {
     },
   ]);
 
-  ctx.registerItems?.("dialogs", [
-    { id: "aiti-updater-panel", render: UpdaterPanelSlot },
-  ]);
-
-  // Right-panel dock face (aiti-float ⇱ → right-panel): the same panel rendered as
-  // a TabBar tab in the right column. This is what makes the launch progress window
-  // dockable (and "minimizable": docking gets it out of the way while the launch
-  // keeps running; the tab brings it back).
-  ctx.registerItems?.("rightFileDock", [
-    { id: "panel", render: UpdaterDockFace, meta: { title: "i18n:up.toolbar.label" } },
-  ]);
-
   // Arm the DOM-layer takeover ONLY when the st upgrade path is configured on
   // this host (settings file or env). Unconfigured hosts (plain npm/docker
   // installs) must keep the built-in Update flow: /launch would only 400 with
@@ -323,6 +321,6 @@ export default function register(ctx: Record<string, any>) {
     }
   });
 
-  try { console.log("[aiti-updater] client mounted (upgrade panel slot)"); } catch {}
+  try { console.log("[aiti-updater] client mounted (launch services)"); } catch {}
   return () => {};
 }

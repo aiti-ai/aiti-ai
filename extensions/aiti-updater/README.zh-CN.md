@@ -87,12 +87,16 @@ dev 实例（`PI_WEB_DEV_DIST=1`）改读 `updater-settings.dev.json`——dev �
 
 ## 管理面板（浏览器 UI）
 
-工具条 **Updater** 按钮打开浮动面板：版本状态 + 两个动作——再次检查，以及两段式按钮
-（① 下载更新 / ② 安装并重启）。刻意不做进度步骤条、不做运行历史：一次已结束的升级留下的
-陈旧 `lock.json` 曾被渲染成假进度列表。实时观察属于助手自己的状态页。
+工具条 **Updater** 按钮与每次启动都打开助手卡片（service-tunnels 的 `LaunchCard`）——整个
+流程的唯一窗口：版本状态、再次检查、两段式按钮（① 下载更新 / ② 安装并重启）、启动进度与
+重试、助手地址、公网访问/认证网关、启动日志/终端以及停止/关闭。更新控件只在 upgrade plan
+下显示；restart/stop/register 计划显示同一个卡片但不带更新区。刻意不做进度步骤条、不做
+运行历史：一次已结束的升级留下的陈旧 `lock.json` 曾被渲染成假进度列表。实时观察属于助手
+自己的状态页。
 
-面板同时接管内建的 **Update** 按钮（沙箱/旧宿主走 DOM 层；原生分支消费
-`aiti-updater.launch` 客户端服务），并把助手的 "upgrade-done" 消息转发为宿主 toast，提示刷新。
+扩展仍接管内建的 **Update** 按钮（沙箱/旧宿主走 DOM 层；原生分支消费
+`aiti-updater.launch` 客户端服务），通过 `aiti-updater.launch-state` 向卡片提供启动进度，
+并把助手的 "upgrade-done" 消息转发为宿主 toast，提示刷新。
 
 ## 安装
 

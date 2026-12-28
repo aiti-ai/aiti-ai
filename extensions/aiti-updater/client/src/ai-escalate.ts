@@ -1,7 +1,7 @@
 /**
  * ai-escalate · hand a failed update step to the AI.
  *
- * Failure lines in the panel carry an "@ AI" button: it builds a self-contained report (what
+ * Failure rows in the assistant card carry an "@ AI" button: it builds a self-contained report (what
  * ran, what it was trying to do, what came back, and the commands that would move forward) and
  * appends it to the composer **draft** — never replaces a half-typed message, never sends. The
  * user reviews and presses Send.
@@ -42,7 +42,7 @@ export interface UpdateFailureReport {
   logTail?: string;
 }
 
-/** Report for a failed prefetch / commit / rollback on the updater panel. */
+/** Report for a failed prefetch / commit / rollback in the assistant card. */
 export function buildUpdateFailureText(r: UpdateFailureReport, lang: EscalateLang): string {
   const commands = r.nextCommands.filter((c) => c && c.trim());
   if (lang === "zh") {
@@ -107,4 +107,64 @@ export function handoffToComposer(text: string, getService: (key: string) => unk
   } catch {
     return false;
   }
+}
+
+/** Inputs the LaunchCard passes through `aiti-updater.escalate-update`. */
+export interface EscalateUpdateInput {
+  pre?: {
+    channel?: string;
+    target?: string;
+    installDir?: string;
+    configuredReason?: string;
+    configured?: boolean;
+  } | null;
+  dl?: {
+    status?: string;
+    version?: string;
+    error?: string;
+    log?: string[];
+  } | null;
+  ver?: { latestVersion?: string } | null;
+  verErr?: string | null;
+  lang?: string | null;
+}
+
+/** Build the update-failure report and append it to the composer draft (never sends). */
+export function escalateUpdateFailure(
+  input: EscalateUpdateInput | null | undefined,
+  getService: (key: string) => unknown,
+): boolean {
+  const pre = input?.pre ?? {};
+  const dl = input?.dl ?? null;
+  const ver = input?.ver ?? null;
+  const failed = dl?.status === "failed" ? dl : null;
+  const command = String((failed?.log ?? []).find((line) => String(line).trim().startsWith("$ ")) ?? "")
+    .replace(/^\$\s*/, "");
+  const fallbackLang = typeof document !== "undefined"
+    ? (document.documentElement.lang || navigator.language)
+    : "";
+  const lang = escalateLang(input?.lang ?? fallbackLang);
+  const gitChannel = String(pre.channel ?? "") === "git";
+  const text = buildUpdateFailureText({
+    target: String(pre.target ?? failed?.version ?? ver?.latestVersion ?? ""),
+    channel: String(pre.channel ?? ""),
+    installDir: String(pre.installDir ?? ""),
+    command,
+    intent: lang === "zh"
+      ? (gitChannel
+        ? "在停服窗口内把源码检出安全地升级到目标提交（预构建 → 换树 → 必要时回滚）"
+        : "两阶段升级：先预下载新版本，再在停服窗口内安装并重启")
+      : (gitChannel
+        ? "upgrade the source checkout to the target commit inside the stop window (prefetch → swap → rollback if needed)"
+        : "two-phase upgrade: prefetch the new version, then install and restart inside the stop window"),
+    nextCommands: [
+      command ? `重新预下载：${command}` : "重新预下载：升级助手卡片「检查更新」→ ① ",
+      "查看暂存状态：pi-web update --prefetch-status --json",
+      "停服后提交：pi-web update --commit --pkg-dir <安装目录>",
+      "回滚上一次提交：pi-web update --rollback --pkg-dir <安装目录>",
+    ],
+    error: String(failed?.error ?? pre.configuredReason ?? input?.verErr ?? ""),
+    logTail: tailLines(failed?.log ?? [], 12),
+  }, lang);
+  return handoffToComposer(text, getService);
 }

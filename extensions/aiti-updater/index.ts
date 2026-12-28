@@ -2582,8 +2582,6 @@ const ext = {
     // in the batch bundle (36KB, acceptable for an ops panel).
     clientImmediately: true,
     toolbar: [{ id: "aiti-updater-open", label: "i18n:up.toolbar.label", title: "i18n:up.toolbar.title", icon: "icons/refresh.svg" }],
-    dialogs: [{ id: "aiti-updater-panel", label: "i18n:up.panel.label" }],
-    rightFileDock: [{ id: "panel" }],
     i18n: {
       "zh-CN": {
         "up.toolbar.label": "升级助手",
@@ -2620,10 +2618,12 @@ const ext = {
         "后台下载中，服务照常可用；完成后按钮变为“安装并重启”": "后台下载中，服务照常可用；完成后按钮变为“安装并重启”",
         "服务管理": "服务管理",
         "运行形态 / 注册服务 / 重启 / 停止 / 注销都在服务端口面板的 Pi-web 页": "运行形态 / 注册服务 / 重启 / 停止 / 注销都在服务端口面板的 Pi-web 页",
+        "需要 service-tunnels 扩展才能打开升级助手": "需要 service-tunnels 扩展才能打开升级助手",
       },
       en: {
         "up.toolbar.label": "Updater",
         "up.toolbar.title": "pi-web update panel (version / update)",
+        "需要 service-tunnels 扩展才能打开升级助手": "The service-tunnels extension is required to open the upgrade assistant",
         "up.panel.label": "pi-web Updater",
         "ext.displayName": "Upgrade Assistant",
         "升级助手": "Upgrade Assistant",
@@ -2702,7 +2702,7 @@ const ext = {
             } catch { /* probe is best-effort */ }
           }
         }
-        return jsonResponse({ port: lastLaunch?.port ?? liveLock?.port ?? null, urls: lastAssistantUrls, plan: readLockPlan(liveLock) });
+        return jsonResponse({ port: liveLock?.port ?? null, urls: liveLock ? lastAssistantUrls : [], plan: readLockPlan(liveLock) });
       }
 
       if (seg === "last-launch" && method === "GET") {
@@ -2724,7 +2724,7 @@ const ext = {
         }
         return jsonResponse({
           ...(lastLaunch ?? {}),
-          port: lastLaunch?.port ?? liveLock?.port ?? null,
+          port: liveLock?.port ?? null,
           plan: readLockPlan(liveLock),
           available: !!(lastLaunch && lastLaunch.cmdSessionId),
         });
@@ -3700,13 +3700,19 @@ const ext = {
           if (lastLaunch) lastLaunch.cmdSessionId = undefined;
         };
         if (live) {
-          if (live.status < 400) await reapTailer();
+          if (live.status < 400) {
+            await reapTailer();
+            lastLaunch = null;
+            lastAssistantUrls = [];
+          }
           return jsonResponse(live.json, live.status);
         }
         // Live unreachable (downtime window/recover): the daemon holds lock port+token and forwards the shutdown
         const rpc = await rpcCaller("upgrade.stop", undefined, resolveSettings(ctx));
         if (rpc?.ok) {
           await reapTailer();
+          lastLaunch = null;
+          lastAssistantUrls = [];
           return jsonResponse({ source: "daemon", ...(rpc.json as Record<string, unknown>) });
         }
         return jsonResponse({ error: "no live assistant to stop" }, 409);
