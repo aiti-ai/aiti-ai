@@ -247,9 +247,16 @@ export type ExtensionUiRequest =
       webCard?: WebCardOnRequest;
     };
 
+/** A call another tool made while it ran (`ctx.executeTool()`, a codemode script's). */
+export type NestedToolCall = { name: string; args: unknown };
+
 export type WebCardOnRequest =
-  | { toolCallId: string; /** Bridged frames carry the module text (no /api route on that backend). */ source?: string }
+  /** `nestedTool`: the call has no tool card of its own in the page, so what it is comes along. */
+  | { toolCallId: string; nestedTool?: NestedToolCall; /** Bridged frames carry the module text (no /api route on that backend). */ source?: string }
   | { placement: "float" | "panel"; props?: unknown; /** Bridged frames carry the module text. */ source?: string };
+
+/** The open request a tool call's web card answers. */
+export type WebCardWait = { requestId: string; nestedTool?: NestedToolCall };
 
 export type BlockingExtensionUiRequest = Extract<
   ExtensionUiRequest,

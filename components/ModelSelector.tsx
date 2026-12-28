@@ -267,16 +267,16 @@ export function pickRecentOptions(
 }
 
 
+/** Every word has to match, in any order, as in pi's /model: "relay glm" finds one provider's GLM. */
 export function filterModelOptions(options: ModelSelectorOption[], query: string): ModelSelectorOption[] {
-  const normalizedQuery = query.trim().toLocaleLowerCase();
-  if (!normalizedQuery) return options;
+  const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return options;
 
   // provider participates in matching: the provider suffix is shown inline, so searching a provider name should hit its models
-  return options.filter((option) => (
-    `${option.name} ${option.providerName ?? ""} ${option.modelId} ${option.provider}/${option.modelId}`
-      .toLocaleLowerCase()
-      .includes(normalizedQuery)
-  ));
+  return options.filter((option) => {
+    const text = `${option.name} ${option.providerName ?? ""} ${option.modelId} ${option.provider}/${option.modelId}`.toLocaleLowerCase();
+    return words.every((word) => text.includes(word));
+  });
 }
 
 /**
@@ -795,7 +795,7 @@ export function ModelSelector({
         }}
       >
         {busy ? (
-          <svg width={variant === "toolbar" ? 15 : 11} height={variant === "toolbar" ? 15 : 11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" style={{ animation: "spin 0.8s linear infinite", flexShrink: 0 }} aria-hidden="true">
+          <svg className="animate-spin motion-reduce:animate-none" width={variant === "toolbar" ? 15 : 11} height={variant === "toolbar" ? 15 : 11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" style={{ flexShrink: 0 }} aria-hidden="true">
             <path d="M21 12a9 9 0 1 1-2.64-6.36" />
           </svg>
         ) : hideIcon ? null : (

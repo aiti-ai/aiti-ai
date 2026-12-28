@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext } from "react";
+import type { WebCardWait } from "@/lib/types";
 
 /**
  * What a chat's tool cards need to draw a web plugin (ADR 0008): which tools have a card in
@@ -11,8 +12,8 @@ export type WebCardContextValue = {
   cwd: string;
   /** Tool names with a card in this session. */
   cards: ReadonlySet<string>;
-  /** Claimed custom requests the cards answer: tool call id → request id. */
-  waits: ReadonlyMap<string, string>;
+  /** Claimed custom requests the cards answer, by tool call id. */
+  waits: ReadonlyMap<string, WebCardWait>;
   /** request id → card module text from bridged frames (rpc-ui-bridge); main sessions use the /api route instead. */
   sources?: ReadonlyMap<string, string>;
   answer: (requestId: string, value: unknown) => void;

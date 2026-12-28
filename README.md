@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <sub><a href="https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.zh-CN.md">中文</a> · <a href="https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.ja.md">日本語</a> · <a href="https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.ru.md">Русский</a></sub>
+  <sub><a href="https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.zh-CN.md">中文</a> · <a href="https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.zh-TW.md">繁體中文</a> · <a href="https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.ja.md">日本語</a> · <a href="https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.ru.md">Русский</a></sub>
 </p>
 
 <h2 align="center">Your self-hosted AI dev workbench.</h2>

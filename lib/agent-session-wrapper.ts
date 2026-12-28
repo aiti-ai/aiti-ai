@@ -54,7 +54,8 @@ import { notifySessionCreated } from "./session-created-notify.ts";
 import { hasActiveSessionLivenessProvider } from "./session-liveness.ts";
 import type { SlashCommandInfo } from "@earendil-works/pi-coding-agent";
 import type { AgentSessionLike, ExtensionUiContextLike, NavigateTreeOptions, ToolInfo } from "./pi-types.ts";
-import type { BlockingExtensionUiRequest, ExtensionUiRequest, ExtensionUiResponse, SessionEntry, SessionMessageEntry } from "./types.ts";
+import type { BlockingExtensionUiRequest, ExtensionUiRequest, ExtensionUiResponse, NestedToolCall, SessionEntry, SessionMessageEntry } from "./types.ts";
+import type { CustomUiInput } from "./custom-ui-input.ts";
 import { getRegistry as getExtRegistry } from "./ext/registry.ts";
 import type { AgentSessionInfo } from "./ext/types.ts";
 
@@ -350,6 +351,7 @@ const COMMANDS_ALLOWED_DURING_SESSION_REPLACEMENT = new Set([
   "extension_footer_resize",
   "custom_ui_result",
   "custom_ui_message",
+  "custom_ui_inputs",
 ]);
 
 /**
@@ -543,6 +545,8 @@ export class AgentSessionWrapper {
   private eventSeq = 0;
   private recentEvents: Array<{ seq: number; at: number; event: AgentEvent }> = [];
   private activeToolEvents = new Map<string, ActiveToolEvents>();
+  /** The running calls another tool made (`ctx.executeTool()`), for a web card's claim (ADR 0008). */
+  private nestedToolCalls = new Map<string, NestedToolCall>();
   private completedToolEvents = new Map<string, AgentEvent>();
   private pendingParallelToolCalls = new Set<string>();
   /** When the current run's agent_start arrived (fork): returned via get_state.runStartedAt
@@ -727,6 +731,7 @@ export class AgentSessionWrapper {
         const start = this.activeToolEvents.get(toolCallId)?.start as { toolName?: unknown } | undefined;
         return typeof start?.toolName === "string" ? start.toolName : undefined;
       },
+      nestedToolCall: (toolCallId) => this.nestedToolCalls.get(toolCallId),
       commandScope: () => {
         const scope = commandPromptScope.getStore();
         if (!scope || scope.wrapper !== this) return undefined;
@@ -1051,6 +1056,7 @@ export class AgentSessionWrapper {
         invalidateSessionListCache();
         // Every tool call of the run has finished; nothing is left to replay.
         this.activeToolEvents.clear();
+        this.nestedToolCalls.clear();
         this.completedToolEvents.clear();
         this.pendingParallelToolCalls.clear();
       }
@@ -1548,7 +1554,12 @@ export class AgentSessionWrapper {
       return;
     }
     const toolCallId = event.toolCallId;
-    if (typeof toolCallId !== "string" || isNestedToolExecutionEvent(event as AnyAgentEvent)) return;
+    if (typeof toolCallId !== "string") return;
+    if (isNestedToolExecutionEvent(event as AnyAgentEvent)) {
+      if (event.type === "tool_execution_start") this.nestedToolCalls.set(toolCallId, { name: event.toolName, args: event.args });
+      else if (event.type === "tool_execution_end") this.nestedToolCalls.delete(toolCallId);
+      return;
+    }
     if (event.type === "tool_execution_start") {
       this.activeToolEvents.set(toolCallId, { start: event, startedAt: performance.now() });
     } else if (event.type === "tool_execution_update") {
@@ -3879,8 +3890,15 @@ export class AgentSessionWrapper {
         return null;
       }
 
-      case "extension_ui_input": {
-        this.ui.handleExtensionUiInput(command.id as string, command.data as string);
+      case "extension_ui_input":
+      case "custom_ui_message":
+      case "custom_ui_result": {
+        this.ui.takeCustomUiInput(command as CustomUiInput);
+        return null;
+      }
+
+      case "custom_ui_inputs": {
+        for (const input of command.inputs as CustomUiInput[]) this.ui.takeCustomUiInput(input);
         return null;
       }
 
@@ -3891,17 +3909,6 @@ export class AgentSessionWrapper {
 
       case "extension_footer_resize": {
         this.ui.resizeExtensionFooter(command.columns);
-        return null;
-      }
-
-      case "custom_ui_result": {
-        // The web card answered the claimed custom request (ADR 0008): settle it.
-        this.ui.settleClaimedCustomUi(command.id, command.value);
-        return null;
-      }
-
-      case "custom_ui_message": {
-        this.ui.sendWebCardMessage(command.id, command.message);
         return null;
       }
 
@@ -4047,6 +4054,7 @@ export class AgentSessionWrapper {
     this.ui.pendingUiResponses.clear();
     this.ui.pendingUiRequests.clear();
     this.activeToolEvents.clear();
+    this.nestedToolCalls.clear();
     this.completedToolEvents.clear();
     this.pendingParallelToolCalls.clear();
     this.ui.clearExtensionWidgets(false);

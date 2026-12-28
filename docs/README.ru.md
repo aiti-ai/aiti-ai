@@ -1,6 +1,6 @@
 # AITI Web
 
-[English](https://github.com/aiti-ai/aiti-ai/blob/main/README.md) | [中文文档](https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.zh-CN.md) | [日本語](https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.ja.md)
+[English](https://github.com/aiti-ai/aiti-ai/blob/main/README.md) | [中文文档](https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.zh-CN.md) | [繁體中文](https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.zh-TW.md) | [日本語](https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.ja.md)
 
 > Этот перевод происходит из апстрима; авторитетными считаются English и 简体中文. Новые разделы сюда не добавляются.
 
@@ -36,7 +36,7 @@
 - **Инструменты для файлов проекта**: просмотр и загрузка файлов, проверка Git Diff, предпросмотр исходного кода, Markdown, изображений, аудио, PDF и DOCX с автоматическим обновлением.
 - **Git worktree**: переключение рабочих деревьев в боковой панели с сохранением общей группы сессий одного репозитория.
 - **Настройка через Web**: управление входом в Provider и API Key, моделями, тестами моделей, пакетами плагинов и навыками без выхода из Pi Web.
-- **Интерфейс на английском, китайском, корейском и русском**: при первом запуске Pi Web учитывает язык браузера. Изменить его можно в Settings → General → Language.
+- **Интерфейс на английском, упрощённом китайском, традиционном китайском, корейском, русском, арабском и французском**: при первом запуске Pi Web учитывает язык браузера. Изменить его можно в Settings → General → Language.
 
 ## Быстрый старт
 
