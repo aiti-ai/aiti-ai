@@ -44,7 +44,7 @@
   "devDependencies": {
     "esbuild": "^0.25.12"
   },
-  "contentHash": "4d285912748e24bb",
+  "contentHash": "8c995066b7ed9d7c",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22"
   }

@@ -12,7 +12,7 @@
     "en": "Demo"
   },
   "descriptionI18n": {
-    "zh-CN": "\u5168\u63d2\u69fd\u6f14\u793a\u6269\u5c55 \u2014\u2014 \u6846\u67b6\u9a8c\u8bc1\u7528\uff0c\u8986\u76d6\u6bcf\u4e2a\u6269\u5c55\u70b9"
+    "zh-CN": "全插槽演示扩展 —— 框架验证用，覆盖每个扩展点"
   },
   "scripts": {
     "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
@@ -26,7 +26,7 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "soul": "\u6846\u67b6\u5148\u6709\u4f8b\u5b50\uff0c\u4eba\u624d\u6709\u6837\u5b50\u3002",
+  "soul": "框架先有例子，人才有样子。",
   "soulI18n": {
     "en": "The framework needs examples before people have a model to follow."
   },
