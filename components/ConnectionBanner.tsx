@@ -168,7 +168,7 @@ export function ConnectionBanner() {
           }}
         >
           <svg
-            className={refreshing ? "animate-spin" : undefined}
+            className={refreshing ? "animate-spin motion-reduce:animate-none" : undefined}
             width="13"
             height="13"
             viewBox="0 0 24 24"

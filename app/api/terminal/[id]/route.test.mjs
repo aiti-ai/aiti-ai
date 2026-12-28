@@ -8,11 +8,11 @@ const { TERMINAL_INPUT_GAP_MS } = await jiti.import("@/lib/terminal-input-order.
 
 const post = (id, body) => POST(new Request(`http://localhost/api/terminal/${id}`, {
   method: "POST",
-  headers: { "Content-Type": "application/json" },
+  headers: { "Content-Type": "application/json", host: "localhost" },
   body: JSON.stringify(body),
 }), { params: Promise.resolve({ id }) });
 
-const del = (id) => DELETE(new Request(`http://localhost/api/terminal/${id}`, { method: "DELETE" }), { params: Promise.resolve({ id }) });
+const del = (id) => DELETE(new Request(`http://localhost/api/terminal/${id}`, { method: "DELETE", headers: { host: "localhost" } }), { params: Promise.resolve({ id }) });
 
 function fakeTerminal(t, write = () => {}) {
   const id = "a".repeat(32);

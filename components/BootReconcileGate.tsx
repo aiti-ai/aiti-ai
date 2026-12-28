@@ -242,7 +242,7 @@ export function BootReconcileGate() {
           <span className="boot-reconcile-spinner" aria-hidden style={{
             width: 14, height: 14, borderRadius: "50%", flex: "none",
             border: "2px solid var(--border)", borderTopColor: "var(--accent)",
-            display: "inline-block", animation: "spin 0.9s linear infinite",
+            display: "inline-block",
           }} />
           {t("boot.reconcileTitle")}
         </div>

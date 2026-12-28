@@ -1556,7 +1556,7 @@ export class AgentSessionWrapper {
     const toolCallId = event.toolCallId;
     if (typeof toolCallId !== "string") return;
     if (isNestedToolExecutionEvent(event as AnyAgentEvent)) {
-      if (event.type === "tool_execution_start") this.nestedToolCalls.set(toolCallId, { name: event.toolName, args: event.args });
+      if (event.type === "tool_execution_start") this.nestedToolCalls.set(toolCallId, { name: event.toolName as string, args: event.args });
       else if (event.type === "tool_execution_end") this.nestedToolCalls.delete(toolCallId);
       return;
     }

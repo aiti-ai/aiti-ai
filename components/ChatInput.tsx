@@ -6138,7 +6138,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     color={forkingNew ? "var(--text-dim)" : "rgba(37,99,235,1)"}
                     lift
                   >
-                    <span style={{ display: "inline-flex", ...(forkingNew ? { animation: "spin 1s linear infinite" } : {}) }}>
+                    <span className={forkingNew ? "composer-spin" : undefined} style={{ display: "inline-flex" }}>
                       <ForkNewIcon size={15} />
                     </span>
                   </MobileIconButton>
@@ -6190,7 +6190,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                          backend winds the run down). Deliberately NOT disabled:
                          on mobile a dropped settle event must not lock out a
                          retry tap. */
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" style={{ animation: "spin 1s linear infinite" }}>
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" className="composer-spin">
                         <path d="M12 3a9 9 0 0 1 9 9" />
                         <path d="M12 21a9 9 0 0 1-9-9" opacity="0.45" />
                       </svg>
@@ -6240,7 +6240,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   fg="rgba(37,99,235,1)"
                   lift
                 >
-                  <span style={{ display: "inline-flex", ...(forkingNew ? { animation: "spin 1s linear infinite" } : {}) }}>
+                  <span className={forkingNew ? "composer-spin" : undefined} style={{ display: "inline-flex" }}>
                     <ForkNewIcon />
                   </span>
                 </StreamingActionButton>
@@ -6317,7 +6317,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   fg="#ef4444"
                 >
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"
-                    style={aborting ? { animation: "spin 1s linear infinite" } : undefined}>
+                    className={aborting ? "composer-spin" : undefined}>
                     <path d="M12 3a9 9 0 0 1 9 9" />
                     <path d="M12 21a9 9 0 0 1-9-9" opacity="0.45" />
                   </svg>
@@ -6370,7 +6370,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   fg="rgba(37,99,235,1)"
                   lift
                 >
-                  <span style={{ display: "inline-flex", ...(forkingNew ? { animation: "spin 1s linear infinite" } : {}) }}>
+                  <span className={forkingNew ? "composer-spin" : undefined} style={{ display: "inline-flex" }}>
                     <ForkNewIcon />
                   </span>
                 </StreamingActionButton>
@@ -6750,7 +6750,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 onMouseLeave={(e) => { if (!aborting) e.currentTarget.style.background = "rgba(239,68,68,0.08)"; }}
               >
                 {aborting ? (
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" style={{ animation: "spin 1s linear infinite" }}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" className="composer-spin">
                     <path d="M12 3a9 9 0 0 1 9 9" />
                     <path d="M12 21a9 9 0 0 1-9-9" opacity="0.45" />
                   </svg>

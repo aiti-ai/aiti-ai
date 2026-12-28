@@ -1208,7 +1208,7 @@ export function ModelRefreshRow({ refreshing, label, refreshingLabel, onClick }:
       onClick={() => { if (!refreshing) onClick(); }}
       style={{ display: "flex", alignItems: "center", gap: 7, width: "100%", padding: "8px 12px", background: "none", border: "none", borderBottom: "1px solid var(--border)", color: refreshing ? "var(--text-dim)" : "var(--text-muted)", cursor: refreshing ? "default" : "pointer", fontSize: 12, textAlign: "left" }}
     >
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, ...(refreshing ? { animation: "pi-refresh-spin 1s linear infinite" } : {}) }}>
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={refreshing ? "model-refresh-spin" : undefined} style={{ flexShrink: 0 }}>
         <path d="M21 12a9 9 0 1 1-2.64-6.36" /><polyline points="21 3 21 9 15 9" />
       </svg>
       {refreshing ? refreshingLabel : label}

@@ -4301,3 +4301,29 @@ span.token.table {
     display: none;
   }
 }
+
+/* Endless indicators in fork components: they stand still under reduced motion. */
+.boot-reconcile-spinner {
+  animation: spin 0.9s linear infinite;
+}
+.composer-spin {
+  animation: spin 1s linear infinite;
+}
+.model-refresh-spin {
+  animation: pi-refresh-spin 1s linear infinite;
+}
+.update-center-spin {
+  animation: spin 0.8s linear infinite;
+}
+.cold-start-pulse {
+  animation: pi-cold-pulse 1.1s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .boot-reconcile-spinner,
+  .composer-spin,
+  .model-refresh-spin,
+  .update-center-spin,
+  .cold-start-pulse {
+    animation: none;
+  }
+}

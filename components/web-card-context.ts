@@ -37,7 +37,7 @@ export type WebCardForCall = {
 export function useWebCardForCall(toolName: string, toolCallId: string): WebCardForCall | null {
   const context = useContext(WebCardContext);
  if (!context) return null;
-  const requestId = context.waits.get(toolCallId) ?? null;
+  const requestId = context.waits.get(toolCallId)?.requestId ?? null;
   // Main sessions have a host registration table (cards); bridged/subprocess
   // backends have none — there, the frame declaring the claim (waits) is the
   // card's existence proof. Either counts.

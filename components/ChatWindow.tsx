@@ -2369,9 +2369,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
               }}
             >
-              <span aria-hidden="true" style={{
+              <span aria-hidden="true" className="cold-start-pulse" style={{
                 width: 6, height: 6, borderRadius: "50%", background: "var(--accent)",
-                animation: "pi-cold-pulse 1.1s ease-in-out infinite", flexShrink: 0,
+                flexShrink: 0,
               }} />
               {coldSlowStart ? t("chat.cold.stillWakingUp") : t("chat.cold.wakingUp")}
             </span>

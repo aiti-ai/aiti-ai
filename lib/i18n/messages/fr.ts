@@ -1,10 +1,13 @@
-import type { LocalePlugin } from "../types";
+import type { LocalePlugin } from "../types.ts";
+import { enLocale } from "./en.ts";
 
 /** Pack de langue français intégré de Pi Web. */
 export const frLocale: LocalePlugin = {
   id: "fr",
   label: "Français",
   messages: {
+    // The fork has keys upstream does not: start from English and override what is translated.
+    ...enLocale.messages,
     "common.ok": "OK",
     "common.language": "Langue",
     "common.models": "Modèles",
@@ -58,7 +61,6 @@ export const frLocale: LocalePlugin = {
     "settings.followUpMode": "Mode de suivi",
     "settings.queueModeOneAtATime": "Un par un",
     "settings.queueModeAll": "Tous en même temps",
-    "settings.quoteSelection": "Afficher les actions pour le texte sélectionné",
     "settings.sidebar": "Barre latérale",
     "settings.filesPlacement": "Navigateur de fichiers",
     "settings.filesPlacementBelow": "Sous les sessions",
@@ -516,7 +518,6 @@ export const frLocale: LocalePlugin = {
     "workspace.emptyProjectHint": "Un nouveau dossier vide",
     "workspace.openFolder": "Ouvrir un dossier…",
     "workspace.openFolderHint": "Travailler dans un dossier existant",
-    "workspace.newSessionContext": "Emplacement de la nouvelle session",
     "workspace.project": "Projet",
     "files.hidePanel": "Masquer le panneau de fichiers",
     "files.expandPanel": "Étendre le panneau de fichiers",
@@ -675,7 +676,6 @@ export const frLocale: LocalePlugin = {
     "sidebar.noArchived": "Aucune session archivée",
     "sidebar.backToSessions": "Retour",
     "sidebar.cannotArchiveRunning": "En cours",
-    "sidebar.newWorktreeForSession": "Nouveau worktree pour une nouvelle session",
     "sidebar.projectAndWorktree": "Projet et worktree",
     "sidebar.uiStateFailed": "Échec de la sauvegarde : {error}",
     "sidebar.sessionNotFound": "Cette session n'existe plus",
@@ -906,10 +906,7 @@ export const frLocale: LocalePlugin = {
     "chat.modelScopeWarning": "Avertissement de portée de modèle",
     "chat.modelScopeWarnings": "Avertissements de portée de modèle",
     "chat.send": "Envoyer",
-    "chat.selectionActions": "Actions sur le texte sélectionné",
     "chat.quoteSelection": "Citer",
-    "chat.askInSideChat": "Demander dans une discussion latérale",
-    "chat.newQuoteChat": "Discussion latérale sur le texte sélectionné",
     "chat.attachFiles": "Joindre des fichiers",
     "chat.previewImage": "Prévisualiser l'image",
     "chat.filterModels": "Filtrer les modèles…",
