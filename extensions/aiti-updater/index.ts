@@ -220,18 +220,22 @@ export interface OwnPortResolution {
   source: "setting" | "run-record" | "launch-args";
 }
 
-/** Port this instance serves on: explicit setting → launcher run record → launch
- *  parameters. Null only when none of the three exists. */
+/** Port this instance serves on: launcher run record → launch parameters →
+ *  explicit setting. The runtime facts identify THIS process; a settings file
+ *  shared between instances (one data root, dev + service) must not let another
+ *  instance's piWebPort hijack who we think we are (it pointed the service
+ *  instance at a source checkout and misread its install mode as git). */
 export function resolveOwnPort(
   settings: UpdaterSettings,
   argv: string[] = process.argv,
   env: NodeJS.ProcessEnv = process.env,
 ): OwnPortResolution | null {
-  if (settings.piWebPort) return { port: settings.piWebPort, source: "setting" };
   const run = resolveSelfRun();
   if (run?.port) return { port: run.port, source: "run-record" };
   const fromArgs = ownPortFromLaunchArgs(argv, env);
-  return fromArgs === null ? null : { port: fromArgs, source: "launch-args" };
+  if (fromArgs !== null) return { port: fromArgs, source: "launch-args" };
+  if (settings.piWebPort) return { port: settings.piWebPort, source: "setting" };
+  return null;
 }
 
 /** Why the two-phase upgrade cannot run on this host — the panel renders a
@@ -332,7 +336,10 @@ function finishSettings(fileCfg: Partial<UpdaterSettings>, ctx?: ExtServerContex
   return {
     stCli,
     upgradeConfig,
-    pkgDir: fileCfg.pkgDir || process.env.PI_WEB_PKG_DIR || (npmCheck ? npmCheck.pkgDir : undefined),
+    // The running process's own package root (injected by the launcher) is the
+    // install being upgraded. A shared settings file can carry another instance's
+    // pkgDir (dev checkout next to a service install) and must only be a fallback.
+    pkgDir: process.env.PI_WEB_PKG_DIR || fileCfg.pkgDir || (npmCheck ? npmCheck.pkgDir : undefined),
     installCmd: fileCfg.installCmd || process.env.AITI_UPDATER_INSTALL_CMD || undefined,
     buildCmd: fileCfg.buildCmd || process.env.AITI_UPDATER_BUILD_CMD || undefined,
     distDir: fileCfg.distDir || process.env.AITI_UPDATER_DIST_DIR || undefined,
@@ -2494,12 +2501,12 @@ async function detectSelfRunForm(): Promise<SelfRunForm | null> {
 }
 
 async function generateUpgradeConfig(settings: UpdaterSettings, ctx: ExtServerContext, blocks: NonNullable<ReturnType<typeof upgradeCommandBlocks>>, launcherPid?: number): Promise<string | null> {
-  // Never blind-guess the port: an explicit piWebPort (settings/env) wins,
-  // otherwise the self run-record match is the authority. Unresolvable →
-  // generation fails and the caller degrades (400 → update-guide fallback).
-  const self = settings.piWebPort
-    ? { port: settings.piWebPort, hostname: "127.0.0.1", launcherPid: undefined as number | undefined }
-    : resolveSelfRun();
+  // Never blind-guess the port: the self run-record match is the authority,
+  // then the launch parameters, then an explicit piWebPort setting/env fallback.
+  // Unresolvable → generation fails and the caller degrades (400 → update-guide fallback).
+  const own = resolveOwnPort(settings);
+  const self = resolveSelfRun()
+    ?? (own ? { port: own.port, hostname: "127.0.0.1", launcherPid: undefined as number | undefined } : null);
   if (!self) return null;
   const port = self.port;
   const cli = piWebBinPath(settings) || "";
@@ -2806,7 +2813,7 @@ const ext = {
 
       if (seg === "runform" && method === "GET") {
         const settings = resolveSettings(ctx);
-        const displayPort = settings.piWebPort ?? resolveSelfRun()?.port ?? null;
+        const displayPort = resolveOwnPort(settings)?.port ?? null;
         let form: "service" | "manual" | "unknown" = "unknown";
         let unit: string | null = null;
         let serviceName: string | null = null;
@@ -2950,9 +2957,9 @@ const ext = {
       // form:"unknown" on sampling failure; never throws.
       if (seg === "run-status" && method === "GET") {
         const settings = resolveSettings(ctx);
-        // display port: explicit setting wins, else pi-web's own run record
-        // (a panel showing ":?" for a running server reads as a bug)
-        const out: Record<string, unknown> = { form: "unknown", port: settings.piWebPort ?? resolveSelfRun()?.port ?? null };
+        // display port: this instance's resolved own port (a panel showing ":?"
+        // for a running server reads as a bug)
+        const out: Record<string, unknown> = { form: "unknown", port: resolveOwnPort(settings)?.port ?? null };
         try {
           // ---- form (same logic as /runform) ----
           let unit: string | null = null;
@@ -3391,7 +3398,7 @@ const ext = {
         const npm = settings.npmCheck ? await npmVersionCheck(settings) : null;
         return jsonResponse({
           st: stResponse(r, true).ok ? JSON.parse((r.stdout || "{}").trim() || "{}") : { raw: (r.stderr || r.stdout || "").trim().slice(0, 200) },
-          piWeb: { port: settings.piWebPort ?? resolveSelfRun()?.port ?? 20341 },
+          piWeb: { port: resolveOwnPort(settings)?.port ?? 20341 },
           live: live ? { phase: (live.json as Record<string, unknown>)?.phase ?? null } : null,
           lastReport: await readLastReportAsync(),
           compare,

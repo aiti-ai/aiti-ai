@@ -140,6 +140,20 @@ test("settings: dev flavor 读 updater-settings.dev.json（共享数据根时 de
   fs.rmSync(path.join(sandbox, "updater-settings.dev.json"), { force: true });
 });
 
+test("settings: 运行实例的 PI_WEB_PKG_DIR 优先于共享 settings 文件的 pkgDir", () => {
+  fs.writeFileSync(path.join(sandbox, "updater-settings.json"), JSON.stringify({ pkgDir: "/other/checkout" }));
+  const prev = process.env.PI_WEB_PKG_DIR;
+  process.env.PI_WEB_PKG_DIR = "/mine/install";
+  try {
+    assert.equal(resolveSettings({ configDir: sandbox }).pkgDir, "/mine/install");
+    delete process.env.PI_WEB_PKG_DIR;
+    assert.equal(resolveSettings({ configDir: sandbox }).pkgDir, "/other/checkout");
+  } finally {
+    if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev; else delete process.env.PI_WEB_PKG_DIR;
+    fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+  }
+});
+
 test("assist-plan: 生成文件名带实例档位后缀（共享 configDir 时 prod/dev 不互相覆盖）", async () => {
   sandboxWrite("updater-settings.json", JSON.stringify({ upgradeConfig: path.join(sandbox, "svc.json") }));
   sandboxWrite("svc.json", JSON.stringify({ plan: "restart-service", parent: { port: 39999 }, service: { manager: "systemd", name: "t-flavor" } }));
@@ -2355,13 +2369,13 @@ test("ownPortFromLaunchArgs：读启动参数里真正 bind 的端口", () => {
   assert.equal(ownPortFromLaunchArgs(["next", "start", "--port="], {}), null, "empty value");
 });
 
-test("resolveOwnPort：setting > run record > launch args", () => {
+test("resolveOwnPort：run record > launch args > setting（共享 settings 的 piWebPort 不能劫持运行实例）", () => {
   cleanSelfRunRecord();
   assert.deepEqual(resolveOwnPort({ piWebPort: 20341 }, [], {}), { port: 20341, source: "setting" });
-  assert.equal(resolveOwnPort({}, ["next", "start", "-p", "30142"], {}).source, "launch-args");
+  assert.deepEqual(resolveOwnPort({ piWebPort: 20341 }, ["next", "start", "-p", "30142"], {}), { port: 30142, source: "launch-args" });
   writeSelfRunRecord(20351);
   try {
-    assert.deepEqual(resolveOwnPort({}, ["next", "start", "-p", "30142"], {}), { port: 20351, source: "run-record" });
+    assert.deepEqual(resolveOwnPort({ piWebPort: 20341 }, ["next", "start", "-p", "30142"], {}), { port: 20351, source: "run-record" });
   } finally {
     cleanSelfRunRecord();
   }
