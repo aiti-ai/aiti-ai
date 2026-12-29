@@ -10,7 +10,7 @@
  * (external adapter / .pwarc archive / live pi file) and writes the JSON, which is
  * then opened in the host file viewer so the user can @-reference it from any session.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiUrl, createPortal, openFile, t } from "./host-shim";
 import { ensureReadability, ghostBtn, inputStyle } from "./helpers";
 import { showToast } from "./toast";
@@ -62,6 +62,8 @@ function ExportDialog(props: { target: ExportTarget; onClose: () => void }) {
   const [pickOpen, setPickOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { panelRef.current?.focus({ preventScroll: true }); }, []);
 
   const doExport = async () => {
     if (busy) return;
@@ -115,9 +117,12 @@ function ExportDialog(props: { target: ExportTarget; onClose: () => void }) {
         onClick={close}
       >
         <div
+          ref={panelRef}
           onClick={(e) => e.stopPropagation()}
           className="sm-export-dialog"
           role="dialog"
+          aria-modal="true"
+          tabIndex={-1}
           aria-label={t("sm.export.title")}
           style={{ width: "min(520px, 94vw)", display: "flex", flexDirection: "column", gap: 10, padding: 16, background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 12, boxShadow: "0 18px 60px rgba(0,0,0,0.4)" }}
         >

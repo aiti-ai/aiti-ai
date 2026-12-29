@@ -130,8 +130,14 @@ test("ui-confirm-alert-prompt", async (t) => {
     assert.equal(panel.getAttribute("data-ext-float-keepmask"), "1");
     assert.equal(panel.getAttribute("data-ext-float-max"), "0");
     assert.equal(panel.getAttribute("data-ext-float-persist"), "0");
+    // Dialog semantics + container initial focus (global keyboard nav engine reads these markers)
+    assert.equal(panel.getAttribute("role"), "dialog");
+    assert.equal(panel.getAttribute("aria-modal"), "true");
+    assert.equal(panel.getAttribute("data-modal-dialog"), "1");
+    assert.equal(panel.focused, true, "confirm focuses the dialog container, not a button");
     // danger confirm button is red
     const btns = buttons(panel);
+    assert.equal(btns[0].getAttribute("data-modal-esc-close"), "1", "cancel button is the stacked-Escape target");
     assert.ok(btns[btns.length - 1].style.cssText.includes("#ef4444"), "danger confirm button should be red");
     // detail monospace block
     const pre = panel.children.find((c) => c.tag === "pre");

@@ -8,6 +8,7 @@ import { sliceText } from "@/lib/text-cut.ts";
 import { fetchSessionsList } from "@/lib/sessions-client";
 import { COLD_DIRECT_PREF_EVENT, getColdDirectPref, setColdDirectPref } from "@/lib/cold-start-pref";
 import { openViewerWindowHost } from "@/lib/open-viewer-window-host";
+import { ModalKeyboardNav } from "./ModalKeyboardNav.tsx";
 import { fmtMoney, fmtMoneySmall, fxNote, useMoneySynced } from "@/lib/money";
 import { homeDirService, expandHomePath, ensureHomeDir, getHomeDir } from "@/lib/home-dir";
 import { initWidgetTray } from "@/lib/widget-tray";
@@ -7625,6 +7626,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     <HostToastHost />
     {/* In-page confirmation for host actions (never window.confirm) */}
     <HostConfirmDialog />
+    {/* Page-wide keyboard focus navigation for modal dialogs (host + extensions) */}
+    <ModalKeyboardNav />
     </>
     </ExtSlotsProvider>
   );

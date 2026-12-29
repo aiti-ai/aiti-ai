@@ -4327,3 +4327,12 @@ span.token.table {
     animation: none;
   }
 }
+
+/* Modal dialogs: a visible keyboard focus ring on every interactive control.
+   Scoped to modal surfaces so ordinary page buttons keep their own styles. */
+:where(dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"],
+       [data-ui-dialog-overlay], [data-ext-float-keepmask="1"], [data-modal-dialog="1"])
+  :where(button, a[href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid var(--accent, #2563eb) !important;
+  outline-offset: 2px !important;
+}

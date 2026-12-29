@@ -70,6 +70,11 @@ export function ConfirmDialogHost() {
     );
   }, [pending]);
 
+  const panelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    panelRef.current?.focus({ preventScroll: true });
+  }, [pending?.seq]);
+
   if (!pending) return null;
   const { title, message, confirmLabel, danger, info, onConfirm, actions } = pending;
 
@@ -99,6 +104,10 @@ export function ConfirmDialogHost() {
       }}
     >
       <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         style={{
           width: "min(380px, 92vw)", background: "var(--bg-panel)", border: "1px solid var(--border)",

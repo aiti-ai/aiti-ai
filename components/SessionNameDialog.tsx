@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { apiUrl } from "@/lib/base-path";
+import { registerModalEscapeHandler } from "@/lib/modal-keyboard-nav";
 
 interface Props {
   sessionId: string;
@@ -28,6 +29,7 @@ export function SessionNameDialog({ sessionId, defaultName, onClose, onSaved }: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   // Focus + select-all once mounted so the user can type straight over the seed.
   useEffect(() => {
@@ -37,6 +39,11 @@ export function SessionNameDialog({ sessionId, defaultName, onClose, onSaved }: 
     });
     return () => cancelAnimationFrame(id);
   }, []);
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    return registerModalEscapeHandler(panel, () => { if (!busy) onClose(); });
+  }, [busy, onClose]);
 
   const submit = useCallback(async () => {
     const name = value.trim();
@@ -78,6 +85,11 @@ export function SessionNameDialog({ sessionId, defaultName, onClose, onSaved }: 
       }}
     >
       <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("title.renameDialog")}
+        tabIndex={-1}
         style={{
           background: "var(--bg)",
           border: "1px solid var(--border)",

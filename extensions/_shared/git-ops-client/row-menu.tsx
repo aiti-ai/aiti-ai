@@ -21,6 +21,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { clampToViewport, fixedOrigin, zoomFactorOf } from "../popup-anchor";
 import { buildBranchRowMenu } from "./row-menu-core.mjs";
+import { handleVerticalMenuKey } from "./menu-nav";
 import { makeT } from "./i18n.mjs";
 
 export interface BranchRowMenuProps {
@@ -132,12 +133,18 @@ export function BranchRowMenu(p: BranchRowMenuProps) {
     };
   }, [p.open, p.onClose]);
 
+  useEffect(() => {
+    if (!p.open) return;
+    boxRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus();
+  }, [p.open]);
+
   if (!p.open) return null;
 
   const groups = buildBranchRowMenu({ kind: p.kind, isCurrent: p.isCurrent, hasWt: p.hasWt, hasExtSvc: p.hasExtSvc, hasComposer: p.hasComposer, canReview: p.canReview });
 
   const body = (
     <div ref={boxRef} data-branch-row-menu="1" role="menu"
+      onKeyDown={handleVerticalMenuKey}
       style={{ position: "fixed", left: pos ? pos.left : -99999, top: pos ? pos.top : -99999, zIndex: 1100,
         minWidth: MENU_W, padding: 6, background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 10,
         boxShadow: "0 4px 12px color-mix(in srgb, var(--text) 16%, transparent)", fontSize: 12,

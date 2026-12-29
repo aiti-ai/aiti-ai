@@ -627,7 +627,9 @@ export function NewSessionWidgetsCustomize({ onClose }: { onClose: () => void })
       <div style={{ position: "fixed", inset: 0, zIndex: 130 }} onClick={onClose} />
       <div
         role="dialog"
+        aria-modal="true"
         aria-label={t("nsw.customize")}
+        tabIndex={-1}
         style={{
           position: "fixed",
           top: "50%",
@@ -709,7 +711,9 @@ export function NewSessionWidgetsCustomize({ onClose }: { onClose: () => void })
           <div style={{ position: "fixed", inset: 0, zIndex: 132 }} onClick={() => setSettingsOpenId(null)} />
           <div
             role="dialog"
+            aria-modal="true"
             aria-label={settingsWidget.label || `${settingsEntry.title} · ${t("nsw.editWidget")}`}
+            tabIndex={-1}
             style={{
               position: "fixed",
               top: "50%",

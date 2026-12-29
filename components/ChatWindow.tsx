@@ -4145,6 +4145,7 @@ function ExtensionDialog({
       <div
         ref={dialogRef}
         role="dialog"
+        aria-modal="true"
         className="motion-open-dialog"
         aria-label={stripAnsi(request.title)}
         style={{

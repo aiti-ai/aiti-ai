@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { apiUrl } from "@/lib/base-path";
+import { registerModalEscapeHandler } from "@/lib/modal-keyboard-nav";
 
 import type { QueueEntry } from "@/lib/queue-store";
 import { downloadQueueExport } from "@/lib/queue-export";
@@ -45,6 +46,15 @@ export function ExportDialog({ sessionId, onExportQueue, onClose }: Props) {
   const [prompts, setPrompts] = useState<PromptExportEntry[] | null>(null);
   const [compactionCount, setCompactionCount] = useState(0);
   const [promptError, setPromptError] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    panelRef.current?.focus({ preventScroll: true });
+  }, []);
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    return registerModalEscapeHandler(panel, onClose);
+  }, [onClose]);
 
   // Queue data.
   const [queue, setQueue] = useState<QueueEntry[] | null>(null);
@@ -220,6 +230,11 @@ export function ExportDialog({ sessionId, onExportQueue, onClose }: Props) {
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("export.title")}
+        tabIndex={-1}
         style={{
           background: "var(--bg)",
           border: "1px solid var(--border)",

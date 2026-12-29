@@ -6,6 +6,7 @@ import type { Translate } from "@/lib/i18n/types";
 import { fetchHostingInfo, localizedLabel, type StallHostingInfo } from "@/lib/hosting-info";
 import { assessStall, formatStallDuration, type RunningCommandInfo } from "@/lib/stall-detection";
 import { sliceText } from "@/lib/text-cut.ts";
+import { registerModalEscapeHandler } from "@/lib/modal-keyboard-nav";
 
 /**
  * The running status line's "possibly stuck" hint and its decision window.
@@ -164,13 +165,18 @@ export function SessionStallDialog({
       onClose();
     };
     document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
+    const panel = panelRef.current;
+    const unregister = panel ? registerModalEscapeHandler(panel, () => { if (!busy) onClose(); }) : () => {};
+    return () => {
+      unregister();
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
   }, [open, busy, onClose]);
 
   useEffect(() => {
     if (!open || busy) return;
     const focusId = window.setTimeout(() => {
-      panelRef.current?.querySelector<HTMLButtonElement>("[data-stall-primary]")?.focus();
+      panelRef.current?.focus({ preventScroll: true });
     }, 0);
     return () => window.clearTimeout(focusId);
   }, [open, busy, confirming]);
@@ -235,6 +241,7 @@ export function SessionStallDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="stall-dialog-title"
+        tabIndex={-1}
         style={{
           width: `min(${PANEL_WIDTH}px, 100%)`, background: "var(--bg-panel)", border: "1px solid var(--border)",
           borderRadius: 12, boxShadow: "0 20px 60px rgba(0, 0, 0, 0.35)", padding: "16px 18px",

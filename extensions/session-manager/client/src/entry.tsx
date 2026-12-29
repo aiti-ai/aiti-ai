@@ -288,6 +288,7 @@ function NewSessionUploadButton(props: { cwd: string | null; isMobile: boolean }
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
     };
     document.addEventListener("mousedown", close);
+    menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     return () => document.removeEventListener("mousedown", close);
   }, [menuOpen]);
   const dialog = lazyExtView({
@@ -346,6 +347,15 @@ function NewSessionUploadButton(props: { cwd: string | null; isMobile: boolean }
         {hasAcquire && menuOpen ? (
           <div
             role="menu"
+            onKeyDown={(e) => {
+              if (e.ctrlKey || e.metaKey || e.altKey) return;
+              if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+              const item = e.currentTarget.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])');
+              if (!item) return;
+              e.preventDefault();
+              e.stopPropagation();
+              item.focus();
+            }}
             style={{
               position: "absolute", top: "calc(100% + 4px)", right: 0, zIndex: 50,
               minWidth: 168, padding: 4, boxSizing: "border-box",

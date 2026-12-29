@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { getHostConfirm, settleHostConfirm, subscribeHostConfirm, type HostConfirmRequest } from "@/lib/host-confirm";
+import { registerModalEscapeHandler } from "@/lib/modal-keyboard-nav";
 
 /**
  * The host's single in-page confirm dialog, mounted once at the app root.
@@ -26,10 +27,15 @@ export function HostConfirmDialog() {
       settleHostConfirm(false);
     };
     document.addEventListener("keydown", onKeyDown, true);
+    const panel = panelRef.current;
+    const unregister = panel ? registerModalEscapeHandler(panel, () => settleHostConfirm(false)) : () => {};
+    // Container initial focus: navigation keys enter the controls; a stray Enter
+    // never confirms a destructive action by accident.
     const focusId = window.setTimeout(() => {
-      panelRef.current?.querySelector<HTMLButtonElement>("[data-host-confirm-primary]")?.focus();
+      panelRef.current?.focus({ preventScroll: true });
     }, 0);
     return () => {
+      unregister();
       document.removeEventListener("keydown", onKeyDown, true);
       window.clearTimeout(focusId);
     };

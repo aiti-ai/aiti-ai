@@ -229,6 +229,9 @@ function mount(): { overlay: HTMLDivElement; panel: HTMLDivElement } {
   panel.setAttribute("data-ext-float-max", "0");
   panel.setAttribute("data-ext-float-persist", "0");
   panel.tabIndex = -1;
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
+  panel.setAttribute("data-modal-dialog", "1");
   panel.style.cssText =
     "width:440px;max-width:100%;border-radius:12px;background:" + V.panel + ";border:1px solid " + V.border +
     ";color:" + V.text + ";font-family:inherit;font-size:13px;box-shadow:0 20px 60px rgba(0,0,0,0.35);outline:none;overflow:hidden;";
@@ -319,14 +322,19 @@ function buildBody(panel: HTMLDivElement, spec: PendingSpec, finish: (v: unknown
   if (spec.kind === "choice") {
     const items: UiChoiceItem[] = Array.isArray(o.choices) ? o.choices : [];
     for (const item of items) {
-      mk(item.label || item.id, item.tone === "primary", item.tone === "danger", () => finish(item.id));
+      const b = mk(item.label || item.id, item.tone === "primary", item.tone === "danger", () => finish(item.id));
+      if (o.cancelId !== undefined && o.cancelId !== null && String(o.cancelId) === String(item.id)) {
+        b.setAttribute("data-modal-esc-close", "1");
+      }
     }
     if (items.length === 0) finish(o.cancelId ?? null);
   } else if (spec.kind === "alert") {
     const ok = mk(o.confirmText || "OK", true, false, () => finish(undefined));
     (ok as any).__primary = true;
+    ok.setAttribute("data-modal-esc-close", "1");
   } else {
-    mk(o.cancelText || "Cancel", false, false, () => finish(spec.kind === "prompt" ? null : spec.kind === "choice" ? (o.cancelId ?? null) : false));
+    const cancel = mk(o.cancelText || "Cancel", false, false, () => finish(spec.kind === "prompt" ? null : spec.kind === "choice" ? (o.cancelId ?? null) : false));
+    cancel.setAttribute("data-modal-esc-close", "1");
     const ok = mk(o.confirmText || (spec.kind === "confirm" && o.danger ? "Confirm" : "OK"), true, !!(spec.kind === "confirm" && o.danger), () =>
       finish(spec.kind === "prompt" ? (input && o.required && !input.value.trim() ? undefined : input!.value) : true));
     (ok as any).__primary = true;
@@ -366,14 +374,12 @@ function showDialog(spec: PendingSpec, done: () => void) {
     });
   } catch { /* no event system in DOM stubs */ }
   const input = buildBody(panel, spec, finish);
-  // Initial focus: prompt → input (select-all); confirm/alert → primary button
+  // Initial focus: prompt → input (select-all); confirm/alert/choice → the dialog container
+  // (Tab/arrow keys enter the controls, so a stray Enter never confirms by accident).
   setTimeout(() => {
     try {
       if (input) { input.focus(); input.select(); }
-      else {
-        const btns = panel.querySelectorAll("button");
-        (btns.length ? btns[btns.length - 1] : panel).focus();
-      }
+      else panel.focus();
     } catch {}
   }, 0);
 }

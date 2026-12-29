@@ -27,6 +27,7 @@ import {
   revealHiddenCharacters,
 } from "@/lib/mcp-server-display";
 import { openStackedDialog } from "@/lib/stacked-dialog";
+import { registerModalEscapeHandler } from "@/lib/modal-keyboard-nav";
 import { errorMessage } from "@/lib/errors";
 
 /** How long the dialog waits for the listing before it stops holding Trust back. */
@@ -214,6 +215,13 @@ export function ProjectTrustDialogView({
   useEffect(() => openStackedDialog(document, dialogRef.current, () => {
     if (!busyRef.current) onCancelRef.current();
   }), []);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    return registerModalEscapeHandler(dialog, () => {
+      if (!busyRef.current) onCancelRef.current();
+    });
+  }, []);
   useBackToClose(!busy, onCancel);
 
   return (

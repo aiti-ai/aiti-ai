@@ -15,7 +15,7 @@
  * useRepoSwitch (below) is the state behind the chip — one instance per commit surface (the manual
  * commit dialog and the group-commit plan share it).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { clampToViewport, fixedOrigin, zoomFactorOf } from "@aiti-ai/ext-shared/popup-anchor";
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
 import { isDirectoryPickerTarget } from "@aiti-ai/ext-shared/directory-picker-dom";
@@ -168,6 +168,32 @@ export function useRepoSwitch(p: { root: string; files: CommitDirtyFile[]; branc
     clearError,
     switchTo,
   };
+}
+
+function handleRepoMenuKey(event: ReactKeyboardEvent<HTMLDivElement>): void {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const key = event.key;
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) return;
+  const target = event.target as Element | null;
+  const inText = Boolean(target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || (target as HTMLElement).isContentEditable));
+  if (inText && key !== "ArrowDown" && key !== "ArrowUp") return;
+  const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])'))
+    .filter((el) => !el.hidden && !el.closest('[hidden], [aria-hidden="true"]'));
+  if (items.length === 0) return;
+  let next = 0;
+  if (inText) {
+    next = key === "ArrowDown" ? 0 : items.length - 1;
+  } else {
+    const activeEl = target?.closest?.('[role="menuitem"]') as HTMLElement | null;
+    const current = activeEl ? items.indexOf(activeEl as HTMLButtonElement) : -1;
+    if (key === "Home") next = 0;
+    else if (key === "End") next = items.length - 1;
+    else if (key === "ArrowDown") next = current >= 0 ? (current + 1) % items.length : 0;
+    else next = current >= 0 ? (current - 1 + items.length) % items.length : items.length - 1;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  items[next].focus();
 }
 
 export function RepoSwitcher(p: {
@@ -332,7 +358,7 @@ export function RepoSwitcher(p: {
         {p.busy ? <span style={{ color: "var(--text-dim)" }}>…</span> : <CaretIcon />}
       </button>
       {open ? (
-        <div ref={ddRef} role="menu" style={ddStyle}>
+        <div ref={ddRef} role="menu" onKeyDown={handleRepoMenuKey} style={ddStyle}>
           {showFilter ? (
             <div style={{ padding: "6px 8px", borderBottom: "1px solid var(--border)" }}>
               <input ref={filterRef} value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={ct("git.repoSwitchFilter")}

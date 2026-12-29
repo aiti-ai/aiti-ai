@@ -451,6 +451,7 @@ export function QueueRow({ kind, text, images, hasImages, hasFiles, index, total
     {viewer && (
       <div
         role="dialog"
+        aria-modal="true"
         aria-label={t("chat.queueAttachmentsTitle")}
         onClick={() => setViewer(null)}
         style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}

@@ -13,6 +13,7 @@ import type {
 } from "@/lib/api-types";
 import type { Translate } from "@/lib/i18n/types";
 import { apiUrl } from "@/lib/base-path";
+import { registerModalEscapeHandler } from "@/lib/modal-keyboard-nav";
 import { getPiWebInstallGuideUrl } from "@/lib/app-update";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -492,6 +493,11 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
   const [progress, setProgress] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [guideOpen, setGuideOpen] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    panelRef.current?.focus({ preventScroll: true });
+  }, []);
 
   const loadAll = useCallback(async (forceDesktop = false) => {
     setApp({ status: "loading" });
@@ -536,7 +542,12 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
       if (event.key === "Escape" && !busy) onClose();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const panel = panelRef.current;
+    const unregister = panel ? registerModalEscapeHandler(panel, () => { if (!busy) onClose(); }) : () => {};
+    return () => {
+      unregister();
+      window.removeEventListener("keydown", onKey);
+    };
   }, [busy, onClose]);
 
   const extEntries = ext.status === "ready" ? ext.data.entries : [];
@@ -816,6 +827,11 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
       }}
     >
       <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("updateCenter.title")}
+        tabIndex={-1}
         // Float contract: aiti-float takes over drag / resize / position persistence;
         // "1" on data-ext-float-full = fullscreen on small screens. The header below is
         // the drag handle (first child), its buttons are exempt from dragging.

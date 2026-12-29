@@ -159,7 +159,7 @@ export function ConflictAiDialog(p: {
   return (
     <div onClick={(e) => { if (e.target === e.currentTarget && !busy) p.onClose(); }}
       style={{ position: "fixed", inset: 0, zIndex: 610, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}>
-      <div role="dialog" aria-label={ct("git.aiBannerTitle")}
+      <div role="dialog" aria-modal="true" aria-label={ct("git.aiBannerTitle")}
         style={{ width: "min(720px, 96vw)", maxHeight: "88vh", display: "flex", flexDirection: "column", background: "var(--bg-panel, var(--bg))", border: "1px solid var(--border)", borderRadius: 10, boxShadow: "0 12px 40px rgba(0,0,0,0.35)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px 8px", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
           <span style={{ fontWeight: 700, fontSize: 13, color: "var(--accent)", flexShrink: 0 }}>{ct("git.aiBannerTitle")}</span>

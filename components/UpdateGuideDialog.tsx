@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
 import type { MessageKey } from "@/lib/i18n/types";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import type { AppInstallMode, AppUpdateResponse } from "@/lib/api-types";
 import { copyText } from "@/lib/clipboard";
+import { registerModalEscapeHandler } from "@/lib/modal-keyboard-nav";
 
 interface Props {
   update: AppUpdateResponse;
@@ -43,6 +44,11 @@ export function UpdateGuideDialog({ update, onClose }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const [copied, setCopied] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    panelRef.current?.focus({ preventScroll: true });
+  }, []);
 
   const mode = update.install?.mode ?? "other";
   const steps = t(STEPS_KEY[mode]);
@@ -56,7 +62,12 @@ export function UpdateGuideDialog({ update, onClose }: Props) {
       if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const panel = panelRef.current;
+    const unregister = panel ? registerModalEscapeHandler(panel, onClose) : () => {};
+    return () => {
+      unregister();
+      window.removeEventListener("keydown", onKey);
+    };
   }, [onClose]);
 
   const copySteps = async () => {
@@ -91,6 +102,11 @@ export function UpdateGuideDialog({ update, onClose }: Props) {
       }}
     >
       <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("appUpdate.dialogTitle")}
+        tabIndex={-1}
         style={{
           background: "var(--bg)",
           border: "1px solid var(--border)",

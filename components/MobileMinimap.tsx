@@ -7,6 +7,7 @@ import { useBackToClose } from "@/hooks/useBackToClose";
 import { useI18n } from "@/hooks/useI18n";
 import { useTurnNavigation } from "@/hooks/useTurnNavigation";
 import { focusModalPanel, listenForStackedDialogEscape } from "@/lib/stacked-dialog";
+import { registerModalEscapeHandler } from "@/lib/modal-keyboard-nav";
 import { ChatMinimapTurnsList } from "./ChatMinimap.tsx";
 import styles from "./MobileMinimap.module.css";
 
@@ -68,7 +69,10 @@ export const MobileMinimap = memo(function MobileMinimap({
 
   useEffect(() => {
     if (!open) return;
-    return listenForStackedDialogEscape(document, onClose);
+    const cleanupEsc = listenForStackedDialogEscape(document, onClose);
+    const panel = panelRef.current;
+    const unregister = panel ? registerModalEscapeHandler(panel, onClose) : () => {};
+    return () => { unregister(); cleanupEsc(); };
   }, [open, onClose]);
   useBackToClose(open, onClose);
 

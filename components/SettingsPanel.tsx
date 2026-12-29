@@ -33,6 +33,7 @@ import {
 } from "@/lib/settings-navigation";
 import { SettingsSectionIcon } from "./SettingsSectionIcon.tsx";
 import { focusModalPanel, listenForPanelEscape } from "@/lib/stacked-dialog";
+import { registerModalEscapeHandler } from "@/lib/modal-keyboard-nav";
 import {
   isThinkingExpandedByDefault,
   setThinkingExpandedByDefault,
@@ -813,6 +814,11 @@ export function SettingsPanel({
   useLayoutEffect(() => focusModalPanel(document, dialogRef.current, {
     restoreTextEntry: !window.matchMedia?.("(pointer: coarse)").matches,
   }), []);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    return registerModalEscapeHandler(dialog, onClose);
+  }, [onClose]);
 
   useEffect(() => {
     if (cwd || !sectionRequiresProject) return;

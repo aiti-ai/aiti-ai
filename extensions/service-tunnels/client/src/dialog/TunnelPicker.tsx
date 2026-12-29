@@ -3,6 +3,7 @@
  * with live status) followed by compact tunnel options. Pure controlled
  * component; replaces the native <select> in PortsTab / SelfTab.
  */
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Badge, Icon, StatusDot, toneColor, type Tone } from "../ui-kit";
 import { groupTunnelOptions, type TunnelGroupDef, type TunnelMetaLike } from "../tunnel-groups";
 import { easytierStatusMeta, tailscaleStatusMeta, useVpnStatus, type VpnStatusResponse } from "../vpn-status";
@@ -44,8 +45,32 @@ export function TunnelPicker({ value, onChange, types, schemas, metas, groups, v
     }
     return null;
   };
+  const onGroupKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const native = event.nativeEvent;
+    if (event.ctrlKey || event.metaKey || event.altKey || native?.isComposing || native?.keyCode === 229) return;
+    const key = event.key;
+    if (!["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"].includes(key)) return;
+    const radios = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not([disabled])'));
+    if (radios.length === 0) return;
+    const target = event.target as Element | null;
+    const currentEl = target?.closest?.('[role="radio"]') as HTMLButtonElement | null;
+    const current = currentEl ? radios.indexOf(currentEl) : -1;
+    let next = 0;
+    if (key === "Home") next = 0;
+    else if (key === "End") next = radios.length - 1;
+    else {
+      const dir = key === "ArrowRight" || key === "ArrowDown" ? 1 : -1;
+      next = current >= 0 ? (current + dir + radios.length) % radios.length : dir > 0 ? 0 : radios.length - 1;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const nextEl = radios[next];
+    nextEl.focus();
+    const nextValue = nextEl.getAttribute("data-tunnel-type");
+    if (nextValue && nextValue !== value) onChange(nextValue);
+  };
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, width: "100%", minWidth: 0 }} role="radiogroup" aria-label={t("picker.tunnels")}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, width: "100%", minWidth: 0 }} role="radiogroup" aria-label={t("picker.tunnels")} onKeyDown={onGroupKeyDown}>
       {grouped.map((g) => {
         if (g.id === "vpn") {
           return (
@@ -67,6 +92,7 @@ export function TunnelPicker({ value, onChange, types, schemas, metas, groups, v
                       key={type}
                       type="button"
                       role="radio"
+                      data-tunnel-type={type}
                       aria-checked={selected}
                       aria-label={providerLabel(type, t)}
                       disabled={disabled}
@@ -126,6 +152,7 @@ export function TunnelPicker({ value, onChange, types, schemas, metas, groups, v
                     key={type}
                     type="button"
                     role="radio"
+                    data-tunnel-type={type}
                     aria-checked={selected}
                     aria-label={type}
                     disabled={disabled}

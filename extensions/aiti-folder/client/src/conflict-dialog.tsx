@@ -189,7 +189,7 @@ export function ConflictDialog(p: {
   return (
     <div onClick={(e) => { if (e.target === e.currentTarget && !busy) p.onClose(); }}
       style={{ position: "fixed", inset: 0, zIndex: 600, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}>
-      <div role="dialog" aria-label={ct("git.conflictDialog.title")}
+      <div role="dialog" aria-modal="true" aria-label={ct("git.conflictDialog.title")}
         style={{ width: "min(760px, 96vw)", maxHeight: "88vh", display: "flex", flexDirection: "column", background: "var(--bg-panel, var(--bg))", border: "1px solid var(--border)", borderRadius: 10, boxShadow: "0 12px 40px rgba(0,0,0,0.35)", padding: 12, gap: 8 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
           <span style={{ fontWeight: 700, fontSize: 13, color: "var(--git-conflict, #ad0707)", flexShrink: 0 }}>⚠ {ct("git.conflictDialog.title")}</span>

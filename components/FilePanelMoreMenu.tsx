@@ -215,6 +215,26 @@ const closeIconRow = (t: Translate, close: FilePanelMoreMenuProps["close"], onCl
   );
 };
 
+function handlePanelMenuKey(event: React.KeyboardEvent<HTMLDivElement>): void {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const key = event.key;
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) return;
+  const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled]), button:not([disabled])'))
+    .filter((el) => !el.hidden && !el.closest('[hidden], [aria-hidden="true"]'));
+  if (items.length === 0) return;
+  const target = event.target as Element | null;
+  const activeEl = target?.closest?.('[role="menuitem"], button') as HTMLElement | null;
+  const current = activeEl ? items.indexOf(activeEl as HTMLButtonElement) : -1;
+  let next = 0;
+  if (key === "Home") next = 0;
+  else if (key === "End") next = items.length - 1;
+  else if (key === "ArrowDown") next = current >= 0 ? (current + 1) % items.length : 0;
+  else next = current >= 0 ? (current - 1 + items.length) % items.length : items.length - 1;
+  event.preventDefault();
+  event.stopPropagation();
+  items[next].focus();
+}
+
 /** The header vertical-dots menu. Rendered inside the panel header (no portal needed). */
 export function FilePanelMoreMenu(props: FilePanelMoreMenuProps) {
   const { entries, t, onClose, onOpenFile, onOpenFolder, onOpenCwd, onPickFolder, onForget, onClear, close, dockPositions } = props;
@@ -234,6 +254,7 @@ export function FilePanelMoreMenu(props: FilePanelMoreMenuProps) {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
+    ref.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]), button:not([disabled])')?.focus();
     return () => {
       document.removeEventListener("pointerdown", onPointer);
       document.removeEventListener("keydown", onKey);
@@ -263,7 +284,7 @@ export function FilePanelMoreMenu(props: FilePanelMoreMenuProps) {
   };
 
   return (
-    <div ref={ref} role="menu" aria-label={t("files.panelMore")} style={{
+    <div ref={ref} role="menu" aria-label={t("files.panelMore")} onKeyDown={handlePanelMenuKey} style={{
       position: "absolute", top: "100%", right: 0, zIndex: 420,
       display: "flex", flexDirection: "column", gap: 1, padding: 6,
       minWidth: 280, maxWidth: "min(330px, 92vw)", maxHeight: "70vh", overflowY: "auto", overflowX: "hidden",

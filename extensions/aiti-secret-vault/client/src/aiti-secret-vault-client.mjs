@@ -192,6 +192,16 @@ function sortRows(rows, sort, getters) {
 // always stacks over the panel without relying on the browser top layer.
 var DIALOG_Z = 2147483000;
 
+/** Open svDialog instances, oldest first: only the topmost responds to keys. */
+var svDialogStack = [];
+function isTopSvDialog(d) {
+  return svDialogStack.length > 0 && svDialogStack[svDialogStack.length - 1] === d;
+}
+function dropSvDialog(d) {
+  var i = svDialogStack.indexOf(d);
+  if (i >= 0) svDialogStack.splice(i, 1);
+}
+
 function svDialog(opts) {
   var w = opts.w || 520;
   var mask = document.createElement("div");
@@ -230,23 +240,36 @@ function svDialog(opts) {
 
   var closed = false;
   var prevFocus = typeof document !== "undefined" ? document.activeElement : null;
+  var self = { close: null };
   function onKey(e) {
     if (!e || e.key !== "Escape") return;
+    // Only the topmost dialog answers Escape; stacked dialogs stay open.
+    if (!isTopSvDialog(self)) return;
+    // Stop the key here so no background dialog/hotkey sees it, even while the IME
+    // is composing (an Escape that cancels composition must not close the dialog).
     try { e.stopPropagation(); } catch (x) {}
+    try { if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation(); } catch (x) {}
+    if (e.isComposing || e.keyCode === 229) return;
+    try { e.preventDefault(); } catch (x) {}
     close("cancel");
   }
   function close(v) {
     if (closed) return;
     closed = true;
+    dropSvDialog(self);
     try { document.removeEventListener("keydown", onKey, true); } catch (e) {}
     try { mask.remove(); } catch (e) {}
-    try { if (prevFocus && typeof prevFocus.focus === "function") prevFocus.focus(); } catch (e) {}
+    try {
+      if (prevFocus && prevFocus.isConnected !== false && typeof prevFocus.focus === "function") prevFocus.focus();
+    } catch (e) {}
     if (opts.onClose) { try { opts.onClose(v); } catch (e) {} }
   }
   mask.addEventListener("click", function (e) { if (e.target === mask) close("cancel"); });
   try { document.addEventListener("keydown", onKey, true); } catch (e) {}
   document.body.appendChild(mask);
+  svDialogStack.push(self);
   try { panel.focus(); } catch (e) {}
+  self.close = close;
   return { mask: mask, panel: panel, head: head, body: body, foot: foot, close: close };
 }
 
@@ -255,6 +278,7 @@ function svDialogBtn(label, opts, on) {
   var primary = !!(opts && opts.primary);
   var danger = !!(opts && opts.danger);
   var b = document.createElement("button");
+  b.setAttribute("type", "button");
   b.textContent = label;
   b.style.cssText = "padding:6px 14px;border-radius:6px;font-size:13px;cursor:pointer;font-family:inherit;" +
     (primary
@@ -273,6 +297,8 @@ function svDialogTitle(dialog, text, onClose) {
   try { dialog.panel.setAttribute("aria-label", text); } catch (e) {}
   if (onClose) {
     var x = document.createElement("button");
+    x.setAttribute("type", "button");
+    x.setAttribute("data-modal-esc-close", "1");
     x.textContent = "×";
     x.setAttribute("aria-label", t("sv.close"));
     x.title = t("sv.close");
@@ -843,4 +869,4 @@ function register(ctx) {
   try { console.log("[aiti-secret-vault] management dialog attached (toolbar key icon → dialog)"); } catch (e) {}
 }
 
-export { register as default, fnv1a, vaultToken, filterVaultEntries };
+export { register as default, fnv1a, vaultToken, filterVaultEntries, svConfirm };

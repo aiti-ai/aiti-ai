@@ -17,6 +17,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { clampToViewport, fixedOrigin, zoomFactorOf } from "../popup-anchor";
 import { buildGitMenuGroups } from "./git-menu-core.mjs";
+import { handleVerticalMenuKey } from "./menu-nav";
 import { makeT } from "./i18n.mjs";
 
 export interface GitMenuExtraItem {
@@ -93,6 +94,11 @@ export function GitMenu(p: GitMenuProps) {
     };
   }, [p.open, p.onClose]);
 
+  useEffect(() => {
+    if (!p.open) return;
+    boxRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus();
+  }, [p.open]);
+
   if (!p.open) return null;
 
   const groups = buildGitMenuGroups({ engine: p.engine, changesOpen: p.changesOpen, remotes: !!p.onRemotes, extraItems: p.extraItems ?? [] });
@@ -110,6 +116,7 @@ export function GitMenu(p: GitMenuProps) {
 
   return (
     <div ref={boxRef} data-git-menu="1" role="menu"
+      onKeyDown={handleVerticalMenuKey}
       style={{ position: "fixed", left: pos ? pos.left : -99999, top: pos ? pos.top : -99999, zIndex: p.zIndex ?? 400,
         minWidth: MENU_W, padding: 6, background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 10,
         boxShadow: "0 4px 12px color-mix(in srgb, var(--text) 16%, transparent)", fontSize: 12,
