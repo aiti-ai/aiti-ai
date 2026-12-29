@@ -665,6 +665,9 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   const [presetBusy, setPresetBusy] = useState(false);
   // 预填（上次使用/方案）后，端口协议探测不再覆盖表单——用户保存的选优先生效
   const prefilledRef = useRef(false);
+  // Last probe result (https is authoritative: plaintext to an HTTPS listener can never work),
+  // so a preset applied after the probe cannot downgrade https back to a stale http.
+  const detectedProtocolRef = useRef<"http" | "https" | "tcp" | null>(null);
 
   /** 把一份方案配置回填进表单。 */
   // P3a: portmap 参数与 ipv6 入口地址草稿
@@ -770,7 +773,8 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
     const resp = cfg.upstream?.response;
     setUpResponseAuto(!(resp && (resp.redirect === false || resp.cookiePath === false || resp.forwardedPrefix === false)));
     setTunnel(cfg.tunnel || "cloudflared");
-    setProtocol(cfg.protocol ?? "http");
+    const savedProtocol = cfg.protocol ?? "http";
+    setProtocol(savedProtocol === "http" && detectedProtocolRef.current === "https" ? "https" : savedProtocol);
     setMode(cfg.protocol === "tcp" ? "tunnel" : (cfg.mode ?? "tunnel"));
     setPmParams({ method: "auto", gateway: "", externalPort: "", leaseSeconds: "" });
     setIpv6Addr("auto"); setIpv6Manual("");
@@ -909,6 +913,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
         // A dead/non-HTTP port makes the probe fall back to tcp; a clicked http(s) link
         // must keep its scheme (URL expose dialog passes preferProtocol).
         const next = d.protocol === "tcp" && preferProtocol ? preferProtocol : d.protocol;
+        detectedProtocolRef.current = next;
         setProtocol((cur) => {
           // Prefilled preset/last-used wins over the probe, except the http→https
           // upgrade: a saved "http" for an HTTPS-only port is a stale probe result

@@ -361,7 +361,17 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
           // self-signed certificate and would drop manual Host overrides).
           const isUpgrade = (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
           if (isUpgrade) {
-            request.headers.set("host", decision.upstream?.host ? expandUpstreamVariables(decision.upstream.host, upstreamVarsFromRequest(request)) : vhostHost);
+            const up = decision.upstream;
+            const vars = upstreamVarsFromRequest(request);
+            request.headers.set("host", up?.host ? expandUpstreamVariables(up.host, vars) : vhostHost);
+            for (const [name, value] of Object.entries(up?.headers ?? {})) {
+              if (value === null) request.headers.delete(name);
+              else request.headers.set(name, expandUpstreamVariables(value, vars));
+            }
+            const map = upstreamPrefixMap(up?.rewrite);
+            if (map && up?.response?.forwardedPrefix !== false && map.externalPrefix !== "/" && !request.headers.has("x-forwarded-prefix")) {
+              request.headers.set("x-forwarded-prefix", externalPrefixPath(map));
+            }
             return { handled: true, response: new Response(null, { headers: { "x-middleware-rewrite": url.toString() } }) };
           }
           const defaultHost = decision.port === getPiWebPort() ? `127.0.0.1:${decision.port}` : vhostHost;
