@@ -16,8 +16,7 @@
  * the toolbar entry, the cross-extension service and the programmatic openProject
  * hook all funnel through present(KEY,"open").
  */
-import { __setCtx, t } from "./host-shim";
-import { DemoStudioPanel } from "./app";
+import { __setCtx, t, useState, useEffect } from "./host-shim";
 import { installGlobalInteraction } from "./global-interaction";
 import { installTranscribeWatch } from "./transcribe-watch";
 import { migrateLegacyStorage } from "./legacy-migration";
@@ -32,10 +31,31 @@ function requestOpen() {
   try { present(VS_KEY, "open"); } catch { /* noop */ }
 }
 
+type StudioPanelComponent = (props: { face?: VsFace; active?: boolean }) => any;
+
+/** Heavy panel chunk (scene/export/runs/assets + codemirror): loaded on first open.
+ *  This eager entry keeps the global wiring (transcribe-watch, interaction card,
+ *  event-bus service, toolbar item); the panel UI chunk loads only when a face is active. */
+function LazyStudioPanel(props: { face: VsFace; active: boolean }): any {
+  const [Panel, setPanel] = useState<StudioPanelComponent | null>(null);
+  useEffect(() => {
+    if (!props.active || Panel) return;
+    let alive = true;
+    void import("./app").then((m) => {
+      if (alive) setPanel(() => m.DemoStudioPanel as StudioPanelComponent);
+    }).catch((e) => {
+      try { console.warn("[aiti-video-studio] panel chunk load failed:", e); } catch { /* noop */ }
+    });
+    return () => { alive = false; };
+  }, [props.active, Panel]);
+  if (!Panel) return null;
+  return <Panel {...props} />;
+}
+
 /** Float face (pages slot): renders only while the state machine says "floating". */
 function FloatFace(): any {
   const floating = useGate(VS_KEY, "float");
-  return <DemoStudioPanel face="float" active={floating} />;
+  return <LazyStudioPanel face="float" active={floating} />;
 }
 
 /** Shared dock-face wrapper: gate on the docked state, wrap content in DockBody. */
@@ -46,7 +66,7 @@ function DockFace(props: { zone: "right-panel" | "sidebar-explorer"; face: VsFac
   if (!active) return null;
   return (
     <DockBody itemKey={VS_KEY} chrome={props.chrome} zones={ZONES} title={t("vs.app.label")} icon="🎬" kind="dockable">
-      <DemoStudioPanel face={props.face} active={true} />
+      <LazyStudioPanel face={props.face} active={true} />
     </DockBody>
   );
 }

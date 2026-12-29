@@ -179,6 +179,17 @@ interface RefsData {
   remotes?: string[];
 }
 
+/* Per-cwd isGit hint (localStorage): lets the trigger reserve its exact slot while the
+ * async /api/worktrees/query runs on later loads, so the welcome selectors row does not
+ * reflow when the picker appears (CLS). Non-git cwds cache "0" and never show a placeholder. */
+const GIT_HINT_PREFIX = "pi:nsp:isGit:";
+function readGitHint(cwd: string): boolean {
+  try { return localStorage.getItem(GIT_HINT_PREFIX + cwd) === "1"; } catch { return false; }
+}
+function writeGitHint(cwd: string, isGit: boolean): void {
+  try { localStorage.setItem(GIT_HINT_PREFIX + cwd, isGit ? "1" : "0"); } catch { /* ignore */ }
+}
+
 export function NewSessionPicker(props: PickerProps) {
   const cwd = props.cwd ?? null;
   const [open, setOpen] = useState(false);
@@ -206,6 +217,9 @@ export function NewSessionPicker(props: PickerProps) {
   const worktree = useWorktree(cwd);
   const ensureWorktree = worktree.ensure;
   useEffect(() => { ensureWorktree(); }, [cwd, ensureWorktree]);
+  const stateIsGit = worktree.state?.forCwd === cwd ? worktree.state.isGit : undefined;
+  useEffect(() => { if (cwd && stateIsGit !== undefined) writeGitHint(cwd, stateIsGit); }, [cwd, stateIsGit]);
+  const gitHint = cwd ? readGitHint(cwd) : false;
 
   // 分支数据（aiti-git-ops refs）：404=引擎缺席（worktree-only 降级），其余失败同降级
   // （isGit 权威在 worktrees/query——query 已过滤非 git 目录，整器不渲染）。
@@ -325,6 +339,30 @@ export function NewSessionPicker(props: PickerProps) {
     }
   }, [cwd]);
 
+  if (cwd && (!worktree.state || refsFor !== cwd)) {
+    // Loading. On a cwd previously known to be a git repo, render an invisible copy of the
+    // trigger (identical markup/style → same width/height) so the row layout is already final
+    // when the real button replaces it. Unknown/non-git cwds render nothing (as before).
+    if (!gitHint) return null;
+    return (
+      <button
+        type="button" disabled aria-hidden="true" tabIndex={-1}
+        style={{
+          display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0, maxWidth: "min(52vw, 360px)",
+          padding: "4px 8px", background: "var(--bg-hover)", border: "1px solid var(--border)",
+          borderRadius: 8, color: "var(--text)", fontFamily: "inherit", fontSize: 12, visibility: "hidden",
+        }}
+      >
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" style={{ flexShrink: 0 }}>
+          <circle cx="4" cy="3.5" r="1.8" /><circle cx="4" cy="12.5" r="1.8" /><circle cx="12" cy="3.5" r="1.8" />
+          <path d="M4 5.3v5.4M12 5.3c0 3-3 3.6-6 4.1" />
+        </svg>
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t("pickerLabel")}</span>
+        <span style={{ color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 140 }}>{t("pickerFollow")}</span>
+        <span style={{ fontSize: 9, flexShrink: 0 }}>▾</span>
+      </button>
+    );
+  }
   if (!cwd || !worktree.state || refsFor !== cwd || !isGit) return null;
 
   const pick = (selection: PickerSelection) => {

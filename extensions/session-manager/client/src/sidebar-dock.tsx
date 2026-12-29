@@ -457,6 +457,9 @@ export function SidebarList(props: SidebarDockProps) {
     // (agent:new-…) are not on disk yet and still count as drafts.
     if (props.initialSessionId && selectedSession.id === props.initialSessionId
       && !selectedSession.id.includes(":new-")) return;
+    // Wait for the first full list landing: before it, an empty store.sessions does not
+    // mean the selected session is missing (avoids a needless archived fetch / draft).
+    if (!hasLoadedSessionsOnce()) return;
     if ((store.sessions ?? []).some((x) => x.id === selectedSession.id)) return;
     // Archived bucket is lazy: fetch it before deciding this unknown id is a draft
     // (an archived session opened by URL must not become a draft + refresh=1 retry chain).

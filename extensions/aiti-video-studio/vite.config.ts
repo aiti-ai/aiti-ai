@@ -8,7 +8,9 @@ import { defineConfig } from "vite";
 import { fileURLToPath } from "node:url";
 
 export default defineConfig({
-  esbuild: { jsx: "automatic", jsxImportSource: "react" },
+  // Production lib bundle: never let the JSX runtime follow the build shell's NODE_ENV.
+  esbuild: { jsx: "automatic", jsxImportSource: "react", jsxDev: false },
+  define: { "process.env.NODE_ENV": JSON.stringify("production") },
   resolve: {
     alias: [
       { find: /^react\/jsx-dev-runtime$/, replacement: fileURLToPath(new URL("client/src/jsx-runtime.ts", import.meta.url)) },
@@ -25,7 +27,10 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     target: "es2020",
-    minify: false,
+    // Thin-shell split (round 3): the panel UI moved to a dynamic-import chunk
+    // (dist/app-*.js) that the browser loads on first open; chunks are served
+    // directly (not through the host batch minifier), so minify here.
+    minify: true,
     sourcemap: false,
     rollupOptions: { external: [] },
   },

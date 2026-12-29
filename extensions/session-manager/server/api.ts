@@ -580,6 +580,9 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
     return createHash("sha256").update(payload).digest("hex").slice(0, 16);
   };
 
+  const archIdList = idx.archivedIds();
+  const archIds = new Set(archIdList);
+
   // ── On-demand archived channel (`archived=1`) ────────────────────────────────
   // Only called when the All Sessions panel / archive view needs archived rows.
   // Returns the archived bucket alone with its own rev/ETag; no since/patch (full
@@ -587,13 +590,25 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
   if (archivedOnly) {
     const tagVerNow = (readTagData(ctx.configDir) as { version?: number }).version ?? 0;
     const archVer = idx.archivedVersion();
-    const ARCH_SCHEMA = 1;
+    // The archived bucket drops rows whose live file exists again (regenerated session).
+    // That filter only depends on the live path set for ids present in the archived bucket —
+    // hash just those entries so active-session writes (modified/lastMessage churn) no longer
+    // invalidate this memo (the old key used the liveAll array reference → frequent rebuilds).
+    const liveShadow: string[] = [];
+    for (const s of liveAll) {
+      const id = String((s as { id?: unknown }).id ?? "");
+      if (!id || (!archIds.has(id) && !archIds.has(bareId(id)))) continue;
+      const p = (s as { path?: unknown }).path;
+      liveShadow.push(`${id}|${typeof p === "string" ? p : ""}`);
+    }
+    const liveShadowFp = createHash("sha1").update(liveShadow.sort().join(";")).digest("hex").slice(0, 16);
+    const ARCH_SCHEMA = 2;
     type SmArchivedMemo = {
-      schema: number; liveRef: unknown; tagVer: number; archVer: string;
+      schema: number; liveShadowFp: string; tagVer: number; archVer: string;
       assembled: { archived: Record<string, unknown>[]; rowRevs: Map<string, string>; etag: string; etagBare: string };
     };
     const archMemo = (globalThis as { __smArchivedMemo?: SmArchivedMemo }).__smArchivedMemo;
-    const archMemoHit = !!archMemo && archMemo.schema === ARCH_SCHEMA && archMemo.liveRef === liveAll
+    const archMemoHit = !!archMemo && archMemo.schema === ARCH_SCHEMA && archMemo.liveShadowFp === liveShadowFp
       && archMemo.tagVer === tagVerNow && archMemo.archVer === archVer;
     const archAssembled = archMemoHit
       ? (archMemo as SmArchivedMemo).assembled
@@ -635,7 +650,7 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
         return { archived, rowRevs, etag, etagBare: etag.replace(/"/g, "") };
       })();
     if (!archMemoHit) {
-      (globalThis as { __smArchivedMemo?: SmArchivedMemo }).__smArchivedMemo = { schema: ARCH_SCHEMA, liveRef: liveAll, tagVer: tagVerNow, archVer, assembled: archAssembled };
+      (globalThis as { __smArchivedMemo?: SmArchivedMemo }).__smArchivedMemo = { schema: ARCH_SCHEMA, liveShadowFp, tagVer: tagVerNow, archVer, assembled: archAssembled };
     }
     const { archived, etag, etagBare } = archAssembled;
     const isPost = req?.method === "POST";
@@ -659,8 +674,6 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
   // Liveness uses the FULL live list + all active ext rows + archived ids: scoped
   // requests used to pass only the scoped subset, which could mark other projects'
   // sessions stale in the tag GC. Full set is strictly safer (never prunes more).
-  const archIdList = idx.archivedIds();
-  const archIds = new Set(archIdList);
   const extLiteRaw = activeExt.length ? idx.extRowsLite(activeExt) : [];
   const extLite = scoped ? extLiteRaw.filter((r) => normalizeWorkspaceKeyServer(r.cwd) === projectFilter) : extLiteRaw;
   const gcLiveIds = new Set<string>();

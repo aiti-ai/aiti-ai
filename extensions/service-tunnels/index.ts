@@ -28,16 +28,16 @@ export default {
 
   ui: {
     // i18n entries live in server/i18n.ts's I18N constant (incl. ext.displayName / feat.* / it.* static entry keys)
-    // MUST stay true: this extension's only entry points are client-registered items
-    // (toolbar globe / composerTools / sidebarFooter). With clientImmediately:false the
-    // client never loads on its own, so the host renders no entry at all and the panel is
-    // unreachable from the UI — the operator sees no way in.
-    clientImmediately: true,
-    // Second, independent trigger: the host materializes prefetchOnIdle extensions when
-    // the browser is idle. With clientImmediately alone, a client that missed the first
-    // batch (cached manifest, slow batch, an early import error) left the toolbar entry
-    // permanently absent — the panel had no way in. Registry's lazy-flag diagnostic treats
-    // this as a deterministic trigger (no "lazy flag ineffective" warning).
+    // Lazy since round 3: every entry point is also declared below as a manifest static
+    // item (toolbar globe / composerTools / sidebarFooter / rightFileDock / dialogs / banners),
+    // so the host renders clickable zero-bundle entries before the 840KB client loads and
+    // the static click forwarder materializes the client on first use. Consumer extensions
+    // call ensureMaterialized("service-tunnels") before using its client services.
+    clientImmediately: false,
+    // Second, independent trigger: the host materializes prefetchOnIdle extensions at the
+    // first idle window after interaction (never before hydration/LCP). Covers restored
+    // dock tabs / banners that do not come from a click; registry's lazy-flag diagnostic
+    // treats this as a deterministic trigger.
     prefetchOnIdle: true,
     toolbar: [{ id: "ports", label: "i18n:st.ports.label", title: "i18n:st.ports.title", icon: "icons/globe.svg" }],
     // composerTools static placeholder (the composer control row under the chat input, next to
