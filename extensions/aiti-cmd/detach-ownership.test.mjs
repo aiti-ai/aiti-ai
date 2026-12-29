@@ -140,6 +140,31 @@ test("pty-host claim protocol: same owner reattaches, foreign owner is refused w
     A2.sendInput("echo A_TWO\r");
     for (let i = 0; i < 60 && stateA2.out.split("A_TWO").length < 2; i++) await wait(50);
     assert.ok(stateA2.out.split("A_TWO").length >= 2, "reclaimed socket input/output works");
+
+    // Claim + input queued back-to-back before the socket connects: attachHost writes the claim
+    // immediately (buffered by connect), so the input frame behind it must be processed rather
+    // than dropped while the socket is still unclaimed.
+    const stateEarly = { out: "", msgs: [] };
+    const earlySock = net.connect(sockPath);
+    earlySock.write(claimFrame("111"));
+    earlySock.write(frame(0, Buffer.from("echo EARLY_FRAME\r", "utf8")));
+    let earlyPending = Buffer.alloc(0);
+    earlySock.on("data", (chunk) => {
+      earlyPending = Buffer.concat([earlyPending, chunk]);
+      while (earlyPending.length >= 5) {
+        const ch = earlyPending.readUInt8(0);
+        const len = earlyPending.readUInt32BE(1);
+        if (earlyPending.length < 5 + len) break;
+        const payload = earlyPending.subarray(5, 5 + len);
+        earlyPending = earlyPending.subarray(5 + len);
+        if (ch === OUT) stateEarly.out += payload.toString("utf8");
+        else if (ch === CTRL) stateEarly.msgs.push(JSON.parse(payload.toString("utf8")));
+      }
+    });
+    for (let i = 0; i < 60 && stateEarly.out.split("EARLY_FRAME").length < 2; i++) await wait(50);
+    assert.ok(stateEarly.msgs.some((m) => m.t === "hello"), "early claim got hello");
+    assert.ok(stateEarly.out.split("EARLY_FRAME").length >= 2, "input queued right behind the claim was processed");
+    earlySock.destroy();
   } finally {
     child.kill("SIGTERM");
     await wait(200);

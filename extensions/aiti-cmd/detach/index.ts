@@ -353,7 +353,9 @@ export async function spawnHost(opts: SpawnHostOptions): Promise<HostEntry> {
       const hello = await new Promise<{ pid?: number; wrapperPid?: number }>((resolve, reject) => {
         const sock = connect(socket);
         const timer = setTimeout(() => { try { sock.destroy(); } catch (_e) {} reject(new Error("hello timeout")); }, 1200);
-        sock.once("connect", () => { try { sock.write(ctrlFrame({ t: "claim", owner: hostOwnerToken() })); } catch (_e) { /* wait for hello */ } });
+        // Queue the claim BEFORE anything else: connect() buffers writes until the socket is
+        // live, so writing here guarantees it is the first frame the host sees.
+        try { sock.write(ctrlFrame({ t: "claim", owner: hostOwnerToken() })); } catch (_e) { /* error handler rejects */ }
         sock.once("error", (err) => { clearTimeout(timer); reject(err); });
         // Do not keep this probe socket: we only need the pid backfill. Read one frame.
         let buf = Buffer.alloc(0);
@@ -408,8 +410,10 @@ export function attachHost(entry: HostEntry, handlers: HostHandlers) {
 
   // Claim ownership before the host will send hello / accept input. Older hosts ignore the
   // unknown control frame and attach immediately (compatible); newer hosts refuse a foreign
-  // live owner with { t:"busy" } instead of silently superseding it.
-  sock.once("connect", () => { try { sock.write(ctrlFrame({ t: "claim", owner: hostOwnerToken() })); } catch { /* close handler cleans up */ } });
+  // live owner with { t:"busy" } instead of silently superseding it. Write it right away:
+  // connect() buffers writes until the socket is live, so the claim is the first frame and
+  // any resize/input the caller writes immediately after attachHost() lands after it.
+  try { sock.write(ctrlFrame({ t: "claim", owner: hostOwnerToken() })); } catch { /* close handler cleans up */ }
   // Socket encoding is never set → frames arrive as Buffers (typed string|Buffer by @types/node).
   sock.on("data", (chunk: Buffer) => {
     pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
