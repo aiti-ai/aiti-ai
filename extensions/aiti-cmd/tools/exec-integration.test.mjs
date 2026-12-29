@@ -20,6 +20,11 @@ import { build } from "esbuild";
 // Unit tests must be hermetic: no detached pty hosts (systemd units) — the in-process
 // node-pty path is what these assertions cover.
 process.env.AITI_CMD_DETACH = "0";
+// ...and must not see the real detach root either: startup() calls runner.reattach(), and the
+// cleanup loops below kill every session in svc.list() — without this isolation the test
+// attaches to (supersedes) and kills real terminals hosted by the running pi-web instances.
+process.env.AITI_CMD_HOST_DIR = mkdtempSync(join(tmpdir(), "aiti-cmd-host-test-"));
+const testHostDir = process.env.AITI_CMD_HOST_DIR;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcIndex = join(here, "..", "index.ts");
@@ -254,4 +259,7 @@ test("M0+M2: /shell expands a home-relative cwd and rejects a missing workdir", 
 });
 
 // node-pty/ConPTY 句柄会钉住事件循环（会话常驻为产品语义）——全部用例结束后强制收口
-after(() => { setTimeout(() => process.exit(process.exitCode || 0), 300); });
+after(() => {
+  try { rmSync(testHostDir, { recursive: true, force: true }); } catch { /* best effort */ }
+  setTimeout(() => process.exit(process.exitCode || 0), 300);
+});
