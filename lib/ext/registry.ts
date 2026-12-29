@@ -1175,6 +1175,22 @@ export class ExtRegistryImpl {
     return this.loaded;
   }
 
+  /**
+   * Extension-point lookup: resolves the effective provider for a capability
+   * name (provides/takeover declarations, pins honored) and returns the
+   * implementation that provider registered as service
+   * `<providerId>.<capability>`. Returns undefined when no provider is loaded
+   * or it registered no service. Host extension points call this by capability
+   * name; they never name a concrete extension id.
+   */
+  capabilityService<T = unknown>(capability: string): T | undefined {
+    const providers = this._caps.get(capability);
+    if (!providers || providers.length === 0) return undefined;
+    const providerId = this.effectiveProvider(capability, providers);
+    if (!providerId) return undefined;
+    return this.services.get<T>(`${providerId}.${capability}`);
+  }
+
   devExtensionsRoot(): string | null {
     return this.devExtensionsRootOverride !== undefined
       ? this.devExtensionsRootOverride

@@ -17,7 +17,7 @@
 
 - 并发探测 `registry.npmmirror.com` 与 `registry.npmjs.org`（2.5s 超时），选更快的源并缓存 10 分钟。
 - 尊重显式配置：`AITI_MCP_MIRROR=cn|official`、`AITI_MCP_NPM_REGISTRY`、`NPM_CONFIG_REGISTRY` / `npm_config_registry`、`AITI_PLAYWRIGHT_DOWNLOAD_HOST` / `PLAYWRIGHT_DOWNLOAD_HOST`。
-- 经 `ctx.services` 提供 `aiti-mcp-mirror.mirror` 服务：`resolve()` 返回镜像配置；`apply(server, install)` 为 npm 类 MCP 服务器注入 `npm_config_registry`，为 Playwright 条目额外注入 `PLAYWRIGHT_DOWNLOAD_HOST` 与下载超时。
+- 声明 capability `mcp.mirror`（`provides`）并以服务 `aiti-mcp-mirror.mcp.mirror` 提供实现：`resolve()` 返回镜像配置；`apply(server, install)` 为 npm 类 MCP 服务器注入 `npm_config_registry`，为 Playwright 条目额外注入 `PLAYWRIGHT_DOWNLOAD_HOST` 与下载超时。宿主消费方按能力名解析生效的 provider。
 - HTTP API：`GET /api/extensions/aiti-mcp-mirror/profile[?refresh=1]`、`POST /api/extensions/aiti-mcp-mirror/apply`（body `{ server, install? }`）。
 
 ## 安装

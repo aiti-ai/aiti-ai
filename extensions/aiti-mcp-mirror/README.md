@@ -17,7 +17,7 @@ Category: Server-side engine · Tags: `mcp` · `mirror` · `npm` · `playwright`
 
 - Probes `registry.npmmirror.com` and `registry.npmjs.org` with a 2.5 s timeout and caches the faster choice for 10 minutes.
 - Respects explicit configuration: `AITI_MCP_MIRROR=cn|official`, `AITI_MCP_NPM_REGISTRY`, `NPM_CONFIG_REGISTRY` / `npm_config_registry`, and `AITI_PLAYWRIGHT_DOWNLOAD_HOST` / `PLAYWRIGHT_DOWNLOAD_HOST`.
-- Provides `aiti-mcp-mirror.mirror` service to other extensions and the host: `resolve()` returns the profile; `apply(server, install)` injects `npm_config_registry` for npm-installed MCP servers and `PLAYWRIGHT_DOWNLOAD_HOST` (plus download timeout) for Playwright entries.
+- Declares capability `mcp.mirror` (`provides`) and registers the implementation as service `aiti-mcp-mirror.mcp.mirror`: `resolve()` returns the profile; `apply(server, install)` injects `npm_config_registry` for npm-installed MCP servers and `PLAYWRIGHT_DOWNLOAD_HOST` (plus download timeout) for Playwright entries. Host consumers resolve the effective provider by capability name.
 - HTTP API: `GET /api/extensions/aiti-mcp-mirror/profile[?refresh=1]`, `POST /api/extensions/aiti-mcp-mirror/apply` body `{ server, install? }`.
 
 ## Install

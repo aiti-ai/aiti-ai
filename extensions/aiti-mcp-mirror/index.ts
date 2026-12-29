@@ -7,8 +7,9 @@
  * also get PLAYWRIGHT_DOWNLOAD_HOST + download timeout).
  *
  * Consumers:
- *   - service `aiti-mcp-mirror.mirror` (ctx.services) — { resolve(), apply() }
- *     used by the host MCP recommendations route via its extension point.
+ *   - capability `mcp.mirror` (declared in `provides`), implemented as service
+ *     `<extId>.mcp.mirror` (ctx.services) — { resolve(), apply() }; the host MCP
+ *     recommendations route resolves the effective provider by capability name.
  *   - HTTP API (authenticated same-origin):
  *       GET  /api/extensions/aiti-mcp-mirror/profile[?refresh=1]
  *       POST /api/extensions/aiti-mcp-mirror/apply  { server, install? }
@@ -49,6 +50,7 @@ export default {
   id: "aiti-mcp-mirror",
   name: "MCP Mirror",
   icon: "icons/globe.svg",
+  provides: ["mcp.mirror"],
   ui: {
     i18n: {
       en: {
@@ -58,7 +60,9 @@ export default {
   },
   server: {
     startup(ctx: any) {
-      ctx?.services?.provide?.("aiti-mcp-mirror.mirror", {
+      // `<extId>.<capability>`: the framework's capabilityService("mcp.mirror")
+      // resolves the effective provider and finds this service.
+      ctx?.services?.provide?.("aiti-mcp-mirror.mcp.mirror", {
         resolve: resolveProfile,
         apply: applyServer,
       });

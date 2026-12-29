@@ -1,11 +1,10 @@
 /**
- * Extension point for MCP download mirror selection.
+ * Extension point for MCP download mirror selection (capability `mcp.mirror`).
  *
- * Concrete mirror probing and env injection live in the standalone
- * `aiti-mcp-mirror` extension (extensions/aiti-mcp-mirror), which provides the
- * `aiti-mcp-mirror.mirror` service. Core only knows this contract and degrades
- * to `unavailableMcpMirrorProfile()` when the extension is not installed or is
- * disabled.
+ * Any extension may declare `provides: ["mcp.mirror"]` and register its
+ * implementation as service `<extId>.mcp.mirror`. Core resolves the effective
+ * provider through the capability registry and degrades to
+ * `unavailableMcpMirrorProfile()` when no provider is loaded.
  */
 import { getRegistry } from "./registry.ts";
 
@@ -38,7 +37,10 @@ export interface McpMirrorService {
   ): Promise<Record<string, unknown>>;
 }
 
-export const MCP_MIRROR_SERVICE_KEY = "aiti-mcp-mirror.mirror";
+/** Capability name (extension point): providers declare `provides: ["mcp.mirror"]`
+ * and register the implementation as `<extId>.mcp.mirror`. The framework picks
+ * the effective provider; the host never names a concrete extension id. */
+export const MCP_MIRROR_CAPABILITY = "mcp.mirror";
 
 export function unavailableMcpMirrorProfile(): McpMirrorProfile {
   return {
@@ -48,10 +50,10 @@ export function unavailableMcpMirrorProfile(): McpMirrorProfile {
   };
 }
 
-/** Looks up the mirror service without importing the extension; undefined when absent/disabled. */
+/** Looks up the effective mcp.mirror capability provider; undefined when absent/disabled. */
 export function getMcpMirrorService(): McpMirrorService | undefined {
   try {
-    const service = getRegistry().services.get<McpMirrorService>(MCP_MIRROR_SERVICE_KEY);
+    const service = getRegistry().capabilityService<McpMirrorService>(MCP_MIRROR_CAPABILITY);
     if (!service || typeof service.resolve !== "function" || typeof service.apply !== "function") return undefined;
     return service;
   } catch {

@@ -58,31 +58,31 @@ after(async () => {
 
 function withMirrorService() {
   const calls = [];
+  const capabilityRequests = [];
   globalThis.__piWebExt = {
-    services: {
-      get(key) {
-        if (key !== "aiti-mcp-mirror.mirror") return undefined;
-        return {
-          async resolve() {
-            return CN_MIRROR;
-          },
-          async apply(server, install) {
-            calls.push({ server, install });
-            if (install?.kind !== "npm") return { ...server };
-            return {
-              ...server,
-              env: {
-                ...(server.env || {}),
-                npm_config_registry: CN_MIRROR.npmRegistry,
-                ...(install.playwright ? { PLAYWRIGHT_DOWNLOAD_HOST: CN_MIRROR.playwrightDownloadHost } : {}),
-              },
-            };
-          },
-        };
-      },
+    capabilityService(capability) {
+      capabilityRequests.push(capability);
+      if (capability !== "mcp.mirror") return undefined;
+      return {
+        async resolve() {
+          return CN_MIRROR;
+        },
+        async apply(server, install) {
+          calls.push({ server, install });
+          if (install?.kind !== "npm") return { ...server };
+          return {
+            ...server,
+            env: {
+              ...(server.env || {}),
+              npm_config_registry: CN_MIRROR.npmRegistry,
+              ...(install.playwright ? { PLAYWRIGHT_DOWNLOAD_HOST: CN_MIRROR.playwrightDownloadHost } : {}),
+            },
+          };
+        },
+      };
     },
   };
-  return calls;
+  return { calls, capabilityRequests };
 }
 
 test("without the mirror extension, items stay as published and mirror is unavailable", async () => {
@@ -102,8 +102,8 @@ test("without the mirror extension, items stay as published and mirror is unavai
   assert.equal(body.mirror.source, "unavailable");
 });
 
-test("with the mirror extension, the service applies mirror env to npm items", async () => {
-  const calls = withMirrorService();
+test("with the mirror capability provider, the service applies mirror env to npm items", async () => {
+  const { calls, capabilityRequests } = withMirrorService();
   // Memory cache holds the catalog; the route still applies the extension per request.
   const response = await GET(new Request("http://localhost/api/mcp/recommended", { headers: { host: "localhost" } }));
   assert.equal(response.status, 200);
@@ -113,6 +113,7 @@ test("with the mirror extension, the service applies mirror env to npm items", a
   assert.equal(body.items[0].server.env.PLAYWRIGHT_DOWNLOAD_HOST, CN_MIRROR.playwrightDownloadHost);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].install, { kind: "npm", playwright: true });
+  assert.deepEqual([...new Set(capabilityRequests)], ["mcp.mirror"]);
 });
 
 test("a failed upstream with a cached copy answers stale data; no cache answers 502", async () => {

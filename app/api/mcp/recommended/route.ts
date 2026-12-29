@@ -37,9 +37,9 @@ async function applyMirrorExtension(items: McpRecommendedItem[]): Promise<{
 }
 
 // GET /api/mcp/recommended — the curated MCP catalog from aiti-docs, cached
-// on disk for an hour and refreshed when Settings › MCP opens. The mirror
-// extension (`aiti-mcp-mirror`) enriches items when installed; core only
-// knows the extension point contract.
+// on disk for an hour and refreshed when Settings › MCP opens. A provider of
+// the `mcp.mirror` extension point enriches items when loaded; core only knows
+// that contract.
 export async function GET(req: Request) {
   if (!isApiRequestAllowed(req)) {
     return NextResponse.json({ error: "Untrusted API request" }, { status: 403 });

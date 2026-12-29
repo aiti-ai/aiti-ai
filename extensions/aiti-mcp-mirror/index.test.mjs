@@ -38,7 +38,8 @@ test.after(() => {
   resetMcpMirrorCacheForTest();
 });
 
-test("startup provides the aiti-mcp-mirror.mirror service", async () => {
+test("manifest declares the mcp.mirror capability and startup provides its implementation service", async () => {
+  assert.deepEqual(ext.provides, ["mcp.mirror"]);
   let providedKey;
   let service;
   ext.server.startup({
@@ -49,7 +50,7 @@ test("startup provides the aiti-mcp-mirror.mirror service", async () => {
       },
     },
   });
-  assert.equal(providedKey, "aiti-mcp-mirror.mirror");
+  assert.equal(providedKey, "aiti-mcp-mirror.mcp.mirror");
   const profile = await service.resolve();
   assert.equal(profile.mode, "cn");
   assert.equal(profile.npmRegistry, "https://registry.npmmirror.com/");
