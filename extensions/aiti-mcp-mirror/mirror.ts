@@ -16,6 +16,11 @@ export interface McpMirrorProfile {
   source: McpMirrorSource;
 }
 
+export interface McpMirrorInstall {
+  kind?: string;
+  playwright?: boolean;
+}
+
 export interface McpMirrorResolveOptions {
   fetchImpl?: typeof fetch;
   env?: Readonly<Record<string, string | undefined>>;
@@ -215,7 +220,7 @@ export function mcpMirrorEnv(
 /** The server config with the mirror env merged in (catalog env wins on conflicts). */
 export function applyMcpMirrorToServer(
   server: Record<string, unknown>,
-  install: { kind?: string; playwright?: boolean } | undefined,
+  install: McpMirrorInstall | undefined,
   profile: McpMirrorProfile | null | undefined,
 ): Record<string, unknown> {
   const cloned: Record<string, unknown> = { ...server };

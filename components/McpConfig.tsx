@@ -163,7 +163,6 @@ import {
   parseMcpRecommendedResponse,
   type McpRecommendedItem,
 } from "@/lib/mcp-recommended";
-import type { McpMirrorProfile } from "@/lib/mcp-mirror";
 import {
   mcpRecommendedFromResponse,
   mcpRecommendedInstalledServer,
@@ -357,8 +356,6 @@ export function McpConfig({
   recommendedKeysRef.current = recommended.state === "loaded"
     ? recommended.items.map((item) => mcpRecommendedSelectionKey(item.id))
     : [];
-  const mirrorRef = useRef<McpMirrorProfile | null>(null);
-  mirrorRef.current = recommended.state === "loaded" ? recommended.mirror : null;
   const [recommendedFailure, setRecommendedFailure] = useState<{ id: string; failure: McpActionFailure } | null>(null);
   const mountedRef = useRef(true);
   const loadRef = useRef(load);
@@ -766,7 +763,7 @@ export function McpConfig({
   // Recommended items without fields add straight to the global file; entries
   // with placeholders open the add pane prefilled so the user fills them first.
   const openRecommendedInAdd = useCallback((item: McpRecommendedItem) => {
-    const draft: McpAddDraft = { ...EMPTY_MCP_ADD_DRAFT, text: mcpRecommendedServerText(item, mirrorRef.current) };
+    const draft: McpAddDraft = { ...EMPTY_MCP_ADD_DRAFT, text: mcpRecommendedServerText(item) };
     addDraftRef.current = draft;
     setAddDraft(draft);
     setAddFailure(null);
@@ -784,7 +781,7 @@ export function McpConfig({
     setRecommendedFailure(null);
     const request: McpAddActionRequest = {
       action: "add",
-      text: mcpRecommendedServerText(item, mirrorRef.current),
+      text: mcpRecommendedServerText(item),
       values: {},
       server: 0,
       name: item.name,

@@ -1713,6 +1713,7 @@ export const zhCNLocale: LocalePlugin = {
     "mcp.recommended.sourceCn": "npmmirror 国内镜像（自动探测）",
     "mcp.recommended.sourceOfficial": "npmjs 官方源（自动探测）",
     "mcp.recommended.sourceHttp": "远程服务（无需本地下载）",
+    "mcp.recommended.sourceUnavailable": "未启用镜像扩展（默认源）",
     "mcp.recommended.setup": "此服务器需要填写配置：点击“配置并添加”后在添加页补全字段。",
     "mcp.recommended.add": "添加",
     "mcp.recommended.configureAdd": "配置并添加",

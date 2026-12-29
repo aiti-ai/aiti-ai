@@ -6,7 +6,7 @@
  */
 
 import { isValidServerName, parseMcpImport } from "./mcp-import.ts";
-import { applyMcpMirrorToServer, type McpMirrorProfile } from "./mcp-mirror.ts";
+import type { McpMirrorProfile } from "./ext/mcp-mirror.ts";
 import { isRecord } from "./is-record.ts";
 
 export type McpRecommendedAuth = "none" | "token" | "oauth" | "config";
@@ -287,9 +287,8 @@ export function mcpRecommendedTarget(item: McpRecommendedItem): string {
 }
 
 /** The JSON text written to the add page / add API: `{ mcpServers: { name: config } }`. */
-export function mcpRecommendedServerText(item: McpRecommendedItem, mirror?: McpMirrorProfile | null): string {
-  const server = applyMcpMirrorToServer(item.server, item.install, mirror);
-  return JSON.stringify({ mcpServers: { [item.name]: server } }, null, 2);
+export function mcpRecommendedServerText(item: McpRecommendedItem): string {
+  return JSON.stringify({ mcpServers: { [item.name]: item.server } }, null, 2);
 }
 
 /** Whether adding this recommendation needs the add pane to fill placeholder fields. */
@@ -310,7 +309,7 @@ export function parseMcpRecommendedResponse(value: unknown): McpRecommendedRespo
   const mirror = value.mirror;
   if (mirror.mode !== "cn" && mirror.mode !== "official") return null;
   if (typeof mirror.npmRegistry !== "string") return null;
-  if (mirror.source !== "env" && mirror.source !== "user-config" && mirror.source !== "probe:mirror" && mirror.source !== "probe:npmjs" && mirror.source !== "probe:fallback") return null;
+  if (mirror.source !== "env" && mirror.source !== "user-config" && mirror.source !== "probe:mirror" && mirror.source !== "probe:npmjs" && mirror.source !== "probe:fallback" && mirror.source !== "unavailable") return null;
   if (mirror.playwrightDownloadHost !== undefined && typeof mirror.playwrightDownloadHost !== "string") return null;
   return {
     schemaVersion: parsed.catalog.schemaVersion,

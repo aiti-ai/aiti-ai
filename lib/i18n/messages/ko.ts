@@ -1670,6 +1670,7 @@ export const koLocale: LocalePlugin = {
     "mcp.recommended.sourceCn": "npmmirror mirror (auto-detected)",
     "mcp.recommended.sourceOfficial": "npmjs official (auto-detected)",
     "mcp.recommended.sourceHttp": "Remote service (no local download)",
+    "mcp.recommended.sourceUnavailable": "Mirror extension not enabled (default source)",
     "mcp.recommended.setup": "This server needs values: click “Configure & add” to fill them in on the add page.",
     "mcp.recommended.add": "Add",
     "mcp.recommended.configureAdd": "Configure & add",

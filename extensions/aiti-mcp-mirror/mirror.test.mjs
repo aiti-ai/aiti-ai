@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createJiti } from "jiti";
-
-const jiti = createJiti(import.meta.url);
-const {
+import {
   MCP_NPMJS_REGISTRY,
   MCP_NPMMIRROR_REGISTRY,
   MCP_PLAYWRIGHT_CN_HOST,
@@ -11,7 +8,7 @@ const {
   mcpMirrorEnv,
   resetMcpMirrorCacheForTest,
   resolveMcpMirror,
-} = await jiti.import("./mcp-mirror.ts");
+} from "./mirror.ts";
 
 const env = (overrides = {}) => ({ ...overrides });
 const okFetch = (delays = {}) => async (url) => {

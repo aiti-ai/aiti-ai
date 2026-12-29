@@ -4,7 +4,7 @@
  */
 
 import type { McpServerInfo } from "@/lib/api-types";
-import type { McpMirrorProfile } from "@/lib/mcp-mirror";
+import type { McpMirrorProfile } from "@/lib/ext/mcp-mirror";
 import type { McpRecommendedItem, McpRecommendedResponse } from "@/lib/mcp-recommended";
 import type { MessageKey } from "@/lib/i18n/types";
 
@@ -41,9 +41,10 @@ export function mcpRecommendedInstalledServer<T extends Pick<McpServerInfo, "nam
 
 export function mcpRecommendedMirrorSourceKey(
   item: Pick<McpRecommendedItem, "install">,
-  mirror: Pick<McpMirrorProfile, "mode">,
+  mirror: Pick<McpMirrorProfile, "mode" | "source">,
 ): MessageKey {
   if (item.install.kind !== "npm") return "mcp.recommended.sourceHttp";
+  if (mirror.source === "unavailable") return "mcp.recommended.sourceUnavailable";
   return mirror.mode === "cn" ? "mcp.recommended.sourceCn" : "mcp.recommended.sourceOfficial";
 }
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
@@ -8,25 +8,16 @@ import { createJiti } from "jiti";
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
 const { GET } = await jiti.import("./route.ts");
 const { resetMcpRecommendedStoreForTest } = await jiti.import("../../../../lib/mcp-recommended-store.ts");
-const { resetMcpMirrorCacheForTest } = await jiti.import("../../../../lib/mcp-mirror.ts");
 
 const dir = await mkdtemp(join(tmpdir(), "pi-web-mcp-recommended-route-"));
 const previous = {
   url: process.env.MCP_RECOMMENDED_URL,
   cache: process.env.MCP_RECOMMENDED_CACHE_FILE,
-  mirror: process.env.AITI_MCP_MIRROR,
-  registry: process.env.AITI_MCP_NPM_REGISTRY,
-  userRegistry: process.env.NPM_CONFIG_REGISTRY,
-  lowerRegistry: process.env.npm_config_registry,
+  registry: globalThis.__piWebExt,
 };
 process.env.MCP_RECOMMENDED_URL = "https://docs.example.test/mcp-recommended.json";
 process.env.MCP_RECOMMENDED_CACHE_FILE = join(dir, "cache.json");
-process.env.AITI_MCP_MIRROR = "official";
-delete process.env.AITI_MCP_NPM_REGISTRY;
-delete process.env.NPM_CONFIG_REGISTRY;
-delete process.env.npm_config_registry;
 resetMcpRecommendedStoreForTest();
-resetMcpMirrorCacheForTest();
 
 const realFetch = globalThis.fetch;
 const catalog = {
@@ -43,25 +34,60 @@ const catalog = {
   }],
 };
 
+const CN_MIRROR = {
+  mode: "cn",
+  npmRegistry: "https://registry.npmmirror.com/",
+  playwrightDownloadHost: "https://cdn.npmmirror.com/binaries/playwright",
+  source: "env",
+};
+
 after(async () => {
   globalThis.fetch = realFetch;
   for (const [key, value] of [
     ["MCP_RECOMMENDED_URL", previous.url],
     ["MCP_RECOMMENDED_CACHE_FILE", previous.cache],
-    ["AITI_MCP_MIRROR", previous.mirror],
-    ["AITI_MCP_NPM_REGISTRY", previous.registry],
-    ["NPM_CONFIG_REGISTRY", previous.userRegistry],
-    ["npm_config_registry", previous.lowerRegistry],
   ]) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
+  if (previous.registry === undefined) delete globalThis.__piWebExt;
+  else globalThis.__piWebExt = previous.registry;
   resetMcpRecommendedStoreForTest();
-  resetMcpMirrorCacheForTest();
   await rm(dir, { recursive: true, force: true });
 });
 
-test("GET /api/mcp/recommended returns items, cache metadata and mirror", async () => {
+function withMirrorService() {
+  const calls = [];
+  globalThis.__piWebExt = {
+    services: {
+      get(key) {
+        if (key !== "aiti-mcp-mirror.mirror") return undefined;
+        return {
+          async resolve() {
+            return CN_MIRROR;
+          },
+          async apply(server, install) {
+            calls.push({ server, install });
+            if (install?.kind !== "npm") return { ...server };
+            return {
+              ...server,
+              env: {
+                ...(server.env || {}),
+                npm_config_registry: CN_MIRROR.npmRegistry,
+                ...(install.playwright ? { PLAYWRIGHT_DOWNLOAD_HOST: CN_MIRROR.playwrightDownloadHost } : {}),
+              },
+            };
+          },
+        };
+      },
+    },
+  };
+  return calls;
+}
+
+test("without the mirror extension, items stay as published and mirror is unavailable", async () => {
+  delete globalThis.__piWebExt;
+  resetMcpRecommendedStoreForTest();
   globalThis.fetch = async (url) => {
     assert.equal(url, "https://docs.example.test/mcp-recommended.json");
     return new Response(JSON.stringify(catalog), { status: 200 });
@@ -70,21 +96,30 @@ test("GET /api/mcp/recommended returns items, cache metadata and mirror", async 
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
   const body = await response.json();
-  assert.equal(body.schemaVersion, 1);
   assert.equal(body.items.length, 1);
-  assert.equal(body.items[0].id, "playwright");
+  assert.equal(body.items[0].server.env, undefined);
   assert.equal(body.stale, false);
-  assert.equal(body.mirror.mode, "official");
-  assert.ok(body.fetchedAt);
+  assert.equal(body.mirror.source, "unavailable");
+});
+
+test("with the mirror extension, the service applies mirror env to npm items", async () => {
+  const calls = withMirrorService();
+  // Memory cache holds the catalog; the route still applies the extension per request.
+  const response = await GET(new Request("http://localhost/api/mcp/recommended", { headers: { host: "localhost" } }));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.mirror.mode, "cn");
+  assert.equal(body.items[0].server.env.npm_config_registry, CN_MIRROR.npmRegistry);
+  assert.equal(body.items[0].server.env.PLAYWRIGHT_DOWNLOAD_HOST, CN_MIRROR.playwrightDownloadHost);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].install, { kind: "npm", playwright: true });
 });
 
 test("a failed upstream with a cached copy answers stale data; no cache answers 502", async () => {
+  withMirrorService();
   resetMcpRecommendedStoreForTest();
   globalThis.fetch = async () => { throw new Error("upstream down"); };
-  // Cache from the previous test is fresh in memory? Reset memory only → disk cache is still fresh,
-  // so expire it by writing an old fetchedAt.
   const old = { fetchedAt: "2020-01-01T00:00:00.000Z", catalog };
-  const { writeFile } = await import("node:fs/promises");
   await writeFile(process.env.MCP_RECOMMENDED_CACHE_FILE, JSON.stringify(old));
   const response = await GET(new Request("http://localhost/api/mcp/recommended", { headers: { host: "localhost" } }));
   assert.equal(response.status, 200);

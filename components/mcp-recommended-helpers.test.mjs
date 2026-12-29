@@ -45,10 +45,11 @@ test("installed servers match by name across scopes", () => {
 });
 
 test("mirror source and primary action reflect the entry", () => {
-  assert.equal(mcpRecommendedMirrorSourceKey(item, { mode: "cn" }), "mcp.recommended.sourceCn");
-  assert.equal(mcpRecommendedMirrorSourceKey(item, { mode: "official" }), "mcp.recommended.sourceOfficial");
+  assert.equal(mcpRecommendedMirrorSourceKey(item, { mode: "cn", source: "probe:mirror" }), "mcp.recommended.sourceCn");
+  assert.equal(mcpRecommendedMirrorSourceKey(item, { mode: "official", source: "probe:npmjs" }), "mcp.recommended.sourceOfficial");
+  assert.equal(mcpRecommendedMirrorSourceKey(item, { mode: "official", source: "unavailable" }), "mcp.recommended.sourceUnavailable");
   assert.equal(
-    mcpRecommendedMirrorSourceKey({ install: { kind: "http" } }, { mode: "cn" }),
+    mcpRecommendedMirrorSourceKey({ install: { kind: "http" } }, { mode: "cn", source: "probe:mirror" }),
     "mcp.recommended.sourceHttp",
   );
   assert.equal(mcpRecommendedPrimaryAction(true, false), "show");

@@ -1576,6 +1576,7 @@ export const zhTWLocale: LocalePlugin = {
     "mcp.recommended.sourceCn": "npmmirror 國內鏡像（自動偵測）",
     "mcp.recommended.sourceOfficial": "npmjs 官方來源（自動偵測）",
     "mcp.recommended.sourceHttp": "遠端服務（無需本機下載）",
+    "mcp.recommended.sourceUnavailable": "未啟用鏡像擴充（預設來源）",
     "mcp.recommended.setup": "此伺服器需要填寫設定：點擊「設定並加入」後在加入頁補全欄位。",
     "mcp.recommended.add": "加入",
     "mcp.recommended.configureAdd": "設定並加入",

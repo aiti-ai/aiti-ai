@@ -7,7 +7,7 @@ import {
   mcpRecommendedText,
   mcpRecommendedTransport,
 } from "@/lib/mcp-recommended";
-import type { McpMirrorProfile } from "@/lib/mcp-mirror";
+import type { McpMirrorProfile } from "@/lib/ext/mcp-mirror";
 import { revealHiddenCharacters } from "@/lib/mcp-server-display";
 import { useI18n } from "@/hooks/useI18n";
 import {

@@ -1,0 +1,43 @@
+{
+  "name": "@aiti-ai/aiti-mcp-mirror",
+  "version": "0.1.0",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "description": "Download mirror selection for MCP servers — probes npmmirror/npmjs, picks the faster registry, and injects npm and Playwright CDN env into server entries",
+  "displayNameI18n": {
+    "en": "MCP Mirror"
+  },
+  "descriptionI18n": {
+    "zh-CN": "MCP 下载镜像——探测 npmmirror/npmjs 并选择更快的源，向 MCP 服务条目注入 npm 与 Playwright CDN 环境变量"
+  },
+  "soul": "加载慢不是你的错。",
+  "soulI18n": {
+    "en": "Slow downloads are not your fault."
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-mcp-mirror",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test --test-force-exit mirror.test.mjs index.test.mjs",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-mcp-mirror"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}
