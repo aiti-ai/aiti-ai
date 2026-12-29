@@ -78,6 +78,15 @@ test("player library: list presets, view, create, update, duplicate, delete with
   assert.equal(created.player.config.autoplayMs, 4200);
 
   const id = created.player.id;
+  const listAfterCreate = await (await ext.server.api(req("players"), ctx(["players"]))).json();
+  const listed = listAfterCreate.custom.find((p) => p.id === id);
+  assert.ok(listed);
+  assert.equal(listed.name, "My Neon");
+  assert.equal(listed.engine, "bespoke");
+  assert.equal(listed.theme, "neon");
+  assert.equal(listed.config.autoplayMs, 4200);
+  assert.equal("css" in listed, false, "list should omit full css");
+  assert.equal("js" in listed, false, "list should omit full js");
   const detailRes = await ext.server.api(req("players/" + id), ctx(["players", id]));
   const detail = await detailRes.json();
   assert.equal(detailRes.status, 200);

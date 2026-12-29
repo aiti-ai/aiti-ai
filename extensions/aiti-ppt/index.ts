@@ -511,14 +511,18 @@ export default {
 
       // ---- player library: preset players + user-defined custom players (CRUD / clone) ----
 
-      // GET /players -> { presets, custom }
+      // GET /players -> { presets, custom } metadata summaries (omit full css/js; use GET /players/:id)
       if (p[0] === "players" && p.length === 1 && req.method === "GET") {
         const skill = resolveSkillDir();
         if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
         try {
           const mod = await loadPlayerModule(skill.dir);
           const presets = (typeof mod.listPlayers === "function" ? mod.listPlayers() : []).map((x: any) => ({ ...x, builtin: true }));
-          return json({ ok: true, presets, custom: readCustomPlayers(ctx).map((x) => ({ ...x, builtin: false })) });
+          const custom = readCustomPlayers(ctx).map((x: any) => {
+            const { css: _css, js: _js, ...meta } = x;
+            return { ...meta, builtin: false };
+          });
+          return json({ ok: true, presets, custom });
         } catch (e) {
           return json({ ok: false, error: (e as Error)?.message || String(e) }, 502);
         }
