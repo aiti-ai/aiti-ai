@@ -47,6 +47,17 @@ outputs:
 9. 用 `flex/grid` 排版；渐变只用一层 linear-gradient。
 10. 不要用 `position: fixed/sticky`、`backdrop-filter`、`clip-path`、`mix-blend-mode`、`conic-gradient`、内阴影。
 
+## 从模板创建
+
+用户选择模板（或模板 + AI 指令）时，会话里会给出项目文件、模板源文件
+`template.ppt.html`、设计规范 `design.md` 以及 `ppt-deck` 的 `SKILL.md` /
+`references/conversion-whitelist.md` 路径：
+
+1. 先读对应语言的 `design.md` / `design.en.md` 与 `template.ppt.html` / `template.en.ppt.html`，复用其中的色板、字体角色、卡片样式与版式语言。
+2. 直接在项目 `.ppt.html` 上改写内容，不要另起一份脱离模板的样式；需要更多页时复制已有 `.slide` 并保留 `data-layout` 语义。
+3. 只替换占位文案、数据和页面结构；保持 1920×1080 固定 px 与转换白名单，不要引入外部图片/字体/脚本。
+4. 完成后运行 `validate.mjs` 与 `preview.mjs` 自检，保存文件并回复 done。
+
 ## 交付
 
 先输出完整 HTML（一个代码块），再用一两句话说明：多少页、每页主题、用了哪个强调色。

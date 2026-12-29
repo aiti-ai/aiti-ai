@@ -85,8 +85,9 @@ export function t(key: string, params?: Record<string, unknown>): string {
 }
 
 // ---------- Chat bridge (same outlet as the user's own input) ----------
-/** sendChatMessage(text, mode?): send text to the active chat composer (preSend hooks apply). */
-export function sendChatMessage(text: string, mode: "steer" | "followUp" = "followUp"): void {
+/** sendChatMessage(text, mode?): send text to the active chat composer; false when no chat input is mounted. */
+export function sendChatMessage(text: string, mode: "steer" | "followUp" = "followUp"): boolean {
   const fn = _ctx?.sendChatMessage as ((text: string, mode: string) => void) | undefined;
-  fn?.(text, mode);
+  if (typeof fn !== "function") return false;
+  try { fn(text, mode); return true; } catch { return false; }
 }

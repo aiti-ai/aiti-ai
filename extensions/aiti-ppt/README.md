@@ -12,6 +12,10 @@ HTML deck ⇄ PowerPoint, inside pi-web.
   together with the toolkit docs.
 - Deck library per workspace, video export through Video Studio, and static
   publishing (GitHub Pages / EdgeOne).
+- New deck flow: start from a curated open-source template, from an AI prompt, or
+  pick a template then add an AI instruction. The bilingual template catalog (zh/en HTML, previews, design guides and metadata)
+  is served on demand from `https://aiti.pw/ppt-templates/` (aiti-docs) and cached locally;
+  AI agents receive the template `design.md` plus the `ppt-deck` skill rules.
 - Lazy multi-page loading: a streaming index splits `*.ppt.html` into byte-range
   slide chunks (image CSS vars resolved per chunk); preview/presentation fetch
   only the current page window and the raw source editor loads on demand.

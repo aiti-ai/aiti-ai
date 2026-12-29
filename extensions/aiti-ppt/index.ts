@@ -85,6 +85,31 @@ function runScript(skillDir: string, script: string, args: string[], timeoutMs =
   });
 }
 
+/** Loaded ppt-deck template module per skill directory (cached in-process). */
+const templateModules = new Map<string, Promise<any>>();
+
+function templateCacheRoot(ctx: any): string {
+  const base = String(ctx?.cacheDir || ctx?.stateDir || ctx?.configDir || os.tmpdir());
+  return path.join(base, "ppt-templates");
+}
+
+function loadTemplateModule(skillDir: string): Promise<any> {
+  const file = path.join(skillDir, "scripts", "templates.mjs");
+  if (!existsSync(file)) return Promise.reject(new Error("ppt-deck templates.mjs not found (need @aiti-ai/ppt-deck >= 0.1.5)"));
+  const mtime = Math.round(statSync(file).mtimeMs);
+  const key = skillDir + ":" + mtime;
+  let mod = templateModules.get(key);
+  if (!mod) {
+    for (const k of templateModules.keys()) {
+      if (k.startsWith(skillDir + ":") && k !== key) templateModules.delete(k);
+    }
+    // The mtime query busts Node's ESM cache so a toolkit update takes effect after extension reload.
+    mod = import(pathToFileURL(file).href + "?mtime=" + mtime);
+    templateModules.set(key, mod);
+  }
+  return mod;
+}
+
 /** id -> exported artifact (kept for the current process; pruned after an hour). */
 const artifacts = new Map<string, { file: string; name: string; createdAt: number }>();
 const ARTIFACT_TTL_MS = 60 * 60 * 1000;
@@ -242,7 +267,7 @@ export default {
 
   ai: {
     manage: true,
-    intro: "帮用户把 HTML 演示（.slide 区块）导出成 PPTX（可编辑版或高保真图片版），也能把现有 PPTX 导入成可编辑 HTML 再导出；还能从一句话起草一份演示 HTML（aiti-ppt）",
+    intro: "帮用户把 HTML 演示（.slide 区块）导出成 PPTX（可编辑版或高保真图片版），也能把现有 PPTX 导入成可编辑 HTML 再导出；支持从模板库（按需拉取）选择模板新建演示，或用自然语言让 AI 按模板/空白起草演示 HTML（aiti-ppt）",
     skills: "skills",
   },
 
@@ -292,6 +317,89 @@ export default {
           node: process.version,
           cwd: process.cwd(),
         });
+      }
+
+      // ---- template catalog (open-source HTML templates served on demand from aiti-docs) ----
+
+      // GET /templates[?refresh=1] -> template catalog metadata (cached by ppt-deck)
+      if (p[0] === "templates" && p.length === 1 && req.method === "GET") {
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        try {
+          const mod = await loadTemplateModule(skill.dir);
+          const refresh = ctx.searchParams.get("refresh") === "1";
+          const r = await mod.readCatalog({ refresh, cacheDir: templateCacheRoot(ctx) });
+          return json({
+            ok: true,
+            source: r.source,
+            warning: r.warning || undefined,
+            base: mod.templateBase(),
+            template_count: r.catalog.template_count,
+            templates: (r.catalog.templates || []).map((t: any) => ({
+              id: t.id, name: t.name, nameEn: t.nameEn, description: t.description, descriptionEn: t.descriptionEn,
+              tags: t.tags, tagsEn: t.tagsEn, scheme: t.scheme, palette: t.palette, fonts: t.fonts,
+              slideCount: t.slideCount, layouts: t.layouts, source: t.source,
+            })),
+          });
+        } catch (e) {
+          return json({ ok: false, error: (e as Error)?.message || String(e) }, 502);
+        }
+      }
+
+      // GET /templates/<id>/preview -> cached thumbnail (PNG) fetched on demand
+      if (p[0] === "templates" && p.length === 3 && p[2] === "preview" && req.method === "GET") {
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        try {
+          const mod = await loadTemplateModule(skill.dir);
+          const lang = ctx.searchParams.get("lang") === "en" ? "en" : "zh";
+          const r = await mod.getPreview(String(p[1]), { cacheDir: templateCacheRoot(ctx), lang });
+          return new Response(new Uint8Array(r.bytes), {
+            headers: { "content-type": "image/png", "cache-control": "public, max-age=3600" },
+          });
+        } catch (e) {
+          const msg = (e as Error)?.message || String(e);
+          return json({ ok: false, error: msg }, /invalid template id/.test(msg) ? 400 : 404);
+        }
+      }
+
+      // POST /templates/create { templateId, cwd, name?, lang? } -> materialize <name>.ppt.html in cwd
+      if (p[0] === "templates" && p[1] === "create" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { templateId?: unknown; cwd?: unknown; name?: unknown; lang?: unknown };
+        const templateId = typeof body?.templateId === "string" ? body.templateId.trim() : "";
+        const cwd = typeof body?.cwd === "string" ? body.cwd : "";
+        const lang = body?.lang === "en" ? "en" : "zh";
+        if (!templateId) return json({ ok: false, error: "templateId is required" }, 400);
+        if (!cwd || !path.isAbsolute(cwd)) return json({ ok: false, error: "an absolute cwd is required" }, 400);
+        try { if (!statSync(cwd).isDirectory()) return json({ ok: false, error: "cwd is not a directory" }, 400); } catch { return json({ ok: false, error: "cwd does not exist" }, 400); }
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        try {
+          const mod = await loadTemplateModule(skill.dir);
+          const tpl = await mod.getTemplate(templateId, { cacheDir: templateCacheRoot(ctx), lang });
+          const rawName = typeof body?.name === "string" && body.name.trim() ? body.name : (lang === "en" ? (tpl.meta.nameEn || tpl.meta.name) : tpl.meta.name);
+          const bare = rawName.replace(/\.ppt\.html$/i, "").replace(/\.html?$/i, "");
+          const stem = bare.replace(/[^\w.\u4e00-\u9fff-]+/g, "-").replace(/^-+|-+$/g, "") || `deck-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}`;
+          let file = path.join(cwd, stem + ".ppt.html");
+          if (existsSync(file)) file = path.join(cwd, `${stem}-${Date.now()}.ppt.html`);
+          writeFileSync(file, tpl.html);
+          return json({
+            ok: true,
+            path: file,
+            lang: tpl.lang || lang,
+            template: {
+              id: tpl.id, name: tpl.meta.name, nameEn: tpl.meta.nameEn,
+              description: tpl.meta.description, descriptionEn: tpl.meta.descriptionEn,
+              tags: tpl.meta.tags, tagsEn: tpl.meta.tagsEn,
+            },
+            htmlPath: tpl.htmlPath,
+            designPath: tpl.designPath,
+            source: tpl.source,
+          });
+        } catch (e) {
+          const msg = (e as Error)?.message || String(e);
+          return json({ ok: false, error: msg }, /invalid template id/.test(msg) ? 400 : 500);
+        }
       }
 
       // GET /demo -> the bundled sample deck

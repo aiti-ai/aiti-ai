@@ -225,6 +225,55 @@ const CSS = `
 .ppt-dock-body { padding: 8px 12px 10px; display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; overflow: auto; min-height: 0; }
 .ppt-dock-body .ppt-aiinput { flex: 1; }
 .ppt-dock .ppt-narr-head, .ppt-dock .ppt-narr-actions { width: 100%; }
+.ppt-newmask { position: fixed; inset: 0; z-index: 2147483500; background: rgba(15,23,42,.45); display: flex; align-items: center; justify-content: center; padding: 12px; box-sizing: border-box; }
+.ppt-newbox { width: min(1100px, calc(100vw - 24px)); height: min(840px, calc(100vh - 24px)); background: #fff; color: #1a1a1a; border-radius: 14px; box-shadow: 0 24px 80px rgba(0,0,0,.35); display: flex; flex-direction: column; overflow: hidden; font-size: 13px; }
+.ppt-newhead { padding: 13px 18px; border-bottom: 1px solid #e5e7eb; display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.ppt-newhead b { font-size: 15px; }
+.ppt-newhead .ppt-sub { color: #7b8494; }
+.ppt-newhead .ppt-x { margin-left: auto; }
+.ppt-newlang { display: inline-flex; border: 1px solid #d8dde8; border-radius: 7px; overflow: hidden; flex-shrink: 0; }
+.ppt-newlang button { border: none; background: #fff; color: #5b6472; font-size: 11.5px; padding: 4px 9px; cursor: pointer; }
+.ppt-newlang button + button { border-left: 1px solid #d8dde8; }
+.ppt-newlang button.on { background: #245bce; color: #fff; font-weight: 600; }
+.ppt-newbody { flex: 1; min-height: 0; display: flex; }
+.ppt-newleft { flex: 1; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid #e5e7eb; }
+.ppt-newtoolbar { padding: 12px 14px 6px; display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+.ppt-newtoolbar .ppt-lib-input { flex: 1; }
+.ppt-newtags { padding: 0 14px 8px; display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0; max-height: 64px; overflow: auto; }
+.ppt-newtag { border: 1px solid #e0e4ec; background: #fff; color: #5b6472; border-radius: 999px; padding: 3px 10px; font-size: 11px; cursor: pointer; }
+.ppt-newtag:hover { background: #f2f5fb; }
+.ppt-newtag.on { background: #245bce; border-color: #245bce; color: #fff; }
+.ppt-newgrid { flex: 1; min-height: 0; overflow: auto; padding: 10px 14px 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; align-content: start; }
+.ppt-newcard { border: 2px solid transparent; border-radius: 10px; background: #f7f8fa; padding: 6px; cursor: pointer; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.ppt-newcard:hover { background: #eef2f9; border-color: #d6e1f8; }
+.ppt-newcard.on { border-color: #245bce; background: #edf3ff; }
+.ppt-newthumb { width: 100%; aspect-ratio: 16 / 9; border-radius: 7px; overflow: hidden; background: #e9edf4; border: 1px solid #e2e6ee; display: flex; align-items: center; justify-content: center; }
+.ppt-newthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ppt-newthumb.blank { border-style: dashed; flex-direction: column; gap: 4px; color: #5b6472; font-size: 26px; background: #f5f7fb; }
+.ppt-newthumb.blank small { font-size: 11px; }
+.ppt-newname { font-size: 12.5px; font-weight: 700; color: #1a1a1a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ppt-newname span { font-weight: 400; font-size: 10.5px; color: #8a94a8; margin-left: 5px; }
+.ppt-newtagsrow { display: flex; gap: 4px; flex-wrap: wrap; }
+.ppt-newtagchip { font-size: 10px; color: #667085; background: #eef1f6; border-radius: 999px; padding: 1px 6px; }
+.ppt-newerr { grid-column: 1 / -1; color: #b42318; font-size: 12px; padding: 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ppt-newright { width: 340px; flex-shrink: 0; background: #fafbfd; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; overflow: auto; box-sizing: border-box; }
+.ppt-newselected { font-size: 12px; color: #5b6472; background: #fff; border: 1px solid #e0e4ec; border-radius: 8px; padding: 8px 10px; }
+.ppt-newselected b { color: #1a1a1a; }
+.ppt-newfield { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: #5b6472; }
+.ppt-newfield textarea, .ppt-newfield input { width: 100%; box-sizing: border-box; border: 1px solid #d8d8d8; border-radius: 7px; padding: 8px 10px; font: 12.5px/1.55 inherit; color: #1a1a1a; background: #fff; outline: none; }
+.ppt-newfield textarea { min-height: 138px; resize: vertical; }
+.ppt-newfield textarea:focus, .ppt-newfield input:focus { border-color: #245bce; }
+.ppt-newhint { font-size: 11.5px; line-height: 1.55; color: #7b8494; word-break: break-all; }
+.ppt-newmsg { font-size: 12px; line-height: 1.5; color: #b54708; background: #fff7e6; border: 1px solid #f5d9a8; border-radius: 7px; padding: 8px 10px; white-space: pre-wrap; word-break: break-word; }
+.ppt-newactions { margin-top: auto; display: flex; gap: 8px; justify-content: flex-end; padding-top: 8px; }
+.ppt-newbtn { width: 100%; justify-content: center; }
+@media (max-width: 860px) {
+  .ppt-newbody { flex-direction: column; }
+  .ppt-newleft { border-right: none; border-bottom: 1px solid #e5e7eb; }
+  .ppt-newgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ppt-newright { width: auto; max-height: 48%; border-top: none; }
+  .ppt-newbox { height: calc(100vh - 16px); height: calc(100dvh - 16px); }
+}
 .ppt-fixmask { position: fixed; inset: 0; z-index: 2147483500; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
 .ppt-fixbox { width: min(580px, calc(100vw - 24px)); background: #fff; color: #1a1a1a; border-radius: 12px; box-shadow: 0 16px 64px rgba(0,0,0,.3); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
 .ppt-fixhead { display: flex; align-items: center; gap: 8px; }
@@ -372,6 +421,98 @@ const SAMPLE = `<!DOCTYPE html>
 </body></html>`;
 
 type Status = { skill: { dir: string; source: string } | null; versions: Record<string, string> | null };
+type TemplateMeta = { id: string; name: string; nameEn?: string; description?: string; descriptionEn?: string; tags?: string[]; tagsEn?: string[]; scheme?: string; palette?: Record<string, string>; slideCount?: number; layouts?: string[]; source?: { repo?: string; license?: string } };
+
+const BLANK_DECK_HTML = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Noto Sans CJK SC", "Microsoft YaHei", Arial, sans-serif; }
+  .slide { width: 1920px; height: 1080px; position: relative; overflow: hidden; background: #ffffff; color: #1a1a2e; padding: 140px 120px; }
+  .kicker { font-size: 28px; letter-spacing: 3px; color: #2563eb; margin-bottom: 36px; font-weight: 600; }
+  h1 { font-size: 108px; line-height: 1.12; margin-bottom: 36px; }
+  p { font-size: 40px; line-height: 1.5; color: #64748b; max-width: 1400px; }
+</style>
+</head>
+<body>
+  <section class="slide" data-layout="cover" data-pptx-notes="封面：替换标题、副标题与演讲者信息">
+    <div class="kicker">NEW PRESENTATION</div>
+    <h1>在此输入演示标题</h1>
+    <p>用一句话说明主题、受众与核心价值</p>
+  </section>
+</body>
+</html>`;
+const BLANK_DECK_HTML_EN = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Noto Sans CJK SC", "Microsoft YaHei", Arial, sans-serif; }
+  .slide { width: 1920px; height: 1080px; position: relative; overflow: hidden; background: #ffffff; color: #1a1a2e; padding: 140px 120px; }
+  .kicker { font-size: 28px; letter-spacing: 3px; color: #2563eb; margin-bottom: 36px; font-weight: 600; }
+  h1 { font-size: 108px; line-height: 1.12; margin-bottom: 36px; }
+  p { font-size: 40px; line-height: 1.5; color: #64748b; max-width: 1400px; }
+</style>
+</head>
+<body>
+  <section class="slide" data-layout="cover" data-pptx-notes="Cover: replace title, subtitle and presenter details">
+    <div class="kicker">NEW PRESENTATION</div>
+    <h1>Enter presentation title</h1>
+    <p>One sentence on the topic, audience and core value</p>
+  </section>
+</body>
+</html>`;
+
+const NEW_DLG = {
+  zh: {
+    title: "新建演示", sub: "选择模板 → 可选输入 AI 指令 → 创建", refresh: "刷新模板",
+    searchPh: "搜索模板：商务 / 深色 / 学术 / 国风…", all: "全部", blank: "不使用模板", blankShort: "空白",
+    loading: "模板目录加载中…", loadErr: "模板目录加载失败：", retry: "重试", noMatch: "没有匹配的模板",
+    selected: "已选模板：", noneSelected: "未选择模板",
+    promptLabel: "AI 指令（可留空）", promptPh: "主题、受众、页数、语气、必须包含的章节…\n留空则只按模板创建占位演示",
+    nameLabel: "演示名称（可留空）", namePh: "例如：季度复盘", ws: "工作区：", wsNone: "（未选择）",
+    hintPrompt: "创建后生成项目文件，并把模板与 skill 一起发给 AI 生成内容。",
+    hintTemplate: "创建后直接生成可编辑的模板副本。",
+    hintNone: "请选择模板，或填写 AI 指令从空白创建。",
+    cancel: "取消", creating: "创建中…", createAI: "创建并交给 AI", createTpl: "用模板创建",
+    noWs: "请先选择或添加工作区", needInput: "请选择模板，或输入 AI 指令",
+    createdAI: "已创建并交给 AI：", createdTpl: "已创建：",
+    noChat: "项目已创建并打开，但当前没有可用聊天会话，AI 指令未发送；请打开会话后使用「AI 调整」继续。",
+    createErr: "创建失败：", close: "关闭", refreshTitle: "刷新模板目录", langLabel: "模板语言",
+  },
+  en: {
+    title: "New deck", sub: "Pick a template → optionally add an AI instruction → create", refresh: "Refresh templates",
+    searchPh: "Search templates: business / dark / academic / ink…", all: "All", blank: "No template", blankShort: "Blank",
+    loading: "Loading template catalog…", loadErr: "Failed to load template catalog: ", retry: "Retry", noMatch: "No matching templates",
+    selected: "Selected template: ", noneSelected: "No template selected",
+    promptLabel: "AI instruction (optional)", promptPh: "Topic, audience, slide count, tone, must-have sections…\nLeave empty to create a template-only deck",
+    nameLabel: "Deck name (optional)", namePh: "e.g. Quarterly review", ws: "Workspace: ", wsNone: "(none)",
+    hintPrompt: "Creates the project file and sends the template, design guide and skill rules to AI.",
+    hintTemplate: "Creates an editable copy of the template right away.",
+    hintNone: "Pick a template, or enter an AI instruction to start from a blank deck.",
+    cancel: "Cancel", creating: "Creating…", createAI: "Create & send to AI", createTpl: "Create from template",
+    noWs: "Select or add a workspace first", needInput: "Pick a template or enter an AI instruction",
+    createdAI: "Created and sent to AI: ", createdTpl: "Created: ",
+    noChat: "The project was created and opened, but no chat session is available, so the AI instruction was not sent. Open a session and use \"AI adjust\" to continue.",
+    createErr: "Create failed: ", close: "Close", refreshTitle: "Refresh template catalog", langLabel: "Template language",
+  },
+};
+
+function readNewLang(): "zh" | "en" {
+  try {
+    const saved = localStorage.getItem("aiti-ppt:new-lang");
+    if (saved === "zh" || saved === "en") return saved;
+  } catch { /* storage unavailable */ }
+  try {
+    const nav = typeof navigator !== "undefined" ? String(navigator.language || "").toLowerCase() : "";
+    if (nav && !nav.startsWith("zh")) return "en";
+  } catch { /* navigator unavailable */ }
+  return "zh";
+}
+
 type ExportResult = { id: string; name: string; size: number; summary: { slides?: number; textRuns?: number; pictures?: number; tables?: number; mediaBytes?: number; durationMs?: number; mode?: string } | null };
 type DeckManifestLite = { path: string; bytes: number; mtimeMs: number; slideCount: number; notes?: string[]; textBriefs?: string[]; narration?: any };
 type LazyPage = { html: string; notes?: string; assets?: Array<{ hash: string }> };
@@ -581,6 +722,16 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const [caps, setCaps] = useState<any>(null);
   const [wsAdding, setWsAdding] = useState(false);
   const [wsPath, setWsPath] = useState("");
+  const [newOpen, setNewOpen] = useState(false);
+  const [tplCatalog, setTplCatalog] = useState<{ loading: boolean; error: string; templates: TemplateMeta[]; source?: string }>({ loading: false, error: "", templates: [] });
+  const [newTplId, setNewTplId] = useState("");
+  const [newPrompt, setNewPrompt] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newBusy, setNewBusy] = useState(false);
+  const [newMsg, setNewMsg] = useState("");
+  const [tplQuery, setTplQuery] = useState("");
+  const [tplTag, setTplTag] = useState("");
+  const [newLang, setNewLang] = useState<"zh" | "en">(readNewLang);
   const [libBusy, setLibBusy] = useState(false);
   const [libMsg, setLibMsg] = useState("");
   const [batchMsg, setBatchMsg] = useState("");
@@ -1462,6 +1613,129 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     return true;
   }), [decks, libSearch, libFilter]);
 
+  const newEn = newLang === "en";
+  const tx = NEW_DLG[newLang];
+  const tplName = (t: TemplateMeta) => newEn ? (t.nameEn || t.name) : t.name;
+  const tplSubName = (t: TemplateMeta) => newEn ? t.name : (t.nameEn || t.id);
+  const tplDesc = (t: TemplateMeta) => newEn ? (t.descriptionEn || t.description || "") : (t.description || "");
+  const tplTags = (t: TemplateMeta) => newEn ? (t.tagsEn || t.tags || []) : (t.tags || []);
+  function changeNewLang(lang: "zh" | "en") {
+    setNewLang(lang);
+    setTplTag("");
+    try { localStorage.setItem("aiti-ppt:new-lang", lang); } catch { /* storage unavailable */ }
+  }
+  const templateTags = useMemo(() => {
+    const s = new Set<string>();
+    for (const t of tplCatalog.templates) for (const tag of (newEn ? (t.tagsEn || t.tags || []) : (t.tags || []))) s.add(tag);
+    return Array.from(s);
+  }, [tplCatalog.templates, newEn]);
+  const filteredTemplates = useMemo(() => {
+    const q = tplQuery.trim().toLowerCase();
+    const tag = tplTag;
+    return tplCatalog.templates.filter((t) => {
+      const tags = newEn ? (t.tagsEn || t.tags || []) : (t.tags || []);
+      if (tag && !tags.includes(tag)) return false;
+      if (!q) return true;
+      return [t.id, t.name, t.nameEn || "", t.description || "", t.descriptionEn || "", ...(t.tags || []), ...(t.tagsEn || [])].join(" ").toLowerCase().includes(q);
+    });
+  }, [tplCatalog.templates, tplQuery, tplTag, newEn]);
+
+  async function loadTemplates(refresh = false) {
+    setTplCatalog((prev) => ({ ...prev, loading: true, error: "" }));
+    try {
+      const r = await fetch(apiUrl(API + "/templates" + (refresh ? "?refresh=1" : "")));
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      setTplCatalog({ loading: false, error: "", templates: Array.isArray(d.templates) ? d.templates : [], source: d.source });
+    } catch (e) {
+      setTplCatalog((prev) => ({ ...prev, loading: false, error: (e as Error)?.message || String(e) }));
+    }
+  }
+
+  function openNewDialog() {
+    setNewOpen(true);
+    setNewMsg("");
+    if (!tplCatalog.templates.length && !tplCatalog.loading) void loadTemplates(false);
+  }
+
+  function pptSkillRefs(): string {
+    const skill = status?.skill?.dir || "";
+    if (skill) return `@${skill}/SKILL.md @${skill}/references/conversion-whitelist.md`;
+    return newEn
+      ? "skills/ppt-deck/SKILL.md (conversion whitelist: references/conversion-whitelist.md)"
+      : "skills/ppt-deck/SKILL.md（转换白名单见 references/conversion-whitelist.md）";
+  }
+
+  async function createNewDeck() {
+    const dir = wsDir || cwd;
+    const prompt = newPrompt.trim();
+    const name = newName.trim();
+    const lang = newLang;
+    const t = NEW_DLG[lang];
+    const en = lang === "en";
+    if (!dir) { setNewMsg(t.noWs); return; }
+    if (!newTplId && !prompt) { setNewMsg(t.needInput); return; }
+    setNewBusy(true);
+    setNewMsg("");
+    try {
+      let targetPath = "";
+      let tplInfo: any = null;
+      if (newTplId) {
+        const r = await fetch(apiUrl(API + "/templates/create"), {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ templateId: newTplId, cwd: dir, name: name || undefined, lang }),
+        });
+        const d = await r.json().catch(() => null);
+        if (!d || !d.ok) throw new Error((d && d.error) || `create failed (HTTP ${r.status})`);
+        targetPath = String(d.path);
+        tplInfo = d;
+      } else {
+        const r = await fetch(apiUrl(API + "/deck"), {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ html: en ? BLANK_DECK_HTML_EN : BLANK_DECK_HTML, cwd: dir, name: name || undefined }),
+        });
+        const d = await r.json().catch(() => null);
+        if (!d || !d.ok) throw new Error((d && d.error) || `create failed (HTTP ${r.status})`);
+        targetPath = String(d.path);
+      }
+      await loadDeck(targetPath);
+      try { await refreshLibrary(); } catch { /* library refresh is best effort */ }
+      if (prompt) {
+        let message: string;
+        if (en) {
+          const tplLabel = tplInfo ? (tplInfo.template?.nameEn || tplInfo.template?.name || newTplId) : "";
+          const modeLine = tplInfo ? `from template "${tplLabel}"` : "from a blank deck";
+          const templateRefs = tplInfo
+            ? `Template source (read-only reference, do not edit): @${tplInfo.htmlPath}\nTemplate design guide (must follow): @${tplInfo.designPath}\n`
+            : "";
+          message = `[aiti-ppt] New deck (${modeLine})\nProject file (edit and save in place): @${targetPath}\n${templateRefs}Toolkit rules: ${pptSkillRefs()}\nUser request: ${prompt}\n\nGenerate the complete presentation: ${tplInfo ? "keep the template's palette, type hierarchy and layout language, replace placeholder copy and add or remove slides as needed; " : "follow the ppt-deck contract for a 16:9 HTML deck; "}one idea per slide, and run validate/preview when useful. Edit only the project file and reply done when finished.`;
+        } else {
+          const modeLine = tplInfo ? `基于模板「${tplInfo.template?.name || tplInfo.name || newTplId}」创建` : "从空白创建";
+          const templateRefs = tplInfo
+            ? `模板源文件（只读参考，不要改）：@${tplInfo.htmlPath}\n模板设计规范（必须遵守）：@${tplInfo.designPath}\n`
+            : "";
+          message = `[aiti-ppt] 新建演示（${modeLine}）\n项目文件（请直接编辑并保存）：@${targetPath}\n${templateRefs}工具链规范：${pptSkillRefs()}\n用户要求：${prompt}\n\n请生成完整演示：${tplInfo ? "保持模板的配色、字体层级与版式语言，替换占位内容并按需要增减页面；" : "按 ppt-deck 规范编写 16:9 HTML 演示；"}每页一个重点，完成后可运行 validate/preview 自检。只编辑项目文件，完成后回复 done。`;
+        }
+        const sent = sendChatMessage(message, "followUp");
+        if (!sent) {
+          setNewMsg(t.noChat);
+          setNewBusy(false);
+          return;
+        }
+        setBatchMsg(t.createdAI + targetPath);
+      } else {
+        setBatchMsg(t.createdTpl + targetPath);
+      }
+      setNewOpen(false);
+      setNewPrompt("");
+      setNewName("");
+    } catch (e) {
+      setNewMsg(t.createErr + ((e as Error)?.message || e));
+    } finally {
+      setNewBusy(false);
+    }
+  }
+
   /** Create a visible *.ppt.html in the workspace from raw HTML and open it. */
   async function createDeckFromHtml(content: string, name?: string) {
     const dir = wsDir || cwd;
@@ -2288,6 +2562,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
             <aside className="ppt-lib">
               <div className="ppt-lib-top">
                 <input className="ppt-lib-input" placeholder="搜索演示…" value={libSearch} onChange={(e: any) => setLibSearch((e.target as HTMLInputElement).value)} />
+                <button className="ppt-btn primary ppt-newbtn" onClick={openNewDialog}>＋ 新建演示</button>
                 <div className="ppt-lib-row">
                   <select className="ppt-sel" value={wsDir} onChange={(e: any) => setWsDir((e.target as HTMLSelectElement).value)} title={wsDir}>
                     {workspaces.map((d) => <option key={d} value={d}>{d.split("/").filter(Boolean).pop() || d}</option>)}
@@ -2349,6 +2624,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
           <div className="ppt-work">
 
         <div className="ppt-bar">
+          <button className="ppt-btn primary" onClick={openNewDialog}>＋ 新建</button>
           <label className="ppt-btn">
             {importing ? "导入中…" : "导入 PPTX"}
             <input type="file" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" style={{ display: "none" }}
@@ -2379,7 +2655,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
             <option value="image">高保真图片版（截图）</option>
           </select>
           <label className="ppt-btn">
-            套用模板
+            PPTX 母版
             <input type="file" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" style={{ display: "none" }}
               onChange={async (e: any) => {
                 const f = (e.target as HTMLInputElement).files?.[0];
@@ -2389,7 +2665,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
               }} />
           </label>
           {template ? (
-            <span className="ppt-chip">模板 <b>{template.name}</b><button title="移除模板" onClick={() => setTemplate(null)}>✕</button></span>
+            <span className="ppt-chip">母版 <b>{template.name}</b><button title="移除母版" onClick={() => setTemplate(null)}>✕</button></span>
           ) : null}
           <button className="ppt-btn primary" disabled={exporting || (!lazy && !html.trim())} onClick={exportDeck}>
             {exporting ? <><span className="ppt-spin" /> 导出中…</> : "导出 PPTX"}
@@ -2543,6 +2819,82 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         </div>
       </div>
     </div>
+
+    {newOpen ? (
+      <div className="ppt-newmask" onClick={() => { if (!newBusy) setNewOpen(false); }}>
+        <div className="ppt-newbox" onClick={(e: any) => e.stopPropagation()}>
+          <div className="ppt-newhead">
+            <b>{tx.title}</b>
+            <span className="ppt-sub">{tx.sub}</span>
+            <div className="ppt-newlang" role="group" aria-label={tx.langLabel}>
+              <button className={newLang === "zh" ? "on" : ""} onClick={() => changeNewLang("zh")}>中文</button>
+              <button className={newLang === "en" ? "on" : ""} onClick={() => changeNewLang("en")}>English</button>
+            </div>
+            <button className="ppt-btn" disabled={tplCatalog.loading} title={tx.refreshTitle} onClick={() => loadTemplates(true)}>{tx.refresh}</button>
+            <button className="ppt-x" aria-label={tx.close} title={tx.close} disabled={newBusy} onClick={() => setNewOpen(false)}>✕</button>
+          </div>
+          <div className="ppt-newbody">
+            <div className="ppt-newleft">
+              <div className="ppt-newtoolbar">
+                <input className="ppt-lib-input" placeholder={tx.searchPh} value={tplQuery} onChange={(e: any) => setTplQuery((e.target as HTMLInputElement).value)} />
+              </div>
+              <div className="ppt-newtags">
+                <button className={"ppt-newtag" + (!tplTag ? " on" : "")} onClick={() => setTplTag("")}>{tx.all}</button>
+                {templateTags.slice(0, 18).map((tag) => (
+                  <button key={tag} className={"ppt-newtag" + (tplTag === tag ? " on" : "")} onClick={() => setTplTag(tplTag === tag ? "" : tag)}>{tag}</button>
+                ))}
+              </div>
+              <div className="ppt-newgrid">
+                <div className={"ppt-newcard" + (!newTplId ? " on" : "")} onClick={() => setNewTplId("")}>
+                  <div className="ppt-newthumb blank"><span>＋</span><small>{tx.blankShort}</small></div>
+                  <div className="ppt-newname">{tx.blank}</div>
+                  <div className="ppt-newtagsrow"><span className="ppt-newtagchip">{tx.blankShort}</span></div>
+                </div>
+                {tplCatalog.loading ? <div className="ppt-muted" style={{ padding: 12 }}>{tx.loading}</div> : null}
+                {tplCatalog.error ? (
+                  <div className="ppt-newerr">
+                    {tx.loadErr}{tplCatalog.error}
+                    <button className="ppt-btn" onClick={() => loadTemplates(true)}>{tx.retry}</button>
+                  </div>
+                ) : null}
+                {filteredTemplates.map((t) => (
+                  <div key={t.id} className={"ppt-newcard" + (newTplId === t.id ? " on" : "")} title={tplDesc(t) || tplName(t)} onClick={() => setNewTplId(t.id)}>
+                    <div className="ppt-newthumb"><img loading="lazy" src={apiUrl(API + "/templates/" + t.id + "/preview" + (newEn ? "?lang=en" : ""))} alt={tplName(t)} /></div>
+                    <div className="ppt-newname">{tplName(t)}<span>{tplSubName(t)}</span></div>
+                    <div className="ppt-newtagsrow">{tplTags(t).slice(0, 3).map((tag) => <span key={tag} className="ppt-newtagchip">{tag}</span>)}</div>
+                  </div>
+                ))}
+                {!tplCatalog.loading && !tplCatalog.error && !filteredTemplates.length ? <div className="ppt-muted" style={{ padding: 12 }}>{tx.noMatch}</div> : null}
+              </div>
+            </div>
+            <div className="ppt-newright">
+              <div className="ppt-newselected">
+                {newTplId ? <>{tx.selected}<b>{(() => { const t = tplCatalog.templates.find((x) => x.id === newTplId); return t ? tplName(t) : newTplId; })()}</b></> : <><b>{tx.blankShort}</b> · {tx.noneSelected}</>}
+              </div>
+              <label className="ppt-newfield">
+                <span>{tx.promptLabel}</span>
+                <textarea value={newPrompt} onChange={(e: any) => setNewPrompt((e.target as HTMLTextAreaElement).value)} placeholder={tx.promptPh} />
+              </label>
+              <label className="ppt-newfield">
+                <span>{tx.nameLabel}</span>
+                <input className="ppt-lib-input" value={newName} onChange={(e: any) => setNewName((e.target as HTMLInputElement).value)} placeholder={tx.namePh} />
+              </label>
+              <div className="ppt-newhint">
+                {tx.ws}{wsDir || cwd || tx.wsNone}<br />
+                {newPrompt.trim() ? tx.hintPrompt : newTplId ? tx.hintTemplate : tx.hintNone}
+              </div>
+              {newMsg ? <div className="ppt-newmsg">{newMsg}</div> : null}
+              <div className="ppt-newactions">
+                <button className="ppt-btn" disabled={newBusy} onClick={() => setNewOpen(false)}>{tx.cancel}</button>
+                <button className="ppt-btn primary" disabled={newBusy || (!newTplId && !newPrompt.trim())} onClick={createNewDeck}>
+                  {newBusy ? tx.creating : newPrompt.trim() ? tx.createAI : tx.createTpl}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    ) : null}
 
     {fixDialog ? (
       <div className="ppt-fixmask" onClick={() => setFixDialog(null)}>

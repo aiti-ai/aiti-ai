@@ -47,6 +47,21 @@ clear, produce the complete HTML.
 10. Avoid `position: fixed/sticky`, `backdrop-filter`, `clip-path`,
     `mix-blend-mode`, `conic-gradient`, inset shadows.
 
+## Creating from a template
+
+When the user picks a template (or template + AI instruction), the hand-off
+message provides the project file, the template source `template.ppt.html`, its
+`design.md`, and the `ppt-deck` `SKILL.md` / `references/conversion-whitelist.md`
+paths:
+
+1. Read the matching `design.md` / `design.en.md` and `template.ppt.html` /
+   `template.en.ppt.html` first; reuse the palette, type roles, card style and layout language.
+2. Edit the project `.ppt.html` in place instead of inventing a new style; to add
+   pages, duplicate existing `.slide` blocks and keep the `data-layout` semantics.
+3. Replace only placeholder copy, data and slide structure; keep fixed 1920x1080
+   px and the conversion whitelist, without external images/fonts/scripts.
+4. Run `validate.mjs` and `preview.mjs` when possible, save the file and reply done.
+
 ## Deliverable
 
 Output the complete HTML in one code block, then one or two sentences on slide

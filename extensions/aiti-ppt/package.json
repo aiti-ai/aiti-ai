@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-ppt",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -60,7 +60,7 @@
   ],
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.53",
-    "@aiti-ai/ppt-deck": "^0.1.0"
+    "@aiti-ai/ppt-deck": "^0.1.5"
   },
   "devDependencies": {
     "vite": "^6.4.3"
