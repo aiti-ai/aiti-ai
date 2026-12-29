@@ -148,6 +148,39 @@ and reports `hiddenSlides`.
 media size / duration`) and exits non-zero when the output is empty or has no editable
 text. Dimensions are inches: `--width 10 --height 5.625` = 16:9.
 
+## Templates (pre-converted, on demand)
+
+A curated open-source template catalog lives under `https://aiti.pw/ppt-templates/`
+(catalog: `index.json`; per template: `template.ppt.html`, `design.md`,
+`meta.json`, `preview.png`, `LICENSE.txt`). Templates are already converted to
+the 1920x1080 fixed-px, conversion-friendly layout contract above.
+
+```bash
+# list templates (cached catalog; local directory override supported)
+node scripts/templates.mjs list --lang zh   # or --lang en
+
+# fetch one template + its design guide into the current workspace
+node scripts/templates.mjs get blue-professional --lang en --out deck.ppt.html --design-out design.md
+node scripts/templates.mjs get blue-professional --json
+```
+
+Each template ships Chinese (`template.ppt.html` / `design.md`) and English
+(`template.en.ppt.html` / `design.en.md`) variants; `--lang en` selects the
+English files. Environment overrides: `AITI_PPT_TEMPLATES_DIR` (local catalog directory),
+`AITI_PPT_TEMPLATES_BASE` (remote base URL), `AITI_PPT_TEMPLATES_CACHE`
+(cache directory).
+
+When the user picks a template:
+
+1. Read the matching design guide and template (`design.md` / `template.ppt.html`, or the English pair) before writing any slide.
+2. Keep the template's palette, typography roles, radii, card style and layout
+   language; replace placeholder text with the user's real content.
+3. Reuse `data-layout` recipes (`cover`, `agenda`, `section`, `bullets`,
+   `cards`, `compare`, `metrics`, `table`, `timeline`, `closing`); duplicate
+   ".slide" blocks when the deck needs more pages and drop unused ones.
+4. Do not introduce colors/fonts/decorations outside `design.md`; keep every
+   `.slide` at 1920x1080 fixed px and run `validate.mjs` + `preview.mjs`.
+
 ## Choosing the mode
 
 | Need | Mode |

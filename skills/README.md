@@ -17,7 +17,7 @@ Repository page: <https://skills.sh/aiti-ai/aiti-ai> · requires Node.js 22.20+ 
 
 | Skill | Source | What it does |
 |---|---|---|
-| [`ppt-deck`](./ppt-deck) | `skills/ppt-deck` | HTML slide deck → editable or image PPTX, PPTX → HTML import, narration, MP4, static publishing |
+| [`ppt-deck`](./ppt-deck) | `skills/ppt-deck` | HTML slide deck → editable or image PPTX, PPTX → HTML import, open-source template catalog, narration, MP4, static publishing |
 | [`chinese-tts-spoken-text`](./chinese-tts-spoken-text) | `skills/chinese-tts-spoken-text` | TTS-friendly spoken rewrite of Chinese copy (polyphone disambiguation) |
 | [`video-authoring`](../extensions/aiti-video-studio/skills/video-authoring) | `extensions/aiti-video-studio/skills` | Author `scene.json` demo scripts and record deterministic demo videos |
 | [`extension-ui`](../extensions/aiti-video-studio/skills/extension-ui) | `extensions/aiti-video-studio/skills` | Operate the Video Studio panel in the browser |
@@ -36,6 +36,8 @@ Author a 16:9 presentation deck as **plain HTML/CSS** (one `<section class="slid
   pixel-perfect visuals.
 - **Round trip**: `import.mjs` turns an existing `.pptx` back into editable HTML; hidden slides
   and slide backgrounds survive.
+- **Templates**: pre-converted open-source layout kits (`templates.mjs list` / `get <id> --out ...`)
+  served on demand from `https://aiti.pw/ppt-templates/` with local cache and design guides.
 - **Extras**: structural lint (`validate.mjs`), PNG previews (`preview.mjs`), embedded per-slide
   narration (`[[pause 1.5]]`, duration, audio, ASR subtitles), MP4 export through Video Studio,
   static-site publishing (local / GitHub Pages adapters).

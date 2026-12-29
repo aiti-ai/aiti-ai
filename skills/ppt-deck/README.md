@@ -58,6 +58,10 @@ node scripts/export.mjs deck.html --image -o deck-image.pptx
 # apply an existing PowerPoint template (editable mode)
 node scripts/export.mjs deck.html -o deck.pptx --template corp.pptx --base-layout "Title Slide"
 
+# browse / fetch the pre-converted open-source template catalog
+node scripts/templates.mjs list
+node scripts/templates.mjs get blue-professional --lang en --out deck.ppt.html --design-out design.md
+
 # full self test on demo/slides.html
 node scripts/smoke.mjs
 
@@ -88,6 +92,7 @@ SKILL.md                        AI authoring guide
 references/conversion-whitelist.md   supported / degraded / blocked CSS & elements
 references/design-guide.md      type scale, color roles, slide recipes
 scripts/lib.mjs                 shared helpers
+scripts/templates.mjs           template catalog list/get (remote + cache, local dir override)
 scripts/validate.mjs            structural lint
 scripts/preview.mjs             PNG previews
 scripts/import.mjs              PPTX -> HTML via @jvmr/pptx-to-html (+ jsdom in Node)

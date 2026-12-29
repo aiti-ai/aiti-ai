@@ -17,7 +17,7 @@ npx skills add aiti-ai/aiti-ai --skill ppt-deck -a claude-code
 
 | Skill | 位置 / Source | 用途 / What it does |
 |---|---|---|
-| [`ppt-deck`](./ppt-deck) | `skills/ppt-deck` | HTML 演示 → 可编辑 / 图片版 PPTX、PPTX 回导入 HTML、旁白、MP4、静态发布 |
+| [`ppt-deck`](./ppt-deck) | `skills/ppt-deck` | HTML 演示 → 可编辑 / 图片版 PPTX、PPTX 回导入 HTML、开源模板库、旁白、MP4、静态发布 |
 | [`chinese-tts-spoken-text`](./chinese-tts-spoken-text) | `skills/chinese-tts-spoken-text` | 中文文案转 TTS 口播文本（多音字消歧） |
 | [`video-authoring`](../extensions/aiti-video-studio/skills/video-authoring) | `extensions/aiti-video-studio/skills` | 编写 `scene.json` 演示脚本并录制确定性演示视频 |
 | [`extension-ui`](../extensions/aiti-video-studio/skills/extension-ui) | `extensions/aiti-video-studio/skills` | 在浏览器中操作 Video Studio 面板 |
