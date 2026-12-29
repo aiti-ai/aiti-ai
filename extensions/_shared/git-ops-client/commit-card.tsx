@@ -76,6 +76,21 @@ export function CommitCard(p: CommitCardProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  // Capture the opener during render (before the host focus observer moves focus):
+  // closing the card returns focus to the row/button that opened it.
+  const openerRef = useRef<HTMLElement | null>(
+    typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null,
+  );
+  useEffect(() => {
+    try { cardRef.current?.focus({ preventScroll: true }); } catch { /* stub env */ }
+    return () => {
+      const opener = openerRef.current;
+      if (opener && opener.isConnected && typeof opener.focus === "function") {
+        try { opener.focus({ preventScroll: true }); } catch { /* ignore */ }
+      }
+    };
+  }, []);
 
   const commitRef = () => String(info?.sha || p.sha || "");
   const absFile = (rel: string) => trimTrailingSlashes(String(p.repoDir || "")) + "/" + rel;
@@ -190,13 +205,37 @@ export function CommitCard(p: CommitCardProps) {
   } as const);
 
   return (
-    <div style={{ position: "absolute" as const, inset: 0, background: "var(--bg)", display: "flex", flexDirection: "column" }}>
+    <div
+      ref={cardRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("commitView")}
+      data-modal-dialog="1"
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        const native = e.nativeEvent;
+        if (native?.isComposing || native?.keyCode === 229) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (diff) { setDiff(null); return; }
+        if (tagInput) { setTagInput(false); return; }
+        p.onClose();
+      }}
+      style={{ position: "absolute" as const, inset: 0, background: "var(--bg)", display: "flex", flexDirection: "column" }}
+    >
       {/* Head: back + sha/subject + meta + action row */}
       <div style={{ padding: "8px 12px 8px", borderBottom: "1px solid var(--border)", flexShrink: 0, display: "flex", flexDirection: "column", gap: 6 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <button type="button" title={p.backTitle || t("commitBack")} onClick={p.onClose} style={iconBtn()}>←</button>
-          <span style={{ fontFamily: "var(--font-mono)", fontSize: 11.5, color: "var(--accent)", cursor: "pointer", flexShrink: 0 }}
-            title={t("commitCopySha")} onClick={() => void copyText(commitRef(), t("commitCopySha"))}>
+          <span role="button" tabIndex={0}
+            style={{ fontFamily: "var(--font-mono)", fontSize: 11.5, color: "var(--accent)", cursor: "pointer", flexShrink: 0 }}
+            title={t("commitCopySha")} onClick={() => void copyText(commitRef(), t("commitCopySha"))}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              e.preventDefault();
+              void copyText(commitRef(), t("commitCopySha"));
+            }}>
             {commitRef().slice(0, 9)}
           </span>
           <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, fontSize: 11.5, color: "var(--text)" }}
@@ -301,7 +340,14 @@ export function CommitCard(p: CommitCardProps) {
             ) : null}
           </div>
           {(info?.files ?? []).map((f: any) => (
-            <div key={f.path} className="gitops-row" onClick={() => void showCommitDiff(f.path, f.oldPath)} title={t("commitFileDiffTitle")}
+            <div key={f.path} className="gitops-row" role="button" tabIndex={0}
+              aria-label={f.oldPath ? `${f.path} ← ${f.oldPath}` : f.path}
+              onClick={() => void showCommitDiff(f.path, f.oldPath)} title={t("commitFileDiffTitle")}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" && e.key !== " ") return;
+                e.preventDefault();
+                void showCommitDiff(f.path, f.oldPath);
+              }}
               style={{ display: "flex", alignItems: "center", gap: 7, padding: "3.5px 12px", fontSize: 11, cursor: "pointer" }}>
               <span style={{ width: 12, flexShrink: 0, fontFamily: "var(--font-mono)", color: f.status === "A" ? "var(--ok, var(--accent))" : f.status === "D" ? "var(--danger, var(--text-muted))" : "var(--text-dim)" }}>{f.status}</span>
               <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, fontFamily: "var(--font-mono)", color: "var(--text)" }} title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}>
