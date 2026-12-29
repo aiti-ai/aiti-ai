@@ -149,6 +149,7 @@ html.dark .ppt-pubbox { color-scheme: dark; }
   background: var(--bg, #fff); color: var(--text, #1a1a1a); font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .ppt-pvhead { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--border, #e0e0e0); flex-shrink: 0; }
 .ppt-pvhead .ppt-btn { padding: 2px 9px; }
+.ppt-pvhead .ppt-sel { padding: 2px 6px; font-size: 11.5px; max-width: 136px; }
 .ppt-pvhead .ppt-count { font-size: 11.5px; color: var(--text-muted, #666); }
 .ppt-framewrap { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; justify-content: center; align-items: flex-start; }
 .ppt-frame { display: block; max-width: 100%; flex-shrink: 0; border: 1px solid var(--border, #e0e0e0); border-radius: 8px; background: var(--bg, #fff); }
@@ -165,18 +166,20 @@ html.dark .ppt-pubbox { color-scheme: dark; }
 .ppt-pubres { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .ppt-spin { display: inline-block; width: 11px; height: 11px; border: 2px solid color-mix(in srgb, currentColor 35%, transparent); border-top-color: currentColor; border-radius: 50%; animation: ppt-spin .8s linear infinite; }
 @keyframes ppt-spin { to { transform: rotate(360deg); } }
-.ppt-present { position: fixed; inset: 0; z-index: 2147483600; background: #0b0d12; color: #e5e7eb; display: flex; flex-direction: column; }
+.ppt-present { position: fixed; inset: 0; z-index: 2147483600; background: var(--ppt-p-bg, #0b0d12); color: var(--ppt-p-fg, #e5e7eb); display: flex; flex-direction: column; }
 .ppt-present:fullscreen { width: 100vw; height: 100vh; }
 .ppt-present:-webkit-full-screen { width: 100vw; height: 100vh; }
 .ppt-present:focus { outline: none; }
-.ppt-present-top { height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: #11141b; border-bottom: 1px solid #232a36; flex-shrink: 0; }
-.ppt-present-count { font-size: 12px; color: #9aa4b2; font-variant-numeric: tabular-nums; }
-.ppt-present-hint { font-size: 11.5px; color: #68717f; }
+.ppt-present-top { height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--ppt-p-panel, #11141b); border-bottom: 1px solid var(--ppt-p-border, #232a36); flex-shrink: 0; }
+.ppt-present-count { font-size: 12px; color: var(--ppt-p-muted, #9aa4b2); font-variant-numeric: tabular-nums; }
+.ppt-present-hint { font-size: 11.5px; color: var(--ppt-p-muted, #68717f); }
 .ppt-present-hint-touch { display: none; }
 .ppt-present-lbl-short { display: none; }
-.ppt-present-actions { margin-left: auto; display: flex; gap: 8px; }
-.ppt-present-actions .ppt-btn { background: #1a202b; color: #e5e7eb; border-color: #2c3543; }
-.ppt-present-actions .ppt-btn:hover { background: #232c3a; }
+.ppt-present-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.ppt-present-actions .ppt-btn { background: var(--ppt-p-panel, #1a202b); color: var(--ppt-p-fg, #e5e7eb); border-color: var(--ppt-p-border, #2c3543); }
+.ppt-present-actions .ppt-btn:hover { background: var(--ppt-p-border, #232c3a); }
+.ppt-present-actions .ppt-btn.on { color: var(--ppt-p-accent, #4f8cff); border-color: var(--ppt-p-accent, #4f8cff); }
+.ppt-present-actions .ppt-sel { background: var(--ppt-p-panel, #1a202b); color: var(--ppt-p-fg, #e5e7eb); border-color: var(--ppt-p-border, #2c3543); max-width: 150px; }
 .ppt-present-actions .ppt-btn.exit { background: #3a1b22; border-color: #7f2a39; color: #fecdd3; }
 .ppt-present-actions .ppt-btn.exit:hover { background: #4c2029; }
 /* Hide chrome without removing it from flex layout: the slide stage must keep
@@ -198,7 +201,7 @@ html.dark .ppt-pubbox { color-scheme: dark; }
   .ppt-present-actions { flex-wrap: wrap; }
   .ppt-present-actions .ppt-btn { padding: 6px 10px; }
 }
-.ppt-present-stage iframe { display: block; width: 100%; height: 100%; border: none; background: #0b0d12; }
+.ppt-present-stage iframe { display: block; width: 100%; height: 100%; border: none; background: var(--ppt-p-bg, #0b0d12); }
 .ppt-subtitle { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: 86%; padding: 8px 18px; border-radius: 8px;
   background: rgba(0,0,0,.72); color: #fff; font-size: clamp(16px, 2.4vmin, 28px); line-height: 1.5; text-align: center;
   white-space: pre-wrap; pointer-events: none; z-index: 2; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
@@ -206,7 +209,7 @@ html.dark .ppt-pubbox { color-scheme: dark; }
 .ppt-nav:hover { opacity: 1; }
 .ppt-nav.left { left: 14px; }
 .ppt-nav.right { right: 14px; }
-.ppt-notes { flex-shrink: 0; max-height: 28vh; overflow: auto; padding: 10px 16px; background: #11141b; border-top: 1px solid #232a36; font-size: 13px; line-height: 1.6; white-space: pre-wrap; color: #c9d1dc; }
+.ppt-notes { flex-shrink: 0; max-height: 28vh; overflow: auto; padding: 10px 16px; background: var(--ppt-p-panel, #11141b); border-top: 1px solid var(--ppt-p-border, #232a36); font-size: 13px; line-height: 1.6; white-space: pre-wrap; color: var(--ppt-p-fg, #c9d1dc); }
 .ppt-voice-mask { position: absolute; inset: 0; z-index: 20; background: rgba(0,0,0,.45); display: flex; align-items: flex-start; justify-content: center; padding-top: 56px; }
 .ppt-voice-pop { width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 80px); overflow: auto; background: #151a24; color: #e5e7eb; border: 1px solid #2c3543; border-radius: 12px; box-shadow: 0 18px 60px rgba(0,0,0,.5); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
 .ppt-voice-head { display: flex; align-items: center; justify-content: space-between; }
@@ -226,8 +229,8 @@ html.dark .ppt-pubbox { color-scheme: dark; }
 .ppt-voice-mini { font-size: 11px; color: #8b96a5; line-height: 1.45; }
 .ppt-voice-mini.warn { color: #fbbf24; }
 .ppt-voice-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ppt-progress { height: 3px; background: #232a36; flex-shrink: 0; }
-.ppt-progress > div { height: 100%; background: #4f8cff; transition: width .25s ease; }
+.ppt-progress { height: 3px; background: var(--ppt-p-border, #232a36); flex-shrink: 0; }
+.ppt-progress > div { height: 100%; background: var(--ppt-p-accent, #4f8cff); transition: width .25s ease; }
 .ppt-airow { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--border, #e0e0e0); background: var(--bg-panel, #f5f5f5); flex-wrap: wrap; }
 .ppt-aiinput { flex: 1; min-width: 220px; padding: 6px 10px; border: 1px solid var(--border, #e0e0e0); border-radius: 7px; font-size: 12.5px; outline: none; background: var(--bg, #fff); color: var(--text, #1a1a1a); }
 .ppt-aiinput:focus { border-color: var(--accent, #245bce); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #245bce) 22%, transparent); }
@@ -581,6 +584,12 @@ type PlayerDraft = {
 };
 const PLAYER_THEME_DEFAULT_ACCENT: Record<string, string> = { classic: "#4f8cff", midnight: "#5b9cff", paper: "#315f4d", neon: "#38bdf8" };
 const PLAYER_THEME_LABEL: Record<string, string> = { default: "经典默认", midnight: "午夜影院", paper: "纸感编辑", neon: "霓虹赛博" };
+const PRESENT_PLAYER_THEMES: Record<string, { bg: string; fg: string; muted: string; panel: string; border: string; accent: string }> = {
+  default: { bg: "#0b0d12", fg: "#e5e7eb", muted: "#9aa4b2", panel: "#11141b", border: "#232a36", accent: "#4f8cff" },
+  midnight: { bg: "#070b14", fg: "#e8eef8", muted: "#94a3b8", panel: "rgba(10,15,26,.9)", border: "rgba(148,163,184,.24)", accent: "#5b9cff" },
+  paper: { bg: "#f1eee5", fg: "#1f241f", muted: "#647066", panel: "rgba(255,252,246,.92)", border: "rgba(31,36,31,.16)", accent: "#315f4d" },
+  neon: { bg: "#050816", fg: "#e9f8ff", muted: "#8ba3b8", panel: "rgba(8,14,32,.9)", border: "rgba(56,189,248,.35)", accent: "#38bdf8" },
+};
 const EXPORT_OPTIONS_KEY = "aiti-ppt:export-options";
 const PPT_SITE_PLAYERS = [
   { id: "classic", label: "经典播放器（语音 / 倍速 / 底部控制条）" },
@@ -869,12 +878,15 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const ttsAbortRef = useRef<AbortController | null>(null);
   const autoPlayingRef = useRef(false);
   const presentIndexRef = useRef(0);
+  const presentPlayerRef = useRef<PlayerEntry | null>(null);
   const presentNavigateRef = useRef<(target: number) => void>(() => {});
   const dirtyRef = useRef(false);
   const esRef = useRef<EventSource | null>(null);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const [previewW, setPreviewW] = useState(0);
   const [presenting, setPresenting] = useState(false);
+  const [presentPlayerId, setPresentPlayerId] = useState<string>(() => { try { return localStorage.getItem("aiti-ppt:present-player") || "classic"; } catch { return "classic"; } });
+  const [presentElapsed, setPresentElapsed] = useState(0);
   const [presentFs, setPresentFs] = useState(false);
   const [chromeHidden, setChromeHidden] = useState(false);
   const [presentSubtitle, setPresentSubtitle] = useState("");
@@ -1097,7 +1109,25 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     patchExportOptions({ player: id });
     setPlayerLibOpen(false);
   }
-  const slideCount = useMemo(() => (lazy ? lazy.manifest.slideCount : countSlides(html)), [lazy, html]);
+  const presentPlayerChoices = [...playerLib.custom, ...playerLib.presets];
+  const presentPlayerDef: PlayerEntry = presentPlayerChoices.find((p) => p.id === presentPlayerId)
+    || playerLib.presets.find((p) => p.id === "classic")
+    || { id: "classic", nameZh: "经典播放器", engine: "classic", theme: "default" };
+  presentPlayerRef.current = presentPlayerDef;
+  const presentThemeKey = presentPlayerDef.engine === "bespoke" ? (PRESENT_PLAYER_THEMES[presentPlayerDef.theme || ""] ? String(presentPlayerDef.theme) : "midnight") : "default";
+  const presentPalette = PRESENT_PLAYER_THEMES[presentThemeKey] || PRESENT_PLAYER_THEMES.default;
+  const presentAccent = /^#[0-9a-fA-F]{3,8}$/.test(String(presentPlayerDef.accent || "")) ? String(presentPlayerDef.accent) : presentPalette.accent;
+  const presentStyle = { "--ppt-p-bg": presentPalette.bg, "--ppt-p-fg": presentPalette.fg, "--ppt-p-muted": presentPalette.muted, "--ppt-p-panel": presentPalette.panel, "--ppt-p-border": presentPalette.border, "--ppt-p-accent": presentAccent } as any;
+  const showPresentTimer = presentPlayerDef.engine === "bespoke" ? presentPlayerDef.config?.showTimer !== false : presentPlayerDef.config?.showTimer === true;
+  const presentHudAutoHide = presentPlayerDef.engine === "bespoke" && presentPlayerDef.config?.hudAutoHide !== false;
+  const presentPlayerOptions = presentPlayerChoices.length
+    ? presentPlayerChoices.map((p) => ({ id: p.id, label: (p.nameZh || p.name || p.id) + (p.builtin ? "" : " · 我的") }))
+    : [{ id: "classic", label: "经典播放器" }];
+  function patchPresentPlayer(id: string) {
+    setPresentPlayerId(id);
+    try { localStorage.setItem("aiti-ppt:present-player", id); } catch { /* ignore */ }
+  }
+    const slideCount = useMemo(() => (lazy ? lazy.manifest.slideCount : countSlides(html)), [lazy, html]);
   const current = Math.min(slideIndex, Math.max(0, slideCount - 1));
   presentIndexRef.current = current;
   slideIndexRef.current = current;
@@ -1879,6 +1909,65 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     if (playerLibOpen && playerLibSel && !playerLibNew) void loadPlayerBaseCode(playerLibSel);
     else if (playerLibNew) setPlayerBaseCode(null);
   }, [playerLibOpen, playerLibSel, playerLibNew]);
+  useEffect(() => {
+    if (!playerLibLoaded) void loadPlayers(undefined, false);
+  }, [playerLibLoaded]);
+  useEffect(() => {
+    if (playerLibLoaded && !presentPlayerChoices.some((p) => p.id === presentPlayerId)) patchPresentPlayer("classic");
+  }, [playerLibLoaded, playerLib, presentPlayerId]);
+  useEffect(() => {
+    if (!presenting) { setPresentElapsed(0); return; }
+    const t0 = Date.now();
+    setPresentElapsed(0);
+    const timer = setInterval(() => setPresentElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [presenting]);
+  useEffect(() => {
+    if (!presenting || !presentHudAutoHide) return;
+    let timer: any = null;
+    const wake = () => {
+      setChromeHidden(false);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { if (!showNotes) setChromeHidden(true); }, 3200);
+    };
+    window.addEventListener("mousemove", wake, { passive: true });
+    window.addEventListener("touchstart", wake, { passive: true });
+    window.addEventListener("keydown", wake);
+    wake();
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener("mousemove", wake);
+      window.removeEventListener("touchstart", wake);
+      window.removeEventListener("keydown", wake);
+    };
+  }, [presenting, presentHudAutoHide, showNotes]);
+  useEffect(() => {
+    if (!presenting) return;
+    const css = String(presentPlayerDef.css || "");
+    if (!css.trim()) return;
+    const style = document.createElement("style");
+    style.setAttribute("data-aiti-present-player-css", "1");
+    style.textContent = css;
+    document.head.appendChild(style);
+    return () => { style.remove(); };
+  }, [presenting, presentPlayerDef.id, presentPlayerDef.css]);
+  useEffect(() => {
+    if (!presenting) return;
+    const code = String(presentPlayerDef.js || "");
+    if (!code.trim()) return;
+    try {
+      const api = {
+        next: () => presentNavigateRef.current(presentIndexRef.current + 1),
+        prev: () => presentNavigateRef.current(presentIndexRef.current - 1),
+        go: (i: number) => presentNavigateRef.current(i),
+        get index() { return presentIndexRef.current; },
+        get slideCount() { return slideCountRef.current; },
+        root: () => presentRootRef.current,
+        document,
+      };
+      new Function("player", code)(api);
+    } catch (e) { console.warn("[aiti-ppt] present player script failed:", e); }
+  }, [presenting, presentPlayerDef.id, presentPlayerDef.js]);
 
   // ---------- workspace / deck library ----------
   async function loadWorkspaces() {
@@ -2669,7 +2758,10 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
 
   async function autoRun(i: number, token: number, narr: any): Promise<void> {
     if (token !== autoTokenRef.current) return;
-    if (i >= slideCount) { autoPlayingRef.current = false; setAutoPlay(false); setPresentSubtitle(""); return; }
+    if (i >= slideCount) {
+      if (presentPlayerRef.current?.config?.loop) { await autoRun(0, token, narr); return; }
+      autoPlayingRef.current = false; setAutoPlay(false); setPresentSubtitle(""); return;
+    }
     setSlideIndex(i);
     const n = (narr?.slides || [])[i] || {};
     const t0 = Date.now();
@@ -2686,8 +2778,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     if (token !== autoTokenRef.current) return;
     setPresentSubtitle("");
     const captionText = String(n.subtitle || n.text || "");
-    const silentDur = Math.max(2500, Math.round(captionText.length * 180) + 1000);
-    const dur = Number(n.durationMs) || (voiceOn ? (n.text || n.audio ? 500 : 5000) : silentDur);
+    const cfgAutoMs = Number(presentPlayerRef.current?.config?.autoplayMs);
+    const silentDur = cfgAutoMs > 0 ? Math.max(1000, Math.round(cfgAutoMs)) : Math.max(2500, Math.round(captionText.length * 180) + 1000);
+    const dur = Number(n.durationMs) || (voiceOn ? (n.text || n.audio ? 500 : (cfgAutoMs > 0 ? Math.round(cfgAutoMs) : 5000)) : silentDur);
     const left = dur - (Date.now() - t0);
     if (left > 0) await new Promise((r) => setTimeout(r, left));
     if (token !== autoTokenRef.current) return;
@@ -3119,6 +3212,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
               <button className="ppt-btn" disabled={current <= 0} onClick={() => setSlideIndex(current - 1)}>‹</button>
               <span className="ppt-count">{slideCount ? `${current + 1} / ${slideCount}` : "没有 .slide"}</span>
               <button className="ppt-btn" disabled={current >= slideCount - 1} onClick={() => setSlideIndex(current + 1)}>›</button>
+              <select className="ppt-sel" value={presentPlayerDef.id} title="日常播放使用的播放器" aria-label="播放器" onChange={(e: any) => patchPresentPlayer((e.target as HTMLSelectElement).value)}>
+                {presentPlayerOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </select>
               <button className="ppt-btn" disabled={!slideCount} title="播放：全屏演示，方向键/触屏翻页，Esc 退出" onClick={startPresent}>▶ 播放</button>
               <span className="ppt-muted" style={{ marginLeft: "auto" }}>16:9 预览 · 自动缩放</span>
             </div>
@@ -3563,12 +3659,16 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     ) : null}
 
     {presenting ? (
-      <div ref={presentRootRef} tabIndex={-1} data-aiti-no-dialog-ai="1" className={"ppt-present" + (chromeHidden ? " chrome-hidden" : "")}>
+      <div ref={presentRootRef} tabIndex={-1} data-aiti-no-dialog-ai="1" data-player={presentPlayerDef.id} style={presentStyle} className={"ppt-present" + (chromeHidden ? " chrome-hidden" : "")}>
         <div className="ppt-present-top">
           <span className="ppt-present-count">{slideCount ? `${current + 1} / ${slideCount}` : "没有 .slide"}</span>
+          {showPresentTimer ? <span className="ppt-present-count" title="已用时间">⏱ {String(Math.floor(presentElapsed / 60)).padStart(2, "0")}:{String(presentElapsed % 60).padStart(2, "0")}</span> : null}
           <span className="ppt-present-hint ppt-present-hint-desktop">← → / 空格翻页 · N 备注 · F 全屏 · Esc 退出</span>
           <span className="ppt-present-hint ppt-present-hint-touch">左右滑动翻页 · 点按画面切换控制栏</span>
           <div className="ppt-present-actions">
+            <select className="ppt-sel" value={presentPlayerDef.id} title="切换播放器" aria-label="播放器" onChange={(e: any) => patchPresentPlayer((e.target as HTMLSelectElement).value)}>
+              {presentPlayerOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+            </select>
             <button className={"ppt-btn" + (autoPlay ? " on" : "")} title="自动演示：自动翻页并按解说词播放语音" onClick={toggleAuto}>{autoPlay ? "⏸" : "▶"} <span className="ppt-present-lbl-full">自动演示</span><span className="ppt-present-lbl-short">演示</span></button>
             <button className={"ppt-btn" + (voiceSettings.enabled ? " on" : "")} title={voiceSettings.enabled ? "自动演示时自动播放语音（点击静音）" : "自动演示时静音（点击开启自动语音）"} onClick={() => patchVoiceSettings({ enabled: !voiceSettings.enabled })}>{voiceSettings.enabled ? "🔊" : "🔇"}<span className="ppt-present-lbl-full"> 自动语音</span></button>
             {voiceSettings.enabled ? <button className="ppt-btn" title="语音设置：音色、语速、音量、字幕" onClick={openVoiceSettings}><span className="ppt-present-lbl-full">语音设置</span><span className="ppt-present-lbl-short">语音</span></button> : null}

@@ -24,6 +24,9 @@ HTML deck ⇄ PowerPoint, inside pi-web.
   AI agents receive the template `design.md` plus the `ppt-deck` skill rules.
 - Publish dialog includes a **player** selector (classic voice player or
   Bespoke.js midnight/paper/neon themes) plus an optional accent color.
+- Daily playback (▶) and the publish dialog choose from the same player
+  library; present mode applies the selected player's theme, accent, custom
+  CSS/JS and behavior config (autoplay interval, timer, looping, auto-hiding chrome).
 - **Player library**: browse/copy the built-in player presets and manage your
   own players (create, view, edit, duplicate, delete, search) with custom
   engine/theme, accent, autoplay config and custom CSS/JS overrides.
