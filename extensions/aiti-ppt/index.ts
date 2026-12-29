@@ -114,6 +114,20 @@ function loadTemplateModule(skillDir: string): Promise<any> {
 const artifacts = new Map<string, { file: string; name: string; createdAt: number }>();
 const ARTIFACT_TTL_MS = 60 * 60 * 1000;
 
+/** Published static sites for the in-app "open site" action (random token -> directory). */
+const publishedSites = new Map<string, { dir: string; createdAt: number }>();
+const PUBLISHED_SITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SITE_MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".json": "application/json; charset=utf-8",
+  ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".svg": "image/svg+xml", ".webp": "image/webp", ".ico": "image/x-icon",
+  ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".webm": "audio/webm", ".mp4": "video/mp4",
+};
+function prunePublishedSites(): void {
+  const now = Date.now();
+  for (const [k, v] of publishedSites) if (now - v.createdAt > PUBLISHED_SITE_TTL_MS) publishedSites.delete(k);
+}
+
 /** A PPT project is one visible `*.ppt.html` file in the workspace (Video Studio: marker-file project). */
 function isPptHtml(file: string): boolean {
   return !!file && path.isAbsolute(file) && /\.ppt\.html$/i.test(file);
@@ -1202,8 +1216,11 @@ export default {
           }
           const out = [...warnings];
           if (failed.length) out.push(`语音生成失败：第 ${failed.join("、")} 页`);
+          prunePublishedSites();
+          const siteToken = randomUUID().replace(/-/g, "").slice(0, 20);
+          publishedSites.set(siteToken, { dir: outDir, createdAt: Date.now() });
           return json({
-            ok: true, dir: outDir, target, deployed: !!body?.deploy,
+            ok: true, dir: outDir, target, deployed: !!body?.deploy, siteToken,
             ...(withVoice ? { voice: { generated, reused, failed } } : {}),
             ...(out.length ? { warnings: out } : {}),
             log: run.stdout.slice(-4000),
@@ -1309,6 +1326,51 @@ export default {
           results.push({ path: deckPath, ok: run.code === 0, output: outPath, summary: parseSummary(run.stdout), error: run.code === 0 ? undefined : (run.stderr || run.stdout).slice(-800) });
         }
         return json({ ok: results.every((r) => r.ok), results });
+      }
+
+      // GET /site/<token>/<rel...> -> serve a published static site (index.html + assets)
+      if (p[0] === "site" && p.length >= 3 && req.method === "GET") {
+        prunePublishedSites();
+        const token = String(p[1] || "");
+        const site = publishedSites.get(token);
+        if (!site || !existsSync(site.dir)) return json({ ok: false, error: "site not found or expired" }, 404);
+        const rel = p.slice(2).map((seg) => {
+          const raw = String(seg || "");
+          try { return decodeURIComponent(raw); } catch { return raw; }
+        }).join("/");
+        const root = path.resolve(site.dir);
+        const abs = path.resolve(root, rel);
+        if (abs !== root && !abs.startsWith(root + path.sep)) return json({ ok: false, error: "forbidden" }, 403);
+        try {
+          if (!statSync(abs).isFile()) return json({ ok: false, error: "not found" }, 404);
+          const ext = path.extname(abs).toLowerCase();
+          const buf = readFileSync(abs);
+          const headers: Record<string, string> = {
+            "content-type": SITE_MIME[ext] || "application/octet-stream",
+            "cache-control": "no-store",
+            "accept-ranges": "bytes",
+          };
+          let body: Buffer = buf;
+          let status = 200;
+          const range = req.headers.get("range");
+          const m = range ? /^bytes=(\d*)-(\d*)$/.exec(range.trim()) : null;
+          if (m) {
+            const size = buf.length;
+            let start = m[1] ? Number(m[1]) : NaN;
+            let end = m[2] ? Number(m[2]) : NaN;
+            if (!Number.isFinite(start) && Number.isFinite(end)) { start = Math.max(0, size - end); end = size - 1; }
+            if (!Number.isFinite(start)) start = 0;
+            if (!Number.isFinite(end) || end >= size) end = size - 1;
+            if (start > end || start >= size) return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
+            body = buf.subarray(start, end + 1);
+            status = 206;
+            headers["content-range"] = `bytes ${start}-${end}/${size}`;
+          }
+          headers["content-length"] = String(body.length);
+          return new Response(new Uint8Array(body), { status, headers });
+        } catch {
+          return json({ ok: false, error: "not found" }, 404);
+        }
       }
 
       return json({ ok: false, error: "not found" }, 404);

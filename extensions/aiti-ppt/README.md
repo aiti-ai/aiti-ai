@@ -16,7 +16,8 @@ HTML deck ⇄ PowerPoint, inside pi-web.
   silent site. The published player has a voice on/off toggle, six speeds
   (0.5x-2x), and readable default pacing. Clicking 生成站点/发布 first opens a
   dialog with the 导出音频 switch and an optional site export folder chosen with
-  the folder chooser (empty keeps the default next to the deck).
+  the folder chooser (empty keeps the default next to the deck). The result row
+  has clickable paths plus 打开站点 / 打开目录 / 在系统中显示 actions.
 - New deck flow: start from a curated open-source template, from an AI prompt, or
   pick a template then add an AI instruction. The bilingual template catalog (zh/en HTML, previews, design guides and metadata)
   is served on demand from `https://aiti.pw/ppt-templates/` (aiti-docs) and cached locally;

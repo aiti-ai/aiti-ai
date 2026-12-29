@@ -104,6 +104,25 @@ test("POST /publish (voice on): synthesizes narration audio, reuses it, and keep
   const manifest = JSON.parse(readFileSync(path.join(outDir, "manifest.json"), "utf8"));
   assert.equal(manifest.source, deckPath);
   assert.equal(manifest.voiceIncluded, true);
+  // The response registers a site token so the UI can open the published site in a browser tab.
+  assert.match(String(d.siteToken || ""), /^[0-9a-f]{20}$/);
+  const siteReq = (parts) => ext.server.api(new Request(`http://127.0.0.1/api/extensions/aiti-ppt/site/${parts.join("/")}`), apiCtx(undefined, ["site", ...parts]));
+  const pageRes = await siteReq([d.siteToken, "index.html"]);
+  assert.equal(pageRes.status, 200);
+  assert.match(pageRes.headers.get("content-type") || "", /text\/html/);
+  const pageHtml = await pageRes.text();
+  assert.match(pageHtml, /id="ppt-speed"/);
+  const audioRes = await siteReq([d.siteToken, ...narr.slides[0].audio.split("/")]);
+  assert.equal(audioRes.status, 200);
+  assert.equal(audioRes.headers.get("content-type"), "audio/mpeg");
+  assert.equal(Buffer.from(await audioRes.arrayBuffer()).toString("utf8"), "FAKE-MP3-k1");
+  const rangeRes = await ext.server.api(new Request(`http://127.0.0.1/api/extensions/aiti-ppt/site/${d.siteToken}/index.html`, { headers: { range: "bytes=0-9" } }), apiCtx(undefined, ["site", d.siteToken, "index.html"]));
+  assert.equal(rangeRes.status, 206);
+  assert.match(rangeRes.headers.get("content-range") || "", /^bytes 0-9\/\d+$/);
+  const travRes = await siteReq([d.siteToken, "..", "..", "etc", "passwd"]);
+  assert.equal(travRes.status, 403);
+  const unknownRes = await siteReq(["ffffffffffffffffffff", "index.html"]);
+  assert.equal(unknownRes.status, 404);
   // The source deck is never rewritten with generated audio.
   assert.ok(!readFileSync(deckPath, "utf8").includes("aiti-ppt-narration"));
   // Temporary deck copies are cleaned up.

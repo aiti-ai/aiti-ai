@@ -84,6 +84,21 @@ export function t(key: string, params?: Record<string, unknown>): string {
   return typeof fn === "function" ? fn(key, params) : key;
 }
 
+/** Open a folder tab in the host's file panel (display-only; does not change cwd). */
+export function openFolder(path: string, name?: string): void {
+  const fn = (_ctx as any)?.openFolder as ((p: string, n?: string) => unknown) | undefined;
+  if (typeof fn !== "function" || !path) return;
+  const fallback = String(path).split(/[\\/]/).filter(Boolean).pop() || path;
+  try { void fn(path, name || fallback); } catch { /* ignore */ }
+}
+/** Open a file tab through the host API. */
+export function openFile(path: string, name?: string): void {
+  const fn = (_ctx as any)?.openFile as ((p: string, n?: string) => unknown) | undefined;
+  if (typeof fn !== "function" || !path) return;
+  const fallback = String(path).split(/[\\/]/).filter(Boolean).pop() || path;
+  try { void fn(path, name || fallback); } catch { /* ignore */ }
+}
+
 // ---------- Cross-extension client services ----------
 /** Read a cross-extension client service (ctx.getExtService); undefined when the provider is absent or lazy. */
 export function extSvc<T = unknown>(key: string): T | undefined {

@@ -8,7 +8,7 @@
  *        the export summary returned by skills/ppt-deck/scripts/export.mjs.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiUrl, ensureMaterialized, extSvc, sendChatMessage } from "./host-shim";
+import { apiUrl, ensureMaterialized, extSvc, openFile, openFolder, sendChatMessage } from "./host-shim";
 
 const API = "/api/extensions/aiti-ppt";
 
@@ -153,6 +153,9 @@ const CSS = `
 .ppt-muted { color: #888; font-size: 11.5px; }
 .ppt-link { color: #245bce; font-weight: 600; text-decoration: none; }
 .ppt-link:hover { text-decoration: underline; }
+.ppt-linkbtn { border: none; background: none; padding: 0; font: inherit; color: #245bce; font-weight: 600; cursor: pointer; text-align: left; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ppt-linkbtn:hover { text-decoration: underline; }
+.ppt-pubres { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .ppt-spin { display: inline-block; width: 11px; height: 11px; border: 2px solid rgba(255,255,255,.4); border-top-color: #fff; border-radius: 50%; animation: ppt-spin .8s linear infinite; }
 @keyframes ppt-spin { to { transform: rotate(360deg); } }
 .ppt-present { position: fixed; inset: 0; z-index: 2147483600; background: #0b0d12; color: #e5e7eb; display: flex; flex-direction: column; }
@@ -544,6 +547,8 @@ function readNewLang(): "zh" | "en" {
 }
 
 type ExportResult = { id: string; name: string; size: number; summary: { slides?: number; textRuns?: number; pictures?: number; tables?: number; mediaBytes?: number; durationMs?: number; mode?: string } | null };
+type PubVoiceSummary = { generated?: number; reused?: number; failed?: number[] };
+type PubResult = { dir: string; siteToken?: string; target: string; deployed: boolean; voice?: PubVoiceSummary | null; warnings?: string[] };
 type DeckManifestLite = { path: string; bytes: number; mtimeMs: number; slideCount: number; notes?: string[]; textBriefs?: string[]; narration?: any };
 type LazyPage = { html: string; notes?: string; assets?: Array<{ hash: string }> };
 type LazyDeckState = { path: string; manifest: DeckManifestLite; prefix: string; suffix: string; shellReady?: boolean; pages: Map<number, LazyPage> };
@@ -739,6 +744,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const [autoPlay, setAutoPlay] = useState(false);
   const [videoBusy, setVideoBusy] = useState(false);
   const [videoMsg, setVideoMsg] = useState("");
+  const [videoResult, setVideoResult] = useState<{ path: string } | null>(null);
   const [pubTarget, setPubTarget] = useState<"local" | "github-pages" | "edgeone">("local");
   const [exportOpts, setExportOpts] = useState<ExportOptions>(readExportOptions);
   const [exportOptsMsg, setExportOptsMsg] = useState("");
@@ -746,6 +752,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [pubBusy, setPubBusy] = useState(false);
   const [pubMsg, setPubMsg] = useState("");
+  const [pubResult, setPubResult] = useState<PubResult | null>(null);
+  const [pubActionMsg, setPubActionMsg] = useState("");
   const [fixDialog, setFixDialog] = useState<null | { kind: "import" | "export"; sourcePath?: string; sourceBase64?: string; sourceName?: string; outputPath: string; useAi?: boolean }>(null);
   const [workspaces, setWorkspaces] = useState<string[]>([]);
   const [wsDir, setWsDir] = useState("");
@@ -2473,16 +2481,53 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     finally { setExportPickBusy(false); }
   }
 
+  function openFolderInApp(dir: string) {
+    if (!dir) return;
+    const clean = String(dir).replace(/[\\/]+$/, "");
+    const name = clean.split(/[\\/]/).filter(Boolean).pop() || clean;
+    openFolder(clean, name);
+  }
+
+  function openPublishedSite(token: string) {
+    if (!token) return;
+    window.open(apiUrl(API + "/site/" + encodeURIComponent(token) + "/index.html"), "_blank", "noopener");
+  }
+
+  async function revealInFileManager(target: string) {
+    if (!target) return;
+    setPubActionMsg("");
+    try {
+      const r = await fetch(apiUrl("/api/open-in-explorer"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ reveal: target }),
+      });
+      const d = await r.json().catch(() => null);
+      if (r.ok && d?.opened) return;
+      const reason = String((d && d.error) || "");
+      const map: Record<string, string> = {
+        remote: "当前是远程访问，请在文件面板打开目录",
+        "unsupported-platform": "当前系统不支持在文件管理器显示",
+        "no-desktop-session": "服务端没有可用的桌面会话",
+        "no-bridge": "服务端无法打开桌面窗口",
+        "access-denied": "路径不在允许范围内",
+      };
+      setPubActionMsg(map[reason] || ("无法打开系统文件夹" + (reason ? "：" + reason : "")));
+    } catch (e) {
+      setPubActionMsg("无法打开系统文件夹：" + ((e as Error).message || e));
+    }
+  }
+
   async function exportVideo() {
     setVideoBusy(true);
     setVideoMsg("");
+    setVideoResult(null);
     try {
       const target = deckPath || (await persistDeck());
       if (!target) throw new Error("需要工作区来保存项目文件");
       const r = await fetch(apiUrl(API + "/video"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPath: target }) });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
-      setVideoMsg("视频已生成：" + d.video);
+      setVideoResult({ path: String(d.video || "") });
     } catch (e) {
       setVideoMsg("视频导出失败：" + ((e as Error).message || e));
     } finally {
@@ -2493,6 +2538,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   async function publishDeck(deploy: boolean) {
     setPubBusy(true);
     setPubMsg("");
+    setPubResult(null);
+    setPubActionMsg("");
     try {
       const target = deckPath || (await persistDeck());
       if (!target) throw new Error("需要工作区来保存项目文件");
@@ -2508,11 +2555,14 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
-      const warn = Array.isArray(d.warnings) && d.warnings.length ? "（" + d.warnings.join("；") + "）" : "";
-      const vinfo = pubVoice && d.voice
-        ? ` · 语音 生成 ${Number(d.voice.generated) || 0} 页 / 复用 ${Number(d.voice.reused) || 0} 页`
-        : "";
-      setPubMsg((deploy ? "已发布：" : "站点已生成：") + d.dir + warn + vinfo);
+      setPubResult({
+        dir: String(d.dir || ""),
+        siteToken: typeof d.siteToken === "string" ? d.siteToken : "",
+        target: String(d.target || pubTarget),
+        deployed: !!deploy,
+        voice: d.voice || null,
+        warnings: Array.isArray(d.warnings) ? d.warnings.map(String) : [],
+      });
     } catch (e) {
       setPubMsg("发布失败：" + ((e as Error).message || e));
     } finally {
@@ -2865,11 +2915,32 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         </div>
 
         <div className="ppt-foot">
-          {videoMsg ? <span className="ppt-muted">{videoMsg}</span> : null}
-          {pubMsg ? <span className="ppt-muted">{pubMsg}</span> : null}
+          {videoResult ? (
+            <span className="ppt-pubres">
+              <span className="ppt-msg ok">视频已生成</span>
+              <button type="button" className="ppt-linkbtn" title="在文件面板打开所在目录" onClick={() => openFolderInApp(dirnameOfPath(videoResult.path))}>{videoResult.path}</button>
+              <button type="button" className="ppt-btn" onClick={() => openFile(videoResult.path)}>打开视频</button>
+              <button type="button" className="ppt-btn" title="在文件面板打开所在目录" onClick={() => openFolderInApp(dirnameOfPath(videoResult.path))}>打开目录</button>
+            </span>
+          ) : null}
+          {videoMsg ? <span className="ppt-msg err">{videoMsg}</span> : null}
+          {pubResult ? (
+            <span className="ppt-pubres">
+              <span className="ppt-msg ok">{pubResult.deployed ? "已发布" : "站点已生成"}</span>
+              <button type="button" className="ppt-linkbtn" title="在文件面板打开站点目录" onClick={() => openFolderInApp(pubResult.dir)}>{pubResult.dir}</button>
+              {pubResult.voice ? <span className="ppt-muted">语音：生成 {Number(pubResult.voice.generated) || 0} 页 / 复用 {Number(pubResult.voice.reused) || 0} 页</span> : <span className="ppt-muted">无语音</span>}
+              {pubResult.siteToken ? <button type="button" className="ppt-btn primary" onClick={() => openPublishedSite(pubResult.siteToken || "")}>打开站点</button> : null}
+              <button type="button" className="ppt-btn" title="在文件面板打开站点目录" onClick={() => openFolderInApp(pubResult.dir)}>打开目录</button>
+              <button type="button" className="ppt-btn" title="在系统文件管理器中显示" onClick={() => void revealInFileManager(pubResult.dir)}>在系统中显示</button>
+              {pubResult.warnings && pubResult.warnings.length ? <span className="ppt-msg warn">{pubResult.warnings.join("；")}</span> : null}
+            </span>
+          ) : null}
+          {pubActionMsg ? <span className="ppt-msg warn">{pubActionMsg}</span> : null}
+          {pubMsg ? <span className="ppt-msg err">{pubMsg}</span> : null}
           {deckPath ? (
             <span className="ppt-muted">
-              {deckPath}{dirty ? " · 未保存" : ""}
+              <button type="button" className="ppt-linkbtn" title="在文件面板打开所在目录" onClick={() => openFolderInApp(dirnameOfPath(deckPath))}>{deckPath}</button>
+              {dirty ? " · 未保存" : ""}
               {" "}<button className="ppt-btn" onClick={saveNow}>保存</button>
               {stale ? <button className="ppt-btn" onClick={reloadDeck}>文件已更新，重新载入</button> : null}
             </span>
@@ -3025,9 +3096,15 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
             <button className="ppt-x" aria-label="关闭" title="关闭" onClick={() => setFixDialog(null)}>✕</button>
           </div>
           <div className="ppt-muted" style={{ wordBreak: "break-all" }}>
-            {fixDialog.kind === "import" ? `结果：${fixDialog.outputPath}` : `源：${fixDialog.sourcePath || ""}`}
+            {fixDialog.kind === "import" ? (
+              <>结果：<button type="button" className="ppt-linkbtn" title="在文件面板打开所在目录" onClick={() => openFolderInApp(dirnameOfPath(fixDialog.outputPath))}>{fixDialog.outputPath}</button></>
+            ) : (
+              <>{fixDialog.sourcePath ? <>源：<button type="button" className="ppt-linkbtn" title="在文件面板打开所在目录" onClick={() => openFolderInApp(dirnameOfPath(fixDialog.sourcePath || ""))}>{fixDialog.sourcePath}</button></> : "源："}</>
+            )}
             <br />
-            {fixDialog.kind === "import" ? `源：原始 PPTX（${fixDialog.sourceName || "上传文件"}）` : `结果：${fixDialog.outputPath}`}
+            {fixDialog.kind === "import" ? `源：原始 PPTX（${fixDialog.sourceName || "上传文件"}）` : (
+              <>结果：<button type="button" className="ppt-linkbtn" title="在文件面板打开所在目录" onClick={() => openFolderInApp(dirnameOfPath(fixDialog.outputPath))}>{fixDialog.outputPath}</button></>
+            )}
           </div>
           <label className="ppt-fixopt">
             <input type="checkbox" checked={!!fixDialog.useAi} onChange={(e: any) => setFixDialog({ ...fixDialog, useAi: (e.target as HTMLInputElement).checked })} />
@@ -3035,6 +3112,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
           </label>
           <div className="ppt-muted">勾选后会把源文件和结果文件一起 @ 给 AI，并让它参考 ppt-deck 的规范与转换白名单。</div>
           <div className="ppt-fixactions">
+            <button className="ppt-btn" style={{ marginRight: "auto" }} onClick={() => openFolderInApp(dirnameOfPath(fixDialog.outputPath))}>打开所在目录</button>
             <button className="ppt-btn" onClick={() => setFixDialog(null)}>完成</button>
             <button className="ppt-btn primary" disabled={!fixDialog.useAi} onClick={runFixAi}>发给 AI</button>
           </div>
