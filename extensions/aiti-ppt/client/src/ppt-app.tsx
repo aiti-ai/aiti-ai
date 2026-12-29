@@ -121,6 +121,8 @@ const CSS = `
 .ppt-btn.primary:hover { background: #1d4ed8; }
 .ppt-sel { padding: 5px 8px; border: 1px solid #d8d8d8; border-radius: 7px; background: #ffffff; color: #1a1a1a; font-size: 12.5px; }
 .ppt-pubvoice { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: #1a1a1a; cursor: pointer; white-space: nowrap; }
+.ppt-inline-opts { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ppt-pathinput { width: 210px; min-width: 120px; }
 .ppt-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: #f1f3f8; border: 1px solid #e0e0e0; font-size: 11.5px; color: #666; }
 .ppt-chip b { color: #1a1a1a; font-weight: 600; }
 .ppt-chip button { border: none; background: none; cursor: pointer; color: inherit; padding: 0 0 0 2px; }
@@ -282,18 +284,6 @@ const CSS = `
 .ppt-fixhead .ppt-x { margin-left: auto; }
 .ppt-fixopt { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
 .ppt-fixactions { display: flex; justify-content: flex-end; gap: 8px; }
-.ppt-optsmask { position: fixed; inset: 0; z-index: 2147483500; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
-.ppt-optsbox { width: min(560px, calc(100vw - 24px)); background: #fff; color: #1a1a1a; border-radius: 12px; box-shadow: 0 16px 64px rgba(0,0,0,.3); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
-.ppt-optshead { display: flex; align-items: center; gap: 8px; }
-.ppt-optshead b { font-size: 14px; }
-.ppt-optshead .ppt-x { margin-left: auto; }
-.ppt-optsrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.ppt-optslabel { font-weight: 600; font-size: 12.5px; color: #374151; }
-.ppt-optsdirrow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.ppt-optsdirrow .ppt-lib-input { flex: 1; min-width: 180px; }
-.ppt-optssub { color: #6b7280; font-size: 11.5px; line-height: 1.5; }
-.ppt-optssub.warn { color: #d97706; }
-.ppt-optsactions { display: flex; justify-content: flex-end; gap: 8px; }
 .ppt-narr-ta { flex: 1 1 100%; width: 100%; box-sizing: border-box; min-height: 70px; resize: vertical; padding: 7px 9px; border: 1px solid #d8d8d8; border-radius: 7px; font: 12px/1.6 inherit; color: #1a1a1a; background: #fff; }
 @media (max-width: 860px) { .ppt-main { flex-direction: column; } .ppt-left { border-right: none; border-bottom: 1px solid #e0e0e0; flex-basis: 45%; } }
 
@@ -742,7 +732,6 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const [videoMsg, setVideoMsg] = useState("");
   const [pubTarget, setPubTarget] = useState<"local" | "github-pages" | "edgeone">("local");
   const [exportOpts, setExportOpts] = useState<ExportOptions>(readExportOptions);
-  const [exportOptsOpen, setExportOptsOpen] = useState(false);
   const [exportOptsMsg, setExportOptsMsg] = useState("");
   const [exportPickBusy, setExportPickBusy] = useState(false);
   const [pubBusy, setPubBusy] = useState(false);
@@ -2762,7 +2751,18 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
             <input type="checkbox" checked={pubVoice} onChange={(e: any) => setPubVoice((e.target as HTMLInputElement).checked)} />
             导出音频
           </label>
-          <button className="ppt-btn" title="导出选项：是否导出音频、导出路径" onClick={() => setExportOptsOpen(true)}>导出选项</button>
+          <span className="ppt-inline-opts">
+            <input
+              className="ppt-sel ppt-pathinput"
+              value={exportOpts.dir}
+              placeholder="导出路径：默认（演示文件同目录）"
+              title={exportOpts.dir ? "导出路径：" + exportOpts.dir : "导出路径：默认（与演示文件同目录），作用于 PPTX / 视频 / 站点 / 批量导出"}
+              onChange={(e: any) => patchExportOptions({ dir: (e.target as HTMLInputElement).value })}
+            />
+            <button className="ppt-btn" disabled={exportPickBusy} title="用文件夹选择器选择导出目录" onClick={chooseExportDir}>{exportPickBusy ? "选择中…" : "选择文件夹…"}</button>
+            {exportOpts.dir ? <button className="ppt-btn" title="恢复默认导出路径（演示文件同目录）" onClick={() => { patchExportOptions({ dir: "" }); setExportOptsMsg(""); }}>恢复默认</button> : null}
+            {exportOptsMsg ? <span className="ppt-muted">{exportOptsMsg}</span> : null}
+          </span>
           <button className="ppt-btn" disabled={pubBusy} onClick={() => { if (pubTarget === "local" || pubConfirm) publishDeck(pubTarget !== "local"); else setPubConfirm(true); }}>
             {pubBusy ? "发布中…" : pubTarget === "local" ? "生成站点" : pubConfirm ? "确认部署" : "发布"}
           </button>
@@ -2906,46 +2906,6 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         </div>
       </div>
     </div>
-
-    {exportOptsOpen ? (
-      <div className="ppt-optsmask" onClick={() => setExportOptsOpen(false)}>
-        <div
-          className="ppt-optsbox"
-          role="dialog"
-          aria-modal="true"
-          data-modal-dialog="1"
-          tabIndex={-1}
-          onClick={(e: any) => e.stopPropagation()}
-          onKeyDown={(e: any) => { if (e.key === "Escape") { e.stopPropagation(); setExportOptsOpen(false); } }}
-        >
-          <div className="ppt-optshead">
-            <b>导出选项</b>
-            <button className="ppt-x" aria-label="关闭" title="关闭" onClick={() => setExportOptsOpen(false)}>✕</button>
-          </div>
-          <label className="ppt-optsrow">
-            <span>生成站点时导出音频</span>
-            <input type="checkbox" checked={exportOpts.voice} onChange={(e: any) => patchExportOptions({ voice: (e.target as HTMLInputElement).checked })} />
-          </label>
-          <div className="ppt-optssub">勾选时生成站点会用当前语音设置合成解说音频并内嵌；取消后生成静音站点（播放器仍可在有音频时手动切换语音）。</div>
-          <div className="ppt-optslabel">导出路径</div>
-          <div className="ppt-optsdirrow">
-            <input
-              className="ppt-lib-input"
-              value={exportOpts.dir}
-              placeholder="默认：与演示文件同目录"
-              onChange={(e: any) => patchExportOptions({ dir: (e.target as HTMLInputElement).value })}
-            />
-            <button className="ppt-btn" disabled={exportPickBusy} onClick={chooseExportDir}>{exportPickBusy ? "选择中…" : "选择文件夹…"}</button>
-            <button className="ppt-btn" disabled={!exportOpts.dir} onClick={() => { patchExportOptions({ dir: "" }); setExportOptsMsg(""); }}>恢复默认</button>
-          </div>
-          <div className="ppt-optssub">作用于导出 PPTX、导出视频、生成站点与批量导出。留空保持当前默认（演示文件同目录）；选中目录后站点输出到其中的 publish-&lt;演示名&gt;/，PPTX / 视频为 &lt;演示名&gt;.pptx / .mp4。</div>
-          {exportOptsMsg ? <div className="ppt-optssub warn">{exportOptsMsg}</div> : null}
-          <div className="ppt-optsactions">
-            <button className="ppt-btn primary" onClick={() => setExportOptsOpen(false)}>完成</button>
-          </div>
-        </div>
-      </div>
-    ) : null}
 
     {newOpen ? (
       <div className="ppt-newmask" onClick={() => { if (!newBusy) setNewOpen(false); }}>
