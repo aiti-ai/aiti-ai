@@ -74,8 +74,8 @@ behavior; extra screens come from a pool (`UI_ENV_DISPLAY_POOL`, default `200-20
   The choice is stored per session; the host injects `DISPLAY`/`XAUTHORITY`/`DBUS_SESSION_BUS_ADDRESS`/
   `XDG_RUNTIME_DIR` into that session's future bash commands and stdio MCP servers. Pi
   subprocess/detached sessions read the binding when they are (re)spawned, so a change there
-  takes effect after a session restart. Windows and macOS never show the button, have no pool,
-  and keep their single system desktop.
+  takes effect after a session restart. Windows and macOS hide the desktop section (no pool;
+  their single system desktop stays in use), while the browser section below remains available.
 
 Example MCP entry (generate it with `ui-env mcp-json --name chrome-devtools --display auto`):
 
@@ -92,7 +92,27 @@ Example MCP entry (generate it with `ui-env mcp-json --name chrome-devtools --di
 ```
 
 Multi-display is Linux/X11 only. On Windows/macOS the pool APIs return `supported: false` and the
-session picker is not rendered at all.
+desktop section of the session picker is not rendered (the browser section works on every platform).
+
+## Session environment: desktop + browser
+
+- The composer toolbar's **Session environment** button combines desktop selection and browser
+  selection: the desktop section keeps the multi-display picker (Linux), the browser section works
+  on every platform.
+- Browser resolution priority: per-session choice > global default > startup environment
+  (`AITI_BROWSER` / `AITI_BROWSER_EXECUTABLE`) > auto detection (system Edge → Chrome → Chromium →
+  Playwright's bundled Chromium).
+- **Custom / download browsers** dialog: set the global default; lists system Edge/Chrome/Chromium
+  and the Playwright cache Chromium/Firefox; user-triggered downloads of Chromium/Firefox (installed
+  into the Playwright cache, adaptive official CDN ↔ npmmirror source, progress over the event bus,
+  cancelable); add custom browsers with a label + absolute path + engine family; Edge/Chrome are
+  only detected from the system with official download links when missing.
+- Applies to: local pi sessions' bash / stdio MCP (`PLAYWRIGHT_MCP_BROWSER` /
+  `PLAYWRIGHT_MCP_EXECUTABLE_PATH`), external agent CLIs' global default, `aiti-video-studio`
+  (job-level browser), `aiti-ppt` / `ppt-deck`. Already-connected MCP servers and running browsers
+  are not migrated; changes apply to the next session / reconnect.
+- No startup probing or pre-download: a missing browser fails with guidance, and the user picks or
+  downloads one explicitly in the dialog.
 
 ## License
 
