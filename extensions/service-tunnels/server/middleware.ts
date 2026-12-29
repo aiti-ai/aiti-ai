@@ -16,6 +16,7 @@
  */
 import type { ExtMiddlewareResult } from "./middleware-types.ts";
 import { request as httpRequest, type IncomingMessage } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
 import { resolveExposeInject, getServiceTunnels, rehydrateBindingsFromDisk } from "./integration.ts";
 import {
@@ -77,27 +78,131 @@ function aitiInjectSnippetAllowed(port: number, url: string, method: string, ids
 }
 
 /** 两段注入：prepend 拼在 html 前，head 段插入 </head> 前（无则尾部）。 */
-async function aitiInjectHtml(port: number, url: string, inj: NonNullable<AitiInjection>): Promise<Response | null> {
+async function aitiInjectHtml(port: number, url: string, inj: NonNullable<AitiInjection>, protocol: "http" | "https" = "http"): Promise<Response | null> {
   try {
-    const u = new URL(url, `http://127.0.0.1:${port}`);
+    const u = new URL(url, `${protocol}://127.0.0.1:${port}`);
     u.port = String(port);
     u.hostname = "127.0.0.1";
-    const upstream = await fetch(u.href, { headers: { accept: "text/html,*/*" }, redirect: "manual" });
+    // node:http/https instead of fetch: an https upstream may present a local
+    // self-signed certificate, which fetch/undici refuses to verify.
+    const isTls = protocol === "https";
+    const upstream = await new Promise<{ status: number; headers: Headers; text: string }>((resolve, reject) => {
+      const req = (isTls ? httpsRequest : httpRequest)(u, { headers: { accept: "text/html,*/*" }, ...(isTls ? { rejectUnauthorized: false } : {}) }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => {
+          const headers = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (["content-length", "transfer-encoding", "content-encoding", "connection"].includes(k)) continue;
+            if (Array.isArray(v)) for (const x of v) headers.append(k, x);
+            else if (v !== undefined) headers.set(k, v);
+          }
+          resolve({ status: res.statusCode ?? 500, headers, text: Buffer.concat(chunks).toString("utf8") });
+        });
+        res.on("error", reject);
+      });
+      req.on("error", reject);
+      req.end();
+    });
     const ct = upstream.headers.get("content-type") || "";
     if (!ct.includes("text/html")) return null;
-    let html = await upstream.text();
+    let html = upstream.text;
     if (inj.prepend) html = inj.prepend + html;
     if (inj.head) {
       html = html.includes("</head>")
         ? html.replace("</head>", inj.head + "</head>")
         : html + inj.head;
     }
-    const headers = new Headers(upstream.headers);
-    headers.delete("content-length");
-    headers.delete("transfer-encoding");
-    headers.delete("content-encoding");
-    return new Response(html, { status: upstream.status, headers });
+    return new Response(html, { status: upstream.status, headers: upstream.headers });
   } catch { return null; }
+}
+
+/** Build the forwarded header map for a manual loopback forward: Host override
+ *  (upstream.host wins over defaultHost), per-header overrides, path prefix
+ *  x-forwarded-prefix, and gzip/connection stripping (see the forward branch). */
+function buildForwardHeaders(
+  request: Request,
+  upstream: UpstreamRequestOverride | undefined,
+  defaultHost: string,
+): Record<string, string> {
+  const fwdHeaders: Record<string, string> = {};
+  for (const [k, v] of request.headers.entries()) fwdHeaders[k] = v;
+  fwdHeaders["host"] = defaultHost;
+  if (upstream) {
+    const vars = upstreamVarsFromRequest(request);
+    if (upstream.host) fwdHeaders["host"] = expandUpstreamVariables(upstream.host, vars);
+    for (const [name, value] of Object.entries(upstream.headers ?? {})) {
+      const key = name.toLowerCase();
+      if (value === null) delete fwdHeaders[key];
+      else fwdHeaders[key] = expandUpstreamVariables(value, vars);
+    }
+    const map = upstreamPrefixMap(upstream.rewrite);
+    if (map && upstream.response?.forwardedPrefix !== false && map.externalPrefix !== "/" && !fwdHeaders["x-forwarded-prefix"]) {
+      fwdHeaders["x-forwarded-prefix"] = externalPrefixPath(map);
+    }
+  }
+  delete fwdHeaders["content-length"];
+  delete fwdHeaders["transfer-encoding"];
+  delete fwdHeaders["connection"];
+  // Upstream gzip issue: Next drops the content-encoding header on streamed
+  // Responses returned from middleware (the body stays gzip binary), so the
+  // browser reads it as plain text. Delete accept-encoding to force plaintext
+  // from upstream and avoid gzip entirely (loopback plaintext bandwidth is negligible).
+  delete fwdHeaders["accept-encoding"];
+  return fwdHeaders;
+}
+
+/** Manual loopback forward (node:http/https) — shared by `forward` decisions and
+ *  https `pipe` upstreams (Next middleware rewrite cannot reach a self-signed
+ *  https upstream and drops manual Host changes). Streams the upstream body
+ *  back as a web Response. */
+async function manualForward(
+  request: Request,
+  targetUrl: URL,
+  upstream: UpstreamRequestOverride | undefined,
+  defaultHost: string,
+  vhostHost: string,
+): Promise<Response> {
+  const isTls = targetUrl.protocol === "https:";
+  const fwdHeaders = buildForwardHeaders(request, upstream, defaultHost);
+  const upstreamRes = await new Promise<InstanceType<typeof IncomingMessage>>((resolve, reject) => {
+    const req = (isTls ? httpsRequest : httpRequest)(
+      targetUrl,
+      { method: request.method, headers: fwdHeaders, ...(isTls ? { rejectUnauthorized: false } : {}) },
+      (res: InstanceType<typeof IncomingMessage>) => resolve(res),
+    );
+    req.on("error", reject);
+    if (request.body) Readable.fromWeb(request.body as unknown as import("node:stream/web").ReadableStream).pipe(req);
+    else req.end();
+  });
+  const outHeaders = new Headers();
+  const fwdProto = request.headers.get("x-forwarded-proto") ?? new URL(request.url).protocol.replace(/:$/, "") ?? "http";
+  const map = upstreamPrefixMap(upstream?.rewrite);
+  for (const [k, v] of Object.entries(upstreamRes.headers)) {
+    if (["transfer-encoding", "connection", "content-length"].includes(k)) continue;
+    if (k === "location" && typeof v === "string") {
+      // Map the upstream prefix back first (strip/add), then make a relative
+      // external path absolute against the vhost.
+      const loc = map && upstream?.response?.redirect !== false ? mapUpstreamLocation(v, targetUrl.origin, map) : v;
+      // Relative upstream Location (e.g. vite base=/dev → 302 /dev/): make it
+      // absolute against the vhost, otherwise Next's single-argument URL
+      // parsing of a relative Location returns 500.
+      outHeaders.set(k, loc.startsWith("/") ? `${fwdProto}://${vhostHost}${loc}` : loc);
+      continue;
+    }
+    if (k === "set-cookie" && map && upstream?.response?.cookiePath !== false) {
+      for (const c of Array.isArray(v) ? v : [String(v)]) outHeaders.append(k, mapUpstreamCookiePath(c, map));
+      continue;
+    }
+    if (Array.isArray(v)) for (const x of v) outHeaders.append(k, x);
+    else outHeaders.set(k, v as string);
+  }
+  const nullBody = [204, 205, 304].includes(upstreamRes.statusCode ?? 200);
+  if (nullBody) upstreamRes.resume();
+  return new Response(nullBody ? null : (Readable.toWeb(upstreamRes) as unknown as BodyInit), {
+    status: upstreamRes.statusCode ?? 200,
+    headers: outHeaders,
+  });
 }
 
 /** basePath 目录规范化 302（no-store；与宿主 proxy.ts 同款）。 */
@@ -128,6 +233,7 @@ interface StProxyLike {
       location?: string;
       target?: string;
       upstream?: UpstreamRequestOverride;
+      protocol?: "http" | "https";
     }>;
   };
   exposes?: () => Array<Record<string, unknown> & { site?: string; name?: string; url?: string | null; running?: boolean; port?: number }>;
@@ -219,6 +325,7 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
         if (typeof allow === "function") (allow as (source: string, ttlMs?: number) => void)(origin, 60 * 60 * 1000);
       } catch { /* best effort: a malformed vhost host must not break proxying */ }
     }
+    const vhostHost = host ?? "";
     switch (decision.kind) {
       case "deny":
         return { handled: true, response: new Response(`service-tunnels: ${decision.body}`, {
@@ -234,19 +341,36 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
         // 注入按公开通道配置（该通道 expose 勾选的源）——注入是公开配置的一部分
         const injectIds = resolveExposeInject(decision.port ?? 0, decision.label);
         const externalUrl = externalPageUrl(request);
+        const scheme: "http" | "https" = decision.protocol === "https" ? "https" : "http";
         const aitiSnippet = injectIds ? aitiInjectSnippetAllowed(decision.port ?? 0, externalUrl, request.method, injectIds) : null;
         if (aitiSnippet) {
-          const injected = await aitiInjectHtml(decision.port ?? 0, request.url, aitiSnippet);
+          const injected = await aitiInjectHtml(decision.port ?? 0, request.url, aitiSnippet, scheme);
           if (injected) return { handled: true, response: injected };
         }
-        const url = new URL(applyUpstreamRewrite(decision.url ?? "/", decision.upstream?.rewrite), `http://127.0.0.1:${decision.port}`);
+        const url = new URL(applyUpstreamRewrite(decision.url ?? "/", decision.upstream?.rewrite), `${scheme}://127.0.0.1:${decision.port}`);
         // 纵深防御：decision.url 理论上只含相对路径（库 mapServicePath 产物），但
         // 若被传入协议相对/绝对路径（//host 或 http://host），URL 构造会覆盖 host →
         // 开放代理/SSRF。强制目标 hostname 回环（Next 已在 middleware 前规范化
         // // → /，此为第二道防线）。
-        const host = url.hostname.toLowerCase();
-        if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1") {
+        const targetHostname = url.hostname.toLowerCase();
+        if (targetHostname !== "127.0.0.1" && targetHostname !== "localhost" && targetHostname !== "::1") {
           return { handled: true, response: new Response("service-tunnels: invalid pipe target", { status: 403, headers: { "cache-control": "no-store" } }) };
+        }
+        if (scheme === "https") {
+          // HTTPS upstream: stream manually (Next rewrite cannot verify the local
+          // self-signed certificate and would drop manual Host overrides).
+          const isUpgrade = (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
+          if (isUpgrade) {
+            request.headers.set("host", decision.upstream?.host ? expandUpstreamVariables(decision.upstream.host, upstreamVarsFromRequest(request)) : vhostHost);
+            return { handled: true, response: new Response(null, { headers: { "x-middleware-rewrite": url.toString() } }) };
+          }
+          const defaultHost = decision.port === getPiWebPort() ? `127.0.0.1:${decision.port}` : vhostHost;
+          try {
+            return { handled: true, response: await manualForward(request, url, decision.upstream, defaultHost, vhostHost) };
+          } catch (err) {
+            console.error("[service-tunnels] pipe node:https failed:", err);
+            return { handled: true, response: new Response("service-tunnels: upstream error", { status: 502 }) };
+          }
         }
         if (decision.port === getPiWebPort()) {
           const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
@@ -259,13 +383,13 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
           if (!getAllowLocal()) {
             url.search = `${url.search ? url.search + "&" : "?"}__piSelfFwd=${issueSelfForwardToken()}`;
           }
-          request.headers.set("x-forwarded-host", host);
+          request.headers.set("x-forwarded-host", targetHostname);
           request.headers.set("x-forwarded-proto", request.headers.get("x-forwarded-proto") ?? "http");
           request.headers.set("host", `127.0.0.1:${decision.port}`);
         } else if (decision.upstream) {
           const up = decision.upstream;
           const vars = upstreamVarsFromRequest(request);
-          request.headers.set("host", up.host ? expandUpstreamVariables(up.host, vars) : host);
+          request.headers.set("host", up.host ? expandUpstreamVariables(up.host, vars) : targetHostname);
           for (const [name, value] of Object.entries(up.headers ?? {})) {
             if (value === null) request.headers.delete(name);
             else request.headers.set(name, expandUpstreamVariables(value, vars));
@@ -275,7 +399,7 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
             request.headers.set("x-forwarded-prefix", externalPrefixPath(map));
           }
         } else {
-          request.headers.set("host", host);
+          request.headers.set("host", targetHostname);
         }
         return { handled: true, response: new Response(null, {
           headers: { "x-middleware-rewrite": url.toString() },
@@ -300,6 +424,7 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
           return { handled: true, response: new Response("service-tunnels: invalid forward target", { status: 403, headers: { "cache-control": "no-store" } }) };
         }
         const targetUrl = new URL(target);
+        const targetScheme: "http" | "https" = targetUrl.protocol === "https:" ? "https" : "http";
         const upstream = decision.upstream;
         const upstreamPath = applyUpstreamRewrite(targetUrl.pathname + targetUrl.search, upstream?.rewrite);
         const effectiveTarget = new URL(upstreamPath, targetUrl.origin).toString();
@@ -311,7 +436,7 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
           // pi-web 父域），内部 URL 无外部 host 信息无法推断
           const snippet = tport ? (injectIds ? aitiInjectSnippetAllowed(tport, externalPageUrl(request), request.method, injectIds) : null) : null;
           if (snippet) {
-            const injected = await aitiInjectHtml(tport, upstreamPath, snippet);
+            const injected = await aitiInjectHtml(tport, upstreamPath, snippet, targetScheme);
             if (injected) return { handled: true, response: injected };
           }
         } catch (err) {
@@ -336,68 +461,7 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
           }) };
         }
         try {
-          const fwdHeaders: Record<string, string> = {};
-          for (const [k, v] of request.headers.entries()) fwdHeaders[k] = v;
-          fwdHeaders["host"] = targetUrl.host;
-          if (upstream) {
-            const vars = upstreamVarsFromRequest(request);
-            if (upstream.host) fwdHeaders["host"] = expandUpstreamVariables(upstream.host, vars);
-            for (const [name, value] of Object.entries(upstream.headers ?? {})) {
-              const key = name.toLowerCase();
-              if (value === null) delete fwdHeaders[key];
-              else fwdHeaders[key] = expandUpstreamVariables(value, vars);
-            }
-            const map = upstreamPrefixMap(upstream.rewrite);
-            if (map && upstream.response?.forwardedPrefix !== false && map.externalPrefix !== "/" && !fwdHeaders["x-forwarded-prefix"]) {
-              fwdHeaders["x-forwarded-prefix"] = externalPrefixPath(map);
-            }
-          }
-          delete fwdHeaders["content-length"];
-          delete fwdHeaders["transfer-encoding"];
-          delete fwdHeaders["connection"];
-          // 上游 gzip 问题：Next 对 middleware 返回的流式 Response 会丢
-          // content-encoding 头（body 仍是 gzip 二进制）→ 浏览器按明文读乱码。
-          // 删 accept-encoding 让上游返回明文，彻底绕开 gzip（内网 loopback
-          // 明文传输带宽可忽略）。
-          delete fwdHeaders["accept-encoding"];
-          const upstreamRes = await new Promise<InstanceType<typeof IncomingMessage>>((resolve, reject) => {
-            const upstreamReq = httpRequest(
-              effectiveTarget,
-              { method: request.method, headers: fwdHeaders },
-              (res: InstanceType<typeof IncomingMessage>) => resolve(res),
-            );
-            upstreamReq.on("error", reject);
-            if (request.body) Readable.fromWeb(request.body as unknown as import("node:stream/web").ReadableStream).pipe(upstreamReq);
-            else upstreamReq.end();
-          });
-          const outHeaders = new Headers();
-          const fwdProto = request.headers.get("x-forwarded-proto") ?? new URL(request.url).protocol.replace(/:$/, "") ?? "http";
-          const map = upstreamPrefixMap(upstream?.rewrite);
-          for (const [k, v] of Object.entries(upstreamRes.headers)) {
-            if (["transfer-encoding", "connection", "content-length"].includes(k)) continue;
-            if (k === "location" && typeof v === "string") {
-              // Map the upstream prefix back first (strip/add), then make a relative
-              // external path absolute against the vhost.
-              const loc = map && upstream?.response?.redirect !== false ? mapUpstreamLocation(v, targetUrl.origin, map) : v;
-              // Relative upstream Location (e.g. vite base=/dev → 302 /dev/): make it
-              // absolute against the vhost, otherwise Next's single-argument URL
-              // parsing of a relative Location returns 500.
-              outHeaders.set(k, loc.startsWith("/") ? `${fwdProto}://${host}${loc}` : loc);
-              continue;
-            }
-            if (k === "set-cookie" && map && upstream?.response?.cookiePath !== false) {
-              for (const c of Array.isArray(v) ? v : [String(v)]) outHeaders.append(k, mapUpstreamCookiePath(c, map));
-              continue;
-            }
-            if (Array.isArray(v)) for (const x of v) outHeaders.append(k, x);
-            else outHeaders.set(k, v as string);
-          }
-          const nullBody = [204, 205, 304].includes(upstreamRes.statusCode ?? 200);
-          if (nullBody) upstreamRes.resume();
-          return { handled: true, response: new Response(nullBody ? null : (Readable.toWeb(upstreamRes) as unknown as BodyInit), {
-            status: upstreamRes.statusCode ?? 200,
-            headers: outHeaders,
-          }) };
+          return { handled: true, response: await manualForward(request, new URL(effectiveTarget), upstream, targetUrl.host, host) };
         } catch (err) {
           console.error("[service-tunnels] forward node:http failed:", err);
           return { handled: true, response: new Response("service-tunnels: upstream error", { status: 502 }) };

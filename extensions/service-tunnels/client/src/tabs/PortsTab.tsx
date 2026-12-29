@@ -905,12 +905,17 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
     fetch(apiUrl(`/api/extensions/service-tunnels/status?detect=${port}`))
       .then((r) => r.json())
       .then((d: { protocol?: "http" | "https" | "tcp" }) => {
-        // 预填过方案/上次使用 → 用户保存的选择优先，探测不覆盖
-        if (!cancelled && d.protocol && !prefilledRef.current) {
-          // A dead/non-HTTP port makes the probe fall back to tcp; a clicked http(s) link
-          // must keep its scheme (URL expose dialog passes preferProtocol).
-          setProtocol(d.protocol === "tcp" && preferProtocol ? preferProtocol : d.protocol);
-        }
+        if (cancelled || !d.protocol) return;
+        // A dead/non-HTTP port makes the probe fall back to tcp; a clicked http(s) link
+        // must keep its scheme (URL expose dialog passes preferProtocol).
+        const next = d.protocol === "tcp" && preferProtocol ? preferProtocol : d.protocol;
+        setProtocol((cur) => {
+          // Prefilled preset/last-used wins over the probe, except the http→https
+          // upgrade: a saved "http" for an HTTPS-only port is a stale probe result
+          // (plaintext to an HTTPS listener can never work).
+          if (prefilledRef.current && !(cur === "http" && next === "https")) return cur;
+          return next;
+        });
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -1279,19 +1284,21 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
           </div>
         </div>
       )}
-      {/* Protocol + tunnel (tunnel/both modes only) */}
+      {/* Protocol: applies to every mode (proxy/both/tunnel pick the upstream + tunnel protocol;
+          portmap/ipv6 still use it for the proxy → app hop). */}
+      <div style={fieldRow}>
+        <span style={fieldLabel}>{t("services.exposeProtocol")}</span>
+        <div style={fieldControl}>
+          <select value={protocol} onChange={(e) => { const p = e.target.value as "http" | "https" | "tcp"; setProtocol(p); if (p === "tcp") setTunnel((cur) => (tcpTunnels.includes(cur) ? cur : (tcpTunnels[0] ?? cur))); if (p === "tcp") setMode("tunnel"); }} style={{ ...select, width: 110 }}>
+            <option value="http">http</option>
+            <option value="https">https</option>
+            <option value="tcp">tcp</option>
+          </select>
+        </div>
+      </div>
+      {/* Tunnel (tunnel/both modes only) */}
       {modeAllowsTunnel && (
         <>
-          <div style={fieldRow}>
-            <span style={fieldLabel}>{t("services.exposeProtocol")}</span>
-            <div style={fieldControl}>
-              <select value={protocol} onChange={(e) => { const p = e.target.value as "http" | "https" | "tcp"; setProtocol(p); if (p === "tcp") setTunnel((cur) => (tcpTunnels.includes(cur) ? cur : (tcpTunnels[0] ?? cur))); if (p === "tcp") setMode("tunnel"); }} style={{ ...select, width: 110 }}>
-                <option value="http">http</option>
-                <option value="https">https</option>
-                <option value="tcp">tcp</option>
-              </select>
-            </div>
-          </div>
           <div style={{ ...fieldRow, alignItems: "start" }}>
             <span style={{ ...fieldLabel, paddingTop: 4 }}>{t("services.exposeTunnelTool")}</span>
             <div style={fieldControl}>
