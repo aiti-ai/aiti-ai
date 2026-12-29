@@ -25,6 +25,7 @@ import { contentSearchApi } from "./server/search";
 import { scanNestedGitRepos } from "./server/nested-git";
 import { launchFileManager } from "./server/open-in-file-manager";
 import { desktopHost, runOnDesktop } from "./server/desktop-session";
+import { isWindowsReservedPath, lstatReserved, renameReservedToSafe, deleteReservedEntry } from "./server/win-reserved";
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -133,8 +134,36 @@ async function isWritableTarget(target: string, ctx: any): Promise<boolean> {
 const UPLOAD_MAX_FILE_BYTES = 25 * 1024 * 1024;
 const UPLOAD_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 
-/** 移入系统回收站（trash npm 包：Linux XDG / macOS 原生 / Windows 回收站；可恢复）。 */
+/** Existence check that also sees Windows reserved device-name entries (`nul`, `con`, ...). */
+function entryExists(absPath: string): boolean {
+  if (process.platform === "win32" && isWindowsReservedPath(absPath)) {
+    try { lstatReserved(absPath); return true; } catch { return false; }
+  }
+  return existsSync(absPath);
+}
+
+/**
+ * Move an entry to the system trash (trash npm package; recoverable).
+ * Windows reserved device-name entries (a real `nul` file created by a bash `> nul`
+ * redirect) are invisible to ordinary Win32 paths, so windows-trash.exe always fails:
+ * rename them to a safe sibling name through `\\?\` first, then trash that; fall back to
+ * a direct extended-path delete if rename or trash is unavailable.
+ */
 async function trashToRecycle(absPath: string): Promise<{ ok: boolean; error?: string }> {
+  if (process.platform === "win32" && isWindowsReservedPath(absPath)) {
+    const dir = dirname(absPath);
+    const label = lastSeg(absPath).replace(/[^\w.-]/g, "_").slice(0, 80);
+    const safePath = join(dir, `_aiti-trash_${Date.now()}_${randomBytes(4).toString("hex")}_${label}`);
+    if (!renameReservedToSafe(absPath, safePath).ok) return deleteReservedEntry(absPath);
+    try {
+      await trash([safePath], { glob: false });
+      return { ok: true };
+    } catch (e) {
+      const direct = deleteReservedEntry(safePath);
+      if (direct.ok) return { ok: true };
+      return { ok: false, error: String((e as Error)?.message || e) };
+    }
+  }
   try {
     // glob:false —— 路径按字面处理，避免含 * ? [] 等字符被当 glob 展开
     await trash([absPath], { glob: false });
@@ -651,7 +680,7 @@ export default {
           // realpath 校验：中间段 symlink（指向根外）会把删除引到根外；路径已存在，
           // isWritableTarget 解析其真实路径后做词法 isAllowed。
           if (!(await isWritableTarget(abs, ctx))) { errors.push({ path: raw, error: "路径不在可写范围" }); continue; }
-          if (!existsSync(abs)) { errors.push({ path: raw, error: "不存在" }); continue; }
+          if (!entryExists(abs)) { errors.push({ path: raw, error: "不存在" }); continue; }
           const r = await trashToRecycle(abs);
           if (r.ok) trashed.push(raw);
           else errors.push({ path: raw, error: r.error || "回收失败" });
