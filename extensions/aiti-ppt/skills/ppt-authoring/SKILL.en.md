@@ -56,6 +56,7 @@ paths:
 
 1. Read the matching `design.md` / `design.en.md` and `template.ppt.html` /
    `template.en.ppt.html` first; reuse the palette, type roles, card style and layout language.
+   Keep the embedded `data-aiti-player` player block untouched.
 2. Edit the project `.ppt.html` in place instead of inventing a new style; to add
    pages, duplicate existing `.slide` blocks and keep the `data-layout` semantics.
 3. Replace only placeholder copy, data and slide structure; keep fixed 1920x1080

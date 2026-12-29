@@ -331,7 +331,7 @@ const siteNarration = {
 const dom = new JSDOM(raw);
 const doc = dom.window.document;
 const title = String(args.title || doc.title || doc.querySelector("h1")?.textContent || stem).trim();
-const styles = [...doc.querySelectorAll("style")].map((s) => s.textContent || "").join("\n");
+const styles = [...doc.querySelectorAll("style:not([data-aiti-player-style])")].map((s) => s.textContent || "").join("\n");
 const slides = [...doc.querySelectorAll(".slide")];
 if (!slides.length) {
   console.error("no .slide elements found in " + deck);

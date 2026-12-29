@@ -34,12 +34,18 @@ export function withExt(p, ext) {
   return String(p).toLowerCase().endsWith(ext.toLowerCase()) ? String(p) : String(p) + ext;
 }
 
+/** File URL for a local deck; static=1 keeps embedded template players dormant for tooling. */
+export function deckFileUrl(htmlPath, { staticMode = true } = {}) {
+  const base = pathToFileURL(path.resolve(htmlPath)).href;
+  return staticMode ? base + "?static=1" : base;
+}
+
 /** Launch a headless browser and open a local HTML deck. */
-export async function openDeck(htmlPath, { width = 1920, height = 1080 } = {}) {
+export async function openDeck(htmlPath, { width = 1920, height = 1080, staticMode = true } = {}) {
   const browser = await puppeteer.launch({ headless: true });
   const page = await browser.newPage();
   await page.setViewport({ width, height, deviceScaleFactor: 1 });
-  await page.goto(pathToFileURL(path.resolve(htmlPath)).href, { waitUntil: "networkidle0" });
+  await page.goto(deckFileUrl(htmlPath, { staticMode }), { waitUntil: "networkidle0" });
   return { browser, page };
 }
 

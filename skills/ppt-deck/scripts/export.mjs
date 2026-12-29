@@ -20,11 +20,11 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL, fileURLToPath } from "node:url";
+import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer";
 import JSZip from "jszip";
 import PptxGenJS from "pptxgenjs";
-import { openDeck, parseArgs, num, fmtBytes, withExt, patchDomToPptxBundleSource } from "./lib.mjs";
+import { openDeck, deckFileUrl, parseArgs, num, fmtBytes, withExt, patchDomToPptxBundleSource } from "./lib.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -100,7 +100,7 @@ async function runEditable() {
   try {
     const page = await browser.newPage();
     await page.setViewport({ width: browserWidth, height: browserHeight });
-    await page.goto(pathToFileURL(path.resolve(html)).href, { waitUntil: "networkidle0", timeout: 300000 });
+    await page.goto(deckFileUrl(html), { waitUntil: "networkidle0", timeout: 300000 });
     await page.addScriptTag({ path: bundleFile });
     const hasLib = await page.evaluate(() => typeof window.domToPptx !== "undefined");
     if (!hasLib) throw new Error("dom-to-pptx bundle failed to load in the page");

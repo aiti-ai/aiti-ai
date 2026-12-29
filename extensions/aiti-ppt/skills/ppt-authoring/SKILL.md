@@ -53,7 +53,7 @@ outputs:
 `template.ppt.html`、设计规范 `design.md` 以及 `ppt-deck` 的 `SKILL.md` /
 `references/conversion-whitelist.md` 路径：
 
-1. 先读对应语言的 `design.md` / `design.en.md` 与 `template.ppt.html` / `template.en.ppt.html`，复用其中的色板、字体角色、卡片样式与版式语言。
+1. 先读对应语言的 `design.md` / `design.en.md` 与 `template.ppt.html` / `template.en.ppt.html`，复用其中的色板、字体角色、卡片样式与版式语言；保留标记为 `data-aiti-player` 的内嵌播放器块不要修改。
 2. 直接在项目 `.ppt.html` 上改写内容，不要另起一份脱离模板的样式；需要更多页时复制已有 `.slide` 并保留 `data-layout` 语义。
 3. 只替换占位文案、数据和页面结构；保持 1920×1080 固定 px 与转换白名单，不要引入外部图片/字体/脚本。
 4. 完成后运行 `validate.mjs` 与 `preview.mjs` 自检，保存文件并回复 done。

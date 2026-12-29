@@ -173,6 +173,11 @@ English files. Environment overrides: `AITI_PPT_TEMPLATES_DIR` (local catalog di
 `AITI_PPT_TEMPLATES_BASE` (remote base URL), `AITI_PPT_TEMPLATES_CACHE`
 (cache directory).
 
+Templates embed a marked `data-aiti-player` block (style + player divs + inline script) so
+the template HTML itself works as a playable site. Keep that block untouched; edit
+only `.slide` sections and theme CSS. The toolkit scripts open local decks with
+`?static=1` (player dormant) for validate / preview / export.
+
 When the user picks a template:
 
 1. Read the matching design guide and template (`design.md` / `template.ppt.html`, or the English pair) before writing any slide.
