@@ -37,9 +37,13 @@ export function createTerminalApp(kit, store, deps) {
       refresh();
       const sub = kit.ctx?.getExtService?.("aiti-event-bus.subscribe-topics");
       if (!sub) return;
+      let everDown = false;
       const s = sub((f) => {
         if (f.evt === "sessions") setSessions(f.sessions || []);
-      }, ["cmd-sessions"]);
+      }, ["cmd-sessions"], (status) => {
+        if (status === "reconnecting" || status === "down") everDown = true;
+        else if (status === "up" && everDown) { everDown = false; refresh(); }
+      });
       kit.aliveAdd("cmd-sessions");
       s.ready.then(refresh).catch(() => {});
       return () => { try { s.off(); } catch {} kit.aliveDel("cmd-sessions"); };

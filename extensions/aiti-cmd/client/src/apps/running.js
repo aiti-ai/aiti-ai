@@ -73,10 +73,14 @@ export function createRunningApp(kit, store, deps) {
       if (!open || filter === "history" || piView || sessView) return;
       const sub = kit.ctx?.getExtService?.("aiti-event-bus.subscribe-topics");
       if (!sub) return;
+      let everDown = false;
       const s = sub((f) => {
         if (f.evt === "sessions") setSessions(f.sessions || []);
         else if (f.evt === "pilist") setPiCmds(f.commands || []);
-      }, ["cmd-sessions", "cmd-pilist"]);
+      }, ["cmd-sessions", "cmd-pilist"], (status) => {
+        if (status === "reconnecting" || status === "down") everDown = true;
+        else if (status === "up" && everDown) { everDown = false; refresh(); }
+      });
       kit.aliveAdd("cmd-sessions", "cmd-pilist");
       s.ready.then(refresh).catch(() => {});
       return () => { try { s.off(); } catch {} kit.aliveDel("cmd-sessions", "cmd-pilist"); };

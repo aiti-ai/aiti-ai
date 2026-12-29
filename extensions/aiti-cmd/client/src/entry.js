@@ -27,10 +27,14 @@ export function createRunningEntry(kit, store) {
       pull();
       const sub = kit.ctx?.getExtService?.("aiti-event-bus.subscribe-topics");
       if (!sub) return;
+      let everDown = false;
       const s = sub((f) => {
         if (f.evt === "sessions") apply(f.sessions || [], null);
         else if (f.evt === "pilist") apply(null, f.commands || []);
-      }, ["cmd-sessions", "cmd-pilist"]);
+      }, ["cmd-sessions", "cmd-pilist"], (status) => {
+        if (status === "reconnecting" || status === "down") everDown = true;
+        else if (status === "up" && everDown) { everDown = false; pull(); }
+      });
       kit.aliveAdd("cmd-sessions", "cmd-pilist");
       return () => { try { s.off(); } catch {} kit.aliveDel("cmd-sessions", "cmd-pilist"); };
     }, []);

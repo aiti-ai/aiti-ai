@@ -6,11 +6,13 @@
  * size, tabular numerals, muted color by default — color kicks in only at high
  * load (≥70 yellow / ≥90 red, same thresholds as the dock panel's loadColor).
  *
- * Sampling discipline mirrors the dock panel: one fetch loop that only runs
- * while the document is visible (visibilitychange gates it); hidden tab → no
- * requests at all. Cadence follows the shared `interval` feature (default 3s).
+ * Sampling discipline: pushed over the event-bus SSE topic `sysmon:brief`
+ * (default 10s while at least one page subscribes; hidden tabs unsubscribe and
+ * the server sampler stops). One initial `/brief` fetch paints the first value
+ * and detects SSE support (old server / disabled bus falls back to low-frequency
+ * HTTP polling at `briefInterval`).
  * Feature `topbarChips` (toggle in the extension manager) removes the chips
- * entirely — zero render, zero polling.
+ * entirely — zero render, zero subscription/polling.
  *
  * Narrow tiers render nothing: the host passes isMobile/isCompact as slot-extra
  * data, and the stats row width on those tiers is reserved for the context %.
@@ -20,8 +22,10 @@
  * bubble and open the session panel (expected behavior).
  */
 import { useState, useEffect } from "react";
-import { apiUrl, t, extFeatures, onFeatureChange } from "./host-shim";
+import { apiUrl, t, extFeatures, onFeatureChange, getExtService, onExtServiceChange } from "./host-shim";
 import { fmtBytes } from "../../core.cjs";
+
+type SubscribeTopics = (handler: (f: any) => void, types: string[], onStatus?: (s: string) => void) => { off?: () => void; ready?: Promise<void> };
 
 function clampInt(v: unknown, fallback: number, min: number, max: number): number {
   const n = parseInt(String(v ?? ""), 10);
@@ -88,7 +92,8 @@ export function TopChips(props: { isMobile?: boolean; isCompact?: boolean }) {
   // chips disappear and the loop stops; interval edits re-gear the cadence).
   void featTick;
   const enabled = extFeatures().topbarChips !== false;
-  const intervalSec = clampInt(extFeatures().interval, 3, 1, 600);
+  const briefSec = clampInt(extFeatures().briefInterval, 10, 1, 600);
+  const wide = !props.isMobile && !props.isCompact;
 
   useEffect(() => onFeatureChange(() => setFeatTick((x: number) => x + 1)), []);
 
@@ -98,33 +103,96 @@ export function TopChips(props: { isMobile?: boolean; isCompact?: boolean }) {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
 
-  // The single sampling loop: runs only while enabled and the tab is visible;
-  // one immediate fetch then a plain timeout chain (canceled in cleanup).
+  // Sampling: initial fetch + SSE subscription (sysmon:brief), HTTP polling only as fallback.
   useEffect(() => {
-    if (!enabled || !visible) return;
+    if (!enabled || !visible || !wide) return;
     let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const tick = async () => {
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    let sub: { off?: () => void; ready?: Promise<void> } | null = null;
+    let everDown = false;
+    let offSvc: (() => void) | null = null;
+    const applyBrief = (brief: any) => {
+      if (stopped || !brief) return;
+      setErr(false);
+      setData(brief);
+      latestBrief = brief; // feeds meta.tooltip (read on hover)
+      latestAt = Date.now();
+    };
+    const pullOnce = async (): Promise<any> => {
       try {
         const r = await fetch(apiUrl("/api/extensions/aiti-sysmon/brief"), { cache: "no-store" });
-        if (stopped) return;
-        if (!r.ok) setErr(true);
-        else {
-          const brief = await r.json();
-          setErr(false);
-          setData(brief);
-          latestBrief = brief; // feeds meta.tooltip (read on hover)
-          latestAt = Date.now();
-        }
-      } catch { if (!stopped) setErr(true); }
-      if (!stopped) timer = setTimeout(tick, intervalSec * 1000);
+        if (stopped) return null;
+        if (!r.ok) { setErr(true); return null; }
+        const brief = await r.json();
+        if (stopped) return null;
+        applyBrief(brief);
+        return brief;
+      } catch {
+        if (!stopped) setErr(true);
+        return null;
+      }
     };
-    tick();
-    return () => { stopped = true; if (timer) clearTimeout(timer); };
-  }, [enabled, visible, intervalSec]);
+    const stopPolling = () => {
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    };
+    const startPolling = () => {
+      if (stopped || pollTimer) return;
+      const tick = async () => {
+        pollTimer = null;
+        if (stopped) return;
+        await pullOnce();
+        if (!stopped && !sub) pollTimer = setTimeout(tick, briefSec * 1000);
+      };
+      pollTimer = setTimeout(tick, briefSec * 1000);
+    };
+    const subscribeBus = (subscribeTopics: SubscribeTopics) => {
+      if (stopped || sub) return true;
+      try {
+        const s = subscribeTopics((frame: any) => {
+          if (frame && frame.type === "sysmon:brief") applyBrief(frame);
+        }, ["sysmon:brief"], (status: string) => {
+          if (status === "reconnecting" || status === "down") everDown = true;
+          else if (status === "up" && everDown) { everDown = false; void pullOnce(); }
+        });
+        sub = s;
+        if (s && s.ready && typeof s.ready.then === "function") {
+          s.ready.then(() => { stopPolling(); }).catch(() => {
+            try { s.off?.(); } catch { /* ignore */ }
+            if (sub === s) sub = null;
+            if (!stopped) startPolling();
+          });
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    (async () => {
+      const initial = await pullOnce();
+      if (stopped) return;
+      const sseSupported = initial?.sse === true;
+      const svc = getExtService<SubscribeTopics>("aiti-event-bus.subscribe-topics");
+      if (sseSupported && typeof svc === "function" && subscribeBus(svc)) return;
+      if (sseSupported) {
+        // Event-bus client may materialize later: switch to SSE as soon as it lands.
+        offSvc = onExtServiceChange((key, phase) => {
+          if (key !== "aiti-event-bus.subscribe-topics" || phase !== "up" || stopped) return;
+          const late = getExtService<SubscribeTopics>(key);
+          if (typeof late === "function" && subscribeBus(late)) stopPolling();
+        });
+      }
+      startPolling();
+    })();
+    return () => {
+      stopped = true;
+      stopPolling();
+      if (sub) { try { sub.off?.(); } catch { /* ignore */ } sub = null; }
+      try { offSvc?.(); } catch { /* ignore */ }
+    };
+  }, [enabled, visible, wide, briefSec]);
 
   // Narrow tiers: render nothing (row width stays with the context percentage).
-  if (props.isMobile || props.isCompact || !enabled) return null;
+  if (!wide || !enabled) return null;
 
   const cpuLoad: number | null = data?.cpu && Number.isFinite(Number(data.cpu.load)) ? Number(data.cpu.load) : null;
   const mem = data?.mem ?? null;

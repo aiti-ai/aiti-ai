@@ -3,10 +3,10 @@
  *
  * One-shot snapshot API (GET /api/extensions/aiti-sysmon/snapshot) built on the
  * `systeminformation` package (pure JS, cross-platform). Design notes:
- *   - No background timers, no server-side polling: rates (cpu load %, net rx/tx
- *     per second) are deltas computed by si internally between consecutive calls,
- *     so the client polling cadence is the sampling window. The server keeps no
- *     state beyond small TTL caches for slow-changing sections.
+ *   - No persistent background timers: rates (cpu load %, net rx/tx per second)
+ *     are deltas computed by si internally between consecutive calls. The top-bar
+ *     brief is pushed over the event bus (topic `sysmon:brief`) by a subscriber-
+ *     driven sampler: 0→1 subscribers starts it, 1→0 stops it (zero idle cost).
  *   - Slow sections (disks 30s, OS info 10min, temperature 5s) are cached so the
  *     per-poll subprocess overhead stays near zero; cpu/mem/net are cheap reads.
  *   - Temperature degrades to null (no lm-sensors / unsupported platform) and the
@@ -43,6 +43,58 @@ const tempCache = new core.TTLCache(5_000);
 const hwmonCache = new core.TTLCache(5_000);
 const briefCache = new core.TTLCache(2_000);
 let tempMissStreak = 0;
+
+// Subscriber-driven brief push (event-bus topic `sysmon:brief`). No persistent timer:
+// starts on 0→1 SSE subscribers, stops on 1→0, unref'd timeout chain while active.
+const BRIEF_TOPIC = "sysmon:brief";
+const BRIEF_DEFAULT_SEC = 10;
+let sysmonCtx: any = null;
+let briefSseAvailable = false;
+let briefSubscribed = false;
+let briefTimer: ReturnType<typeof setTimeout> | null = null;
+let briefUnwatch: (() => void) | null = null;
+
+function getService(name: string): any {
+  try { return sysmonCtx?.services?.get?.(name) ?? null; } catch { return null; }
+}
+function briefIntervalMs(): number {
+  let n = BRIEF_DEFAULT_SEC;
+  try {
+    const raw = sysmonCtx?.features?.get?.("briefInterval");
+    const parsed = parseInt(String(raw ?? ""), 10);
+    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 600) n = parsed;
+  } catch { /* default */ }
+  return n * 1000;
+}
+function stopBriefTimer(): void {
+  if (briefTimer) { clearTimeout(briefTimer); briefTimer = null; }
+}
+async function publishBriefOnce(): Promise<void> {
+  try {
+    const brief = await buildBrief();
+    const svc = getService("aiti-event-bus.publish-local") ?? getService("aiti-event-bus.publish");
+    svc?.publish?.(BRIEF_TOPIC, brief);
+  } catch { /* missing si / transient sampling error: skip this tick */ }
+}
+function scheduleBriefNext(): void {
+  if (!briefSubscribed || briefTimer) return;
+  briefTimer = setTimeout(async () => {
+    briefTimer = null;
+    if (!briefSubscribed) return;
+    await publishBriefOnce();
+    if (briefSubscribed) scheduleBriefNext();
+  }, briefIntervalMs());
+  (briefTimer as unknown as { unref?: () => void }).unref?.();
+}
+function onBriefPresence(has: boolean): void {
+  briefSubscribed = has === true;
+  if (briefSubscribed) {
+    void publishBriefOnce();
+    scheduleBriefNext();
+  } else {
+    stopBriefTimer();
+  }
+}
 
 interface HwmonSensor { chip: string; label: string; temp: number }
 
@@ -277,12 +329,14 @@ export default {
         "打开配置指南": "打开配置指南",
       },
       en: {
-        "feat.interval": "Polling interval (seconds)",
-        "feat.interval.desc": "Snapshot polling interval in seconds while the panel is expanded (default 3; invalid values fall back to the default). Nothing is sampled while the panel is collapsed or the page is hidden — zero idle server cost.",
+        "feat.interval": "Snapshot polling interval (seconds)",
+        "feat.interval.desc": "Snapshot polling interval in seconds while the panel is expanded (default 5; invalid values fall back to the default). Nothing is sampled while the panel is collapsed or the page is hidden — zero idle server cost.",
+        "feat.briefInterval": "Top-bar brief push interval (seconds)",
+        "feat.briefInterval.desc": "Push interval for the top-bar CPU/memory chips over the event-bus SSE topic sysmon:brief (default 10; only while at least one page is subscribed; invalid values fall back to default).",
         "feat.showSensors": "Show CPU temperature",
         "feat.showSensors.desc": "Shows CPU temperature (Linux needs lm-sensors; when unreadable it shows N/A with a link to the setup guide).",
         "feat.topbarChips": "Show CPU/memory in the top-bar session info",
-        "feat.topbarChips.desc": "Keeps the server CPU load and memory percentage at the end of the top-bar session info (on by default; off means zero rendering and zero sampling, switchable from the extension manager). Wide layouts only — hidden automatically on narrow screens; samples at the same interval as \"Polling interval\".",
+        "feat.topbarChips.desc": "Keeps the server CPU load and memory percentage at the end of the top-bar session info (on by default; off means zero rendering and zero sampling, switchable from the extension manager). Wide layouts only — hidden automatically on narrow screens; pushed over the event bus at the 'Top-bar brief push interval' (10s default).", 
         "sy.panel.label": "System Status",
         "sy.toolbar.label": "System Status",
         "sy.toolbar.title": "Open the system status panel",
@@ -315,9 +369,18 @@ export default {
       type: "string",
       label: "轮询间隔（秒）",
       group: "采样",
-      description: "面板展开时的快照轮询间隔秒数（默认 3；非法值回退默认）。面板折叠或页面隐藏时不采样，服务端零常驻开销。",
-      value: "3",
-      placeholder: "3",
+      description: "面板展开时的快照轮询间隔秒数（默认 5；非法值回退默认）。面板折叠或页面隐藏时不采样，服务端零常驻开销。",
+      value: "5",
+      placeholder: "5",
+    },
+    {
+      id: "briefInterval",
+      type: "string",
+      label: "顶栏摘要推送间隔（秒）",
+      group: "采样",
+      description: "顶栏 CPU/内存摘要经 event-bus SSE 主题 sysmon:brief 推送的间隔秒数（默认 10；仅在有页面订阅时采样，非法值回退默认）。",
+      value: "10",
+      placeholder: "10",
     },
     {
       id: "showSensors",
@@ -332,21 +395,37 @@ export default {
       type: "boolean",
       label: "顶栏会话信息显示 CPU/内存",
       group: "采样",
-      description: "在顶部会话信息尾部常驻显示服务器 CPU 负载与内存占用百分比（默认开；关闭即零渲染零采样，可在扩展管理里切换）。仅宽屏档显示，窄屏自动隐藏；采样间隔同「轮询间隔」。",
+      description: "在顶部会话信息尾部常驻显示服务器 CPU 负载与内存占用百分比（默认开；关闭即零渲染零采样，可在扩展管理里切换）。仅宽屏档显示，窄屏自动隐藏；经 event-bus SSE 按「顶栏摘要推送间隔」（默认 10s）推送。",
       default: true,
     },
   ],
 
   server: {
-    startup() {
+    startup(ctx: any) {
+      sysmonCtx = ctx || null;
       // Fail fast into a logged warning (never throw — a missing dep must not
       // break extension load; the API responds 503 with an install hint).
       if (!loadSi()) {
         console.warn("[aiti-sysmon] systeminformation not resolvable yet — extman reconcile will install it; API returns 503 until then (" + siError + ")");
       }
+      // Subscriber-driven SSE brief: register presence watcher if the event-bus service is up.
+      try {
+        const presence = getService("aiti-event-bus.presence");
+        if (presence && typeof presence.watch === "function" && typeof presence.hasSubscriber === "function") {
+          briefSseAvailable = true;
+          briefUnwatch = presence.watch(BRIEF_TOPIC, (has: unknown) => onBriefPresence(has === true));
+        }
+      } catch { /* event-bus absent: HTTP polling fallback */ }
     },
 
-    async shutdown() { /* no persistent resources */ },
+    async shutdown() {
+      try { briefUnwatch?.(); } catch { /* ignore */ }
+      briefUnwatch = null;
+      briefSubscribed = false;
+      stopBriefTimer();
+      briefSseAvailable = false;
+      sysmonCtx = null;
+    },
 
     async api(req: Request, ctx: any) {
       if (ctx.method !== "GET") return json({ error: "method not allowed" }, 405);
@@ -362,7 +441,7 @@ export default {
       }
       if (action === "brief") {
         try {
-          return json(await buildBrief());
+          return json({ ...(await buildBrief()), sse: briefSseAvailable });
         } catch (e: any) {
           if (e?.code === "SI_MISSING") return json({ error: "systeminformation is not installed yet (extman reconcile pending)" }, 503);
           console.error("[aiti-sysmon] brief failed:", e);

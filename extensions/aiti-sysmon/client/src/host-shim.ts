@@ -85,3 +85,15 @@ export function onFeatureChange(fn: () => void): () => void {
   if (typeof fn2 === "function") { try { return fn2(fn); } catch { /* old host */ } }
   return () => {};
 }
+/** getExtService(name): read a cross-extension client service (undefined when provider absent). */
+export function getExtService<T = unknown>(name: string): T | undefined {
+  const fn = _ctx?.getExtService as ((n: string) => unknown) | undefined;
+  if (typeof fn === "function") { try { return fn(name) as T | undefined; } catch { /* old host */ } }
+  return undefined;
+}
+/** onExtServiceChange(cb): subscribe to cross-extension service up/down transitions. */
+export function onExtServiceChange(cb: (key: string, phase: string) => void): () => void {
+  const fn = _ctx?.onExtServiceChange as ((cb: (key: string, phase: string) => void) => () => void) | undefined;
+  if (typeof fn === "function") { try { return fn(cb); } catch { /* old host */ } }
+  return () => {};
+}

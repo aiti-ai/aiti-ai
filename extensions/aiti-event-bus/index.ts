@@ -56,8 +56,49 @@ interface ConnEntry {
 }
 const conns = new Map<string, ConnEntry>();
 
+// Server-side presence: producers (sysmon sampler, cmd push gate) ask whether any live SSE
+// connection's whitelist covers a topic and watch boolean transitions (0<->1 subscribers).
+// Presence only counts explicit /subscribe whitelists (or legacy full-frame conns after their
+// first whitelist change); a brand-new conn still in the hello handshake does not flip state.
+const presenceWatchers = new Map<string, Set<(has: boolean) => void>>();
+const presenceState = new Map<string, boolean>();
+function computeHasSubscriber(type: string): boolean {
+  for (const c of conns.values()) {
+    if (frameMatches({ type }, c.types)) return true;
+  }
+  return false;
+}
+function notifyPresence(): void {
+  for (const [type, watchers] of [...presenceWatchers]) {
+    const has = computeHasSubscriber(type);
+    if (presenceState.get(type) === has) continue;
+    presenceState.set(type, has);
+    for (const cb of [...watchers]) {
+      try { cb(has); } catch { /* subscriber error must not break presence fan-out */ }
+    }
+  }
+}
+function watchPresence(type: string, cb: (has: boolean) => void): () => void {
+  let set = presenceWatchers.get(type);
+  if (!set) {
+    set = new Set();
+    presenceWatchers.set(type, set);
+    presenceState.set(type, computeHasSubscriber(type));
+  }
+  set.add(cb);
+  try { cb(presenceState.get(type) === true); } catch { /* ignore */ }
+  return () => {
+    const s = presenceWatchers.get(type);
+    if (!s) return;
+    s.delete(cb);
+    if (!s.size) { presenceWatchers.delete(type); presenceState.delete(type); }
+  };
+}
+
 /** Whether any live SSE connection's whitelist covers this topic (used by core terminal leases). */
-let subscriberProbe: ((type: string) => boolean) | null = null;
+function hasSubscriberProbe(type: string): boolean {
+  return computeHasSubscriber(type);
+}
 
 // 僵尸连接扫描：managed 且 6min 无心跳 → cleanup（断连、退订、从 conns 删除）。
 // 客户端 broker 每 90s 心跳一次（开页方案 §8：45→90s 减半空闲请求），4 次容忍。
@@ -123,13 +164,11 @@ export default {
           bus.publish(type, data ?? {});
         },
       });
-      subscriberProbe = (type: string) => {
-        for (const c of conns.values()) {
-          if (frameMatches({ type }, c.types)) return true;
-        }
-        return false;
-      };
-      (globalThis as Record<string, unknown>).__aitiEventBusHasSubscriber = subscriberProbe;
+      ctx.services?.provide?.("aiti-event-bus.presence", {
+        hasSubscriber: (type: string) => computeHasSubscriber(String(type)),
+        watch: (type: string, cb: (has: boolean) => void) => watchPresence(String(type), cb),
+      });
+      (globalThis as Record<string, unknown>).__aitiEventBusHasSubscriber = hasSubscriberProbe;
       console.log("[aiti-event-bus] 就绪 · 访问器接管 __piPageEvents（SSE sink=" + bus.sinkCount + "）");
 
       // 连接保活扫描（unref 不阻退出；reload = 新模块实例，旧实例 shutdown 停表）
@@ -151,12 +190,20 @@ export default {
       for (const cleanup of [...streams]) {
         try { cleanup(); } catch { /* noop */ }
       }
+      // Notify remaining watchers that subscribers dropped to zero (producers stop sampling/pushing), then clear.
+      for (const [type, watchers] of [...presenceWatchers]) {
+        if (presenceState.get(type) !== false) {
+          presenceState.set(type, false);
+          for (const cb of [...watchers]) { try { cb(false); } catch { /* ignore */ } }
+        }
+      }
+      presenceWatchers.clear();
+      presenceState.clear();
       if (connSweeper) { clearInterval(connSweeper); connSweeper = null; }
       const probeHost = globalThis as Record<string, unknown>;
-      if (subscriberProbe && probeHost.__aitiEventBusHasSubscriber === subscriberProbe) {
+      if (probeHost.__aitiEventBusHasSubscriber === hasSubscriberProbe) {
         delete probeHost.__aitiEventBusHasSubscriber;
       }
-      subscriberProbe = null;
       // 清跨 reload 登记（仅当还是自己登记的——防 reload 堆叠时误删新实例的注册表）
       const gSd = globalThis as Record<string, unknown>;
       if (gSd[STREAMS_SLOT] === streams) gSd[STREAMS_SLOT] = null;
@@ -209,6 +256,7 @@ async function subscribeApi(req: Request): Promise<Response> {
     });
   }
   c.types = body!.types === null ? null : new Set(body!.types as string[]);
+  notifyPresence();
   // 白名单变更诊断（2026-11-04「列表状态失聪」定案用）：低频（仅订阅变化），
   // 出问题时 journal 直接显示各连接的 types 状态——running 是否在列一眼可见。
   console.log(`[aiti-event-bus] subscribe conn=${connId.slice(-8)} types=${body!.types === null ? "ALL" : `[${(body!.types as string[]).join(",")}]`}`);
@@ -230,6 +278,7 @@ function eventsSse(req: Request): Response {
         closed = true;
         streams.delete(cleanup);
         conns.delete(connId);
+        notifyPresence();
         clearInterval(heartbeat);
         unsub();
         console.log(`[aiti-event-bus] SSE close conn=${connId.slice(-8)}`);

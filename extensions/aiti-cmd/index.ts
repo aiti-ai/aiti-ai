@@ -1136,19 +1136,25 @@ export default {
       // aiti-event-bus 发布出口（aiti-cmd 自管理是否发送；惰性现取——event-bus 晚加载/缺席均安全）。
       // 终端帧是高频大流量 → 走 publish-local（直连总线，不双喂 core route）；
       // local 缺席（旧版 event-bus）时退回全局 publish 出口。
+      const serviceGet = (name: string): any => {
+        try { return (ctx as any)?.services?.get?.(name) ?? null; } catch { return null; }
+      };
       const publish = (type: string, data: Record<string, unknown>) => {
         try {
-          const last = aliveMap.get(type);
-          if (last !== undefined && Date.now() - last > ALIVE_TIMEOUT_MS) return; // 订阅已停止：停推
-          // exit frame → server-side listeners (aiti-cmd.on-exit service; the alive/stop-push gate does not affect this fan-out)
+          // exit frame -> server-side listeners (always fires; independent of subscriber gates)
           if (data && (data as { evt?: string }).evt === "exit" && type.startsWith("cmd-")) {
             const d = data as { code?: number | null; signal?: string | null; durationMs?: number; cmd?: string; source?: string; cwd?: string; cancelled?: boolean };
             for (const l of exitListeners) {
               try { l({ sessionId: type.slice(4), code: d.code ?? null, signal: d.signal ?? null, durationMs: d.durationMs, cmd: d.cmd, source: d.source, cwd: d.cwd, cancelled: d.cancelled === true }); } catch {}
             }
           }
-          const svc = (ctx.services as { get?: (n: string) => { publish?: (t: string, d: Record<string, unknown>) => void } | undefined } | undefined);
-          (svc?.get?.("aiti-event-bus.publish-local") ?? svc?.get?.("aiti-event-bus.publish"))?.publish?.(type, data);
+          const last = aliveMap.get(type);
+          if (last !== undefined && Date.now() - last > ALIVE_TIMEOUT_MS) return; // legacy client stopped heartbeating
+          // Presence gate: no SSE whitelist coverage and no fresh legacy /alive => stop pushing.
+          // Old event-bus without presence service keeps the legacy optimistic behavior.
+          const presence = serviceGet("aiti-event-bus.presence");
+          if (presence && typeof presence.hasSubscriber === "function" && presence.hasSubscriber(type) === false && last === undefined) return;
+          (serviceGet("aiti-event-bus.publish-local") ?? serviceGet("aiti-event-bus.publish"))?.publish?.(type, data);
         } catch {}
       };
       runner = createRunner(audit, store, dirCache, publish);

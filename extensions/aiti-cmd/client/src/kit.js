@@ -380,36 +380,20 @@ export function createKit(ctx) {
   };
   const SOURCE_LABEL = { manual: t("cmd.k222"), message: t("cmd.k300"), shell: t("cmd.k325"), favorite: t("cmd.k245"), "asr-selfheal": t("cmd.k31"), schedule: t("cmd.k190"), suggest: t("cmd.k338"), "ai-helper": "AI", codebuddy: "CodeBuddy", service: t("cmd.k276"), unknown: t("cmd.k278") };
 
-  // ---------- terminal stream keepalive (the event bus stops publishing idle types) ----------
-  // While a subscription is live we POST /alive every 15s; the backend stops pushing a type
-  // that has not been refreshed for 45s (panel closed → source goes quiet).
-  // Ref-counted per type: the running and terminal windows may subscribe to the same topic,
-  // so one window closing must not stop the stream for the other.
+  // ---------- terminal stream subscription tracking (no HTTP heartbeat) ----------
+  // The server gates pushes on event-bus subscription presence (SSE topic whitelist), so
+  // no /alive POST or 15s timer is needed. aliveAdd/aliveDel stay as ref-counted tokens
+  // because multiple windows (running + terminal) can share a topic; cleanup remains symmetric.
   const aliveTypes = new Map();
-  let aliveTimer = null;
-  const alivePing = () => {
-    if (!aliveTypes.size) return;
-    try { fetch(api("/alive"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ types: [...aliveTypes.keys()] }) }).catch(() => {}); } catch {}
-  };
   const aliveAdd = (...types) => {
-    let added = false;
-    for (const ty of types) {
-      const n = aliveTypes.get(ty) || 0;
-      aliveTypes.set(ty, n + 1);
-      if (!n) added = true;
-    }
-    if (added) alivePing(); // report immediately so the backend flips from optimistic to managed
-    if (!aliveTimer) aliveTimer = setInterval(alivePing, 15000);
+    for (const ty of types) aliveTypes.set(ty, (aliveTypes.get(ty) || 0) + 1);
   };
   const aliveDel = (...types) => {
-    let removed = false;
     for (const ty of types) {
       const n = aliveTypes.get(ty) || 0;
       if (n <= 0) continue;
-      if (n === 1) { aliveTypes.delete(ty); removed = true; } else aliveTypes.set(ty, n - 1);
+      if (n === 1) aliveTypes.delete(ty); else aliveTypes.set(ty, n - 1);
     }
-    if (removed) alivePing();
-    if (!aliveTypes.size && aliveTimer) { clearInterval(aliveTimer); aliveTimer = null; }
   };
 
   // live shell cwd: GET /sessions/{id}/cwd reads the interactive shell's real pwd; failures

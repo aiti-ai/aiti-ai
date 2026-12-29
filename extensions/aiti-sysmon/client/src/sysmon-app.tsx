@@ -117,7 +117,7 @@ export function SnapshotApp() {
 
   // featTick in deps re-reads features after extension-manager edits.
   void featTick;
-  const featInterval = clampInt(extFeatures().interval, 3, 1, 600);
+  const featInterval = clampInt(extFeatures().interval, 5, 1, 600);
   const showSensors = extFeatures().showSensors !== false;
   const intervalSec = intervalSel ?? featInterval;
   const active = !paused && visible && !collapsed;
