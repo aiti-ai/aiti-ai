@@ -13,7 +13,6 @@
  * same semantics.
  */
 /** Persisted form of a draft image (base64 data, no previewUrl). */
-import { restoreDraftSubmission } from "../draft-store.ts";
 export interface ChatDraftImage {
   data: string;
   mimeType: string;
@@ -66,12 +65,7 @@ export function getDraftApi(): DraftApi | null {
 /** Core-side sole write entry point: prefer the new primitives; with an old keeper (no applyIntent) fall back to v1 methods emulating the same semantics. */
 export function applyDraftIntent(intent: DraftIntent): void {
   const a = api;
-  if (!a) {
-    // Before the draft-keeper registers (tests, first paint), a rejected
-    // submission still has to land back in the draft slot.
-    if (intent.type === "rejected") restoreDraftSubmission(intent.key, intent.text, intent.images);
-    return;
-  }
+  if (!a) return;
   if (typeof a.applyIntent === "function") {
     a.applyIntent(intent);
     return;

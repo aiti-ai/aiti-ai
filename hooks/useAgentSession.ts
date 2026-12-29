@@ -28,7 +28,7 @@ import { isBlockingExtensionUiRequest } from "@/lib/browser-notifications";
 import { normalizeToolCalls } from "@/lib/normalize";
 import { AgentCommandError, agentStatusUrl, EXTENSION_REPORTED_CODE, describeAgentCommandError, isPromptRejectedError, isTransportLoadError, sendAgentCommand } from "@/lib/agent-client";
 import type { ChatDraftImage } from "@/lib/composer/draft-api";
-import { applyDraftIntent } from "@/lib/composer/draft-api";
+import { applyDraftIntent, getDraftApi } from "@/lib/composer/draft-api";
 import type { PendingRecoveryItem, QueueEntry, QueueEntryInput, QueueTrashItem } from "@/lib/queue-store";
 
 import { createSideChat, SIDE_REFUSAL_MESSAGES } from "@/lib/side-chat-client";
@@ -1499,7 +1499,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const intentKey = targetDraftKey ?? composerDraftKey;
     if (!intentKey) return;
     // Alias (provisional→sid) resolution belongs to the draft keeper; when the target is the current composer, the keeper writes it back into the input
-    applyDraftIntent({ type: "rejected", key: intentKey, text, images: draftImages });
+    if (getDraftApi()) applyDraftIntent({ type: "rejected", key: intentKey, text, images: draftImages });
+    else restoreDraftSubmission(intentKey, text, draftImages);
   }, [composerDraftKey, newSessionDraftKey]);
 
   // Editing a past message only prefills the composer; the branch moves when it is sent,

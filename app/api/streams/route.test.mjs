@@ -20,7 +20,7 @@ const id = (digit) => String(digit).repeat(32);
 const ask = (method, hub, body, signal) => new NextRequest(`http://127.0.0.1:30141/api/streams?id=${hub}`, {
   method, body: typeof body === "string" ? body : JSON.stringify(body), headers: { "Content-Type": "application/json" }, signal,
 });
-const watchUrl = (path) => `/api/files${path.split("/").map(encodeURIComponent).join("/")}?type=watch&holder=page-1`;
+const watchUrl = (path) => `/api/files/${path.split(/[/\\]/).map(encodeURIComponent).join("/")}?type=watch&holder=page-1`;
 
 async function until(read, pattern) {
   const start = Date.now();
