@@ -3049,11 +3049,6 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
             {exporting ? <><span className="ppt-spin" /> 导出中…</> : "导出 PPTX"}
           </button>
           <button className="ppt-btn" disabled={videoBusy} onClick={exportVideo}>{videoBusy ? "导出视频中…" : "导出视频"}</button>
-          <select className="ppt-sel" value={pubTarget} onChange={(e: any) => setPubTarget((e.target as HTMLSelectElement).value as "local" | "github-pages" | "edgeone")}>
-            <option value="local">仅生成站点</option>
-            <option value="github-pages">GitHub Pages</option>
-            <option value="edgeone">EdgeOne</option>
-          </select>
           <button className="ppt-btn" onClick={openPlayerLibrary}>播放器库</button>
           <button className="ppt-btn" disabled={pubBusy} onClick={() => { setExportOptsMsg(""); setPublishDialogOpen(true); }}>
             {pubBusy ? "发布中…" : pubTarget === "local" ? "生成站点" : "发布"}
@@ -3265,6 +3260,13 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
             </span>
           </div>
           <div className="ppt-optssub">点击「播放器库…」可查看/复制预置播放器，并增删改查自己的播放器（名称、引擎/主题、主色、配置与自定义 CSS/JS）。生成后也可在 index.html 的 aiti-player-config 中继续调整。</div>
+          <div className="ppt-optslabel">发布目标</div>
+          <select className="ppt-sel" value={pubTarget} onChange={(e: any) => setPubTarget((e.target as HTMLSelectElement).value as "local" | "github-pages" | "edgeone")}>
+            <option value="local">仅生成站点（本地）</option>
+            <option value="github-pages">GitHub Pages</option>
+            <option value="edgeone">EdgeOne</option>
+          </select>
+          <div className="ppt-optssub">仅生成站点：本地输出静态站点；GitHub Pages / EdgeOne：生成并发布到对应平台（需确认）。</div>
           <div className="ppt-optslabel">导出路径</div>
           <div className="ppt-optsdirrow">
             <input
