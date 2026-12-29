@@ -26,6 +26,7 @@ function trimTrailingSeparators(path: string): string {
 export type FileIconCategory =
   | "typescript" | "javascript" | "python" | "code" | "json" | "markdown" | "html" | "css"
   | "config" | "image" | "video" | "audio" | "archive" | "excel" | "sheet" | "slides"
+  | "deck" | "scene"
   | "word" | "pdf" | "text" | "shell" | "lock" | "docker" | "git" | "secret"
   | "default" | "folder";
 
@@ -113,6 +114,23 @@ export const FILE_TYPE_ICON_NODES: Record<FileIconCategory, DockIconNode[]> = {
     ...FILE_BASE,
     { tag: "path", attrs: { d: "M9.5 16.5v-5h2.3a1.7 1.7 0 0 1 0 3.4H9.5" } },
   ],
+  // aiti-ppt deck (*.ppt.html): presentation screen with title/body lines.
+  deck: [
+    { tag: "rect", attrs: { x: 2, y: 3, width: 20, height: 14, rx: 2 } },
+    { tag: "path", attrs: { d: "M8 21h8" } },
+    { tag: "path", attrs: { d: "M12 17v4" } },
+    { tag: "path", attrs: { d: "M7 8h10" } },
+    { tag: "path", attrs: { d: "M7 12h6" } },
+  ],
+  // Video Studio project marker (scene.json): clapperboard with a play triangle.
+  scene: [
+    { tag: "rect", attrs: { x: 2, y: 6, width: 20, height: 14, rx: 2 } },
+    { tag: "path", attrs: { d: "M2 10h20" } },
+    { tag: "path", attrs: { d: "M6 4l3 4" } },
+    { tag: "path", attrs: { d: "M11 4l3 4" } },
+    { tag: "path", attrs: { d: "M16 4l3 4" } },
+    { tag: "path", attrs: { d: "M10 13l5 3-5 3z" } },
+  ],
   word: [
     ...FILE_BASE,
     { tag: "polyline", attrs: { points: "8 11.5 9.4 16.5 11.5 12.8 13.6 16.5 15 11.5" } },
@@ -152,6 +170,7 @@ export const FILE_ICON_TINT: Record<FileIconCategory, string | null> = {
   json: "#8a94a0", markdown: "#9aa0a6", html: "#e34f26", css: "#42a5f5",
   config: "#cb171e", image: "#a78bfa", video: "#c084fc", audio: "#34d399",
   archive: "#d97706", excel: "#107c41", sheet: "#0d9488", slides: "#d24726",
+  deck: "#d24726", scene: "#c084fc",
   word: "#2563eb", pdf: "#ef4444", text: null, shell: "#89e051",
   lock: "#a16207", docker: "#2496ed", git: "#e85842", secret: "#eab308",
   default: null, folder: null,
@@ -197,6 +216,8 @@ const WHOLE_NAME_RULES: Array<{ re: RegExp; category: FileIconCategory }> = [
   { re: /^\.git/i, category: "git" },
   { re: /^\.env/i, category: "secret" },
   { re: /^makefile/i, category: "shell" },
+  { re: /\.ppt\.html$/i, category: "deck" },
+  { re: /^scene\.json$/i, category: "scene" },
   { re: /^package-lock\.json$/i, category: "lock" },
   { re: /^pnpm-lock\.yaml$/i, category: "lock" },
   { re: /^composer\.lock$/i, category: "lock" },

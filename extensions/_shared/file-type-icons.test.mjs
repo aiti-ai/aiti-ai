@@ -26,6 +26,10 @@ test("extension mapping covers the main types", () => {
   assert.equal(fileIconCategory("metrics-2026.xlsx"), "excel");
   assert.equal(fileIconCategory("metrics-2026.csv"), "sheet");
   assert.equal(fileIconCategory("kickoff-deck.pptx"), "slides");
+  assert.equal(fileIconCategory("kickoff-deck.ppt.html"), "deck");
+  assert.equal(fileIconCategory("scene.json"), "scene");
+  assert.equal(fileIconCategory("other.json"), "json");
+  assert.equal(fileIconCategory("index.html"), "html");
   assert.equal(fileIconCategory("meeting-notes.docx"), "word");
   assert.equal(fileIconCategory("error-stack.log"), "text");
   assert.equal(fileIconCategory("backup.sh"), "shell");
@@ -49,6 +53,13 @@ test("whole-name rules win over extension mapping", () => {
 test("dir flag forces the folder category", () => {
   assert.equal(fileIconCategory("whatever.txt", true), "folder");
   assert.equal(fileIconCategory("src", true), "folder");
+});
+
+test("deck and scene categories carry distinct glyphs and tints", () => {
+  assert.notEqual(FILE_ICON_TINT.deck, null);
+  assert.notEqual(FILE_ICON_TINT.scene, null);
+  assert.ok(FILE_TYPE_ICON_NODES.deck.some((n) => n.tag === "rect"));
+  assert.ok(FILE_TYPE_ICON_NODES.scene.some((n) => n.tag === "path" && n.attrs.d === "M10 13l5 3-5 3z"));
 });
 
 test("every category has glyph nodes; tint palette is aligned", () => {
