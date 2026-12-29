@@ -305,8 +305,10 @@ html.dark .ppt-pubbox { color-scheme: dark; }
 .ppt-plibmask { position: fixed; inset: 0; z-index: 2147483500; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; padding: 12px; box-sizing: border-box; }
 .ppt-plibbox { width: min(1040px, calc(100vw - 24px)); height: min(780px, calc(100vh - 24px)); display: flex; flex-direction: column; background: var(--bg-panel, #fff); color: var(--text, #1a1a1a); border: 1px solid var(--border, #e0e0e0); border-radius: 12px; box-shadow: 0 24px 80px rgba(0,0,0,.35); overflow: hidden; font-size: 13px; }
 .ppt-plibhead { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border, #e0e0e0); flex-shrink: 0; }
-.ppt-plibhead b { font-size: 15px; }
-.ppt-plibhead .ppt-x { margin-left: auto; }
+.ppt-plibhead b { font-size: 15px; flex-shrink: 0; }
+.ppt-plibhead .ppt-sub { flex: 1; min-width: 0; }
+.ppt-plibheadactions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
+.ppt-plibhead .ppt-x { margin-left: 0; }
 .ppt-plibbody { flex: 1; min-height: 0; display: flex; }
 .ppt-plibleft { width: 286px; flex-shrink: 0; border-right: 1px solid var(--border, #e0e0e0); background: var(--bg, #f8f9fb); display: flex; flex-direction: column; min-height: 0; }
 .ppt-plibleftop { padding: 10px; display: flex; gap: 6px; align-items: center; border-bottom: 1px solid var(--border, #e5e7eb); }
@@ -344,6 +346,14 @@ html.dark .ppt-pubbox { color-scheme: dark; }
   .ppt-plibbody { flex-direction: column; }
   .ppt-plibleft { width: auto; max-height: 40%; border-right: none; border-bottom: 1px solid var(--border, #e0e0e0); }
   .ppt-plibrow2 { flex-direction: column; }
+}
+@media (max-width: 640px) {
+  .ppt-plibmask { padding: 0; }
+  .ppt-plibbox { width: 100vw; height: 100vh; height: 100dvh; border-radius: 0; }
+  .ppt-plibhead { padding: 10px 12px; gap: 6px; }
+  .ppt-plibhead .ppt-sub { display: none; }
+  .ppt-plibright { padding: 10px 12px; }
+  .ppt-plibactions .ppt-btn, .ppt-plibcodehead .ppt-btn { padding: 6px 10px; font-size: 12.5px; }
 }
 .ppt-fixmask { position: fixed; inset: 0; z-index: 2147483500; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
 .ppt-fixbox { width: min(580px, calc(100vw - 24px)); background: var(--bg, #fff); color: var(--text, #1a1a1a); border-radius: 12px; box-shadow: 0 16px 64px rgba(0,0,0,.3); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
@@ -3446,12 +3456,28 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
 
     {playerLibOpen ? (
       <div className="ppt-plibmask" onClick={() => { if (!playerLibBusy) setPlayerLibOpen(false); }}>
-        <div className="ppt-plibbox" onClick={(e: any) => e.stopPropagation()} role="dialog" aria-modal="true" data-modal-dialog="1" tabIndex={-1} onKeyDown={(e: any) => { if (e.key === "Escape" && !playerLibBusy) { e.stopPropagation(); setPlayerLibOpen(false); } }}>
-          <div className="ppt-plibhead">
+        <div
+          className="ppt-plibbox"
+          onClick={(e: any) => e.stopPropagation()}
+          role="dialog"
+          aria-label="播放器库"
+          tabIndex={-1}
+          data-ext-float="1"
+          data-ext-float-key="aiti-ppt:player-library"
+          data-ext-float-w={1040}
+          data-ext-float-h={780}
+          data-ext-float-min-w={560}
+          data-ext-float-min-h={420}
+          data-ext-float-full="1"
+          onKeyDown={(e: any) => { if (e.key === "Escape" && !playerLibBusy) { e.stopPropagation(); setPlayerLibOpen(false); } }}
+        >
+          <div className="ppt-plibhead" data-ext-float-drag="1">
             <b>播放器库</b>
             <span className="ppt-sub">预置播放器可查看 / 复制；我的播放器支持新建、编辑、复制、删除与搜索</span>
-            <button className="ppt-btn" onClick={() => loadPlayers(undefined, false)} disabled={playerLibLoading || playerLibBusy}>刷新</button>
-            <button className="ppt-x" aria-label="关闭" title="关闭" disabled={playerLibBusy} onClick={() => setPlayerLibOpen(false)}>✕</button>
+            <div className="ppt-plibheadactions">
+              <button className="ppt-btn" onClick={() => loadPlayers(undefined, false)} disabled={playerLibLoading || playerLibBusy}>刷新</button>
+              <button className="ppt-x" aria-label="关闭" title="关闭" disabled={playerLibBusy} onClick={() => setPlayerLibOpen(false)}>✕</button>
+            </div>
           </div>
           <div className="ppt-plibbody">
             <aside className="ppt-plibleft">

@@ -30,6 +30,8 @@ HTML deck ⇄ PowerPoint, inside pi-web.
 - **Player library**: browse/copy the built-in player presets and manage your
   own players (create, view, edit, duplicate, delete, search) with custom
   engine/theme, accent, autoplay config and directly editable full CSS/JS code.
+  The library opens as an aiti-float floating window (drag, edge resize,
+  maximize button) and goes full-screen automatically on small screens.
 - Lazy multi-page loading: a streaming index splits `*.ppt.html` into byte-range
   slide chunks (image CSS vars resolved per chunk); preview/presentation fetch
   only the current page window and the raw source editor loads on demand.
