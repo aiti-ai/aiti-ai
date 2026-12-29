@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { homedir, tmpdir } from "node:os";
 import {
   initWorkspaces, listWorkspaces, listAllProjects, addWorkspace, updateWorkspace,
   removeWorkspace, ensureCurrentWorkspace, resolveProject, requireProject, parseProjectKey, findWorkspaceByPath,
+  isBroadWorkspaceRoot,
   MAX_UNPINNED,
 } from "../server/workspaces.ts";
 
@@ -83,4 +84,20 @@ test("current cwd is auto-added once and does not duplicate", () => {
   removeWorkspace(first.workspace.id);
   assert.equal(ensureCurrentWorkspace(root).workspace, null);
   rmSync(tmp, { recursive: true, force: true });
+});
+
+test("R6: isBroadWorkspaceRoot refuses home, ancestors of home and filesystem roots", () => {
+  const home = homedir();
+  assert.equal(isBroadWorkspaceRoot(home), true, "home itself is broad");
+  if (dirname(home) !== home) assert.equal(isBroadWorkspaceRoot(dirname(home)), true, "home ancestor is broad");
+  if (process.platform !== "win32") assert.equal(isBroadWorkspaceRoot("/"), true, "filesystem root is broad");
+  const tmp = mkdtempSync(join(tmpdir(), "vs-broad-"));
+  try {
+    const normal = join(tmp, "workspace", "project");
+    mkdirSync(normal, { recursive: true });
+    assert.equal(isBroadWorkspaceRoot(join(tmp, "workspace")), false, "ordinary project workspace is not broad");
+    assert.equal(isBroadWorkspaceRoot(normal), false);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

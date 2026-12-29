@@ -21,6 +21,9 @@ import { BROWSER_CHECK_KINDS, CHECK_EXEMPT_ACTIONS, CHECK_ONFAIL, DESKTOP_CHECK_
 export type { ScenePacing } from "../shared/pacing.ts";
 export type { PolyphoneRule, ScenePronounce } from "../shared/pronounce.ts";
 
+/** Type marker written by defaultScene / writeSceneFile (P1b); legacy scenes without it stay valid. */
+export const SCENE_FORMAT = "video-studio-scene@2";
+
 export interface SceneTarget {
   url: string;
   /** host (default), the aiti-ui-env default virtual VNC display, or `vnc:<n>` for one screen. */
@@ -488,6 +491,8 @@ export interface SceneFilm {
 }
 
 export interface DemoScene {
+  /** Explicit scene format marker; absent on legacy files (kept valid). */
+  aitiFormat?: string;
   name: string;
   /** browser (default), desktop system recording (ffmpeg x11grab), or film (seek-driven local HTML animation). */
   surface?: "browser" | "desktop" | "film";
@@ -1200,6 +1205,16 @@ export function validateScene(raw: unknown, opts?: { checksMode?: "on" | "off" }
   }
   const s = raw as Record<string, unknown>;
   const filmSurface = s.surface === "film";
+
+  // type marker (P1b): absent = legacy scene (accepted); known value = ours;
+  // unknown version warns (forward-compatible); malformed type errors.
+  if (s.aitiFormat !== undefined) {
+    if (typeof s.aitiFormat !== "string" || !/^video-studio-scene@\d+$/.test(s.aitiFormat)) {
+      errors.push("aitiFormat: must be a video-studio-scene@<version> string");
+    } else if (s.aitiFormat !== SCENE_FORMAT) {
+      warnings.push(`aitiFormat: unknown scene version ${s.aitiFormat} (this build supports ${SCENE_FORMAT})`);
+    }
+  }
 
   // name
   if (typeof s.name !== "string" || !s.name.trim()) errors.push("name: non-empty string required");
@@ -2366,6 +2381,7 @@ export function evalWhen(expr: string | undefined, vars: Record<string, unknown>
 export function defaultScene(name: string, pacing?: ScenePacing, language: string = DEFAULT_BASE_LANGUAGE): DemoScene {
   const active = normalizeLanguage(language, DEFAULT_BASE_LANGUAGE);
   return {
+    aitiFormat: SCENE_FORMAT,
     name,
     baseLanguage: DEFAULT_BASE_LANGUAGE,
     language: active,

@@ -529,3 +529,23 @@ test("ai-decide can feed annotate.from and inspect validates selectors", () => {
   const badInspect = validateScene(v2({ steps: [{ action: "inspect", selectors: [] }] }));
   assert.ok(badInspect.errors.some((e) => /\.selectors:/.test(e)));
 });
+
+test("P1b scene format marker: defaultScene carries it, legacy is accepted, bad types fail", () => {
+  const d = defaultScene("marker-test");
+  assert.equal(d.aitiFormat, "video-studio-scene@2");
+  assert.equal(validateScene(d).ok, true);
+  // legacy scene without a marker still validates
+  assert.equal(validateScene(baseScene()).ok, true);
+  // known value accepted
+  assert.equal(validateScene({ ...baseScene(), aitiFormat: "video-studio-scene@2" }).ok, true);
+  // unknown future version: warning (forward compatible), not an error
+  const future = validateScene({ ...baseScene(), aitiFormat: "video-studio-scene@9" });
+  assert.equal(future.ok, true);
+  assert.ok(future.warnings.some((w) => w.includes("unknown scene version")));
+  // malformed value: error
+  const bad = validateScene({ ...baseScene(), aitiFormat: 42 });
+  assert.equal(bad.ok, false);
+  assert.ok(bad.errors.some((e) => e.includes("aitiFormat")));
+  const bad2 = validateScene({ ...baseScene(), aitiFormat: "scene-v2" });
+  assert.equal(bad2.ok, false);
+});

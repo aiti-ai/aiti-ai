@@ -27,6 +27,8 @@ test("createProject writes a validating scene template", () => {
   try {
     const { id } = createProject(root, "Happy Path");
     assert.ok(existsSync(join(studioRoot(root), id, "scene.json")));
+    const raw = JSON.parse(readFileSync(join(studioRoot(root), id, "scene.json"), "utf8"));
+    assert.equal(raw.aitiFormat, "video-studio-scene@2");
     const scene = loadValidatedScene(projectDir(root, id));
     assert.equal(scene.name, "Happy Path");
     const list = listProjects(root);
@@ -42,7 +44,11 @@ test("writeSceneFile rejects invalid scenes; accepts good ones", () => {
     const { id } = createProject(root, "s");
     const dir = projectDir(root, id);
     assert.throws(() => writeSceneFile(dir, { name: "broken" }), /steps/);
-    writeSceneFile(dir, { ...JSON.parse(readFileSync(join(dir, "scene.json"), "utf8")), steps: [{ action: "wait", ms: 50 }] });
+    // legacy input without aitiFormat gains the marker on write
+    writeSceneFile(dir, { name: "legacy", target: { url: "https://example.com/", viewport: { width: 1280, height: 720 } }, steps: [{ action: "wait", ms: 50 }] });
+    const raw = JSON.parse(readFileSync(join(dir, "scene.json"), "utf8"));
+    assert.equal(raw.aitiFormat, "video-studio-scene@2");
+    assert.equal(raw.name, "legacy");
     assert.equal(loadValidatedScene(dir).steps.length, 1);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

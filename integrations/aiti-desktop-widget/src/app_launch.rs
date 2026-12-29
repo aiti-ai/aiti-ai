@@ -13,6 +13,7 @@
 
 use crate::app_manifest::ResolvedApp;
 use crate::local_server;
+use crate::open_file::OpenFileHost;
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -91,10 +92,12 @@ pub fn find_runtime(dirs: &[PathBuf]) -> Option<Runtime> {
 }
 
 pub enum Nav {
-    Url(String),
+    Url { url: String, local_fs: bool },
     Home,
     /// A second launch asked the existing window to come forward.
     Show,
+    /// The launcher forwarded a pending local file (home topology stdout event).
+    OpenFile { path: String, request_id: String },
     /// The launcher process ended with this exit code.
     Exited(i32),
 }
@@ -310,7 +313,7 @@ fn urlencode(value: &str) -> String {
         .collect()
 }
 
-fn launcher_command(app: &ResolvedApp, runtime: &Runtime) -> Command {
+fn launcher_command(app: &ResolvedApp, runtime: &Runtime, open_file: Option<&str>) -> Command {
     let mut cmd = Command::new(&runtime.bin);
     // node/bun are console programs: without CREATE_NO_WINDOW a windows GUI
     // process spawning one gets a black console window that lives as long as
@@ -326,6 +329,11 @@ fn launcher_command(app: &ResolvedApp, runtime: &Runtime) -> Command {
     }
     cmd.arg(&app.entry);
     cmd.args(&app.manifest.launcher.args);
+    if let Some(path) = open_file {
+        // Home-flow pending file: lets the home page show the banner and guards
+        // against the launcher having no shell->launcher stdin channel.
+        cmd.arg("--open-file").arg(path);
+    }
     for (key, value) in &app.manifest.launcher.env {
         cmd.env(key, value);
     }
@@ -364,12 +372,35 @@ fn read_launcher(
                 Ok(value) if value.get("t").and_then(Value::as_str) == Some("launcher") => {
                     if let Some(url) = value.get("url").and_then(Value::as_str) {
                         *launcher_url.lock().unwrap() = Some(url.to_string());
-                        let _ = tx.send(Nav::Url(url.to_string()));
+                        let _ = tx.send(Nav::Url {
+                            url: url.to_string(),
+                            local_fs: false,
+                        });
                     }
                 }
                 Ok(value) if value.get("t").and_then(Value::as_str) == Some("navigate") => {
                     if let Some(url) = value.get("url").and_then(Value::as_str) {
-                        let _ = tx.send(Nav::Url(url.to_string()));
+                        let local_fs = value
+                            .get("localFs")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        let _ = tx.send(Nav::Url {
+                            url: url.to_string(),
+                            local_fs,
+                        });
+                    }
+                }
+                Ok(value) if value.get("t").and_then(Value::as_str) == Some("open-file") => {
+                    if let Some(path) = value.get("path").and_then(Value::as_str) {
+                        let request_id = value
+                            .get("requestId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let _ = tx.send(Nav::OpenFile {
+                            path: path.to_string(),
+                            request_id,
+                        });
                     }
                 }
                 Ok(value) if value.get("t").and_then(Value::as_str) == Some("home") => {
@@ -396,7 +427,7 @@ fn read_launcher(
 
 /// Resolve app.json, pick a runtime, start the launcher and return what the
 /// window needs. Never fails: a problem becomes a fallback page.
-pub fn prepare(app_path: &str, dirs: &[PathBuf]) -> AppWindow {
+pub fn prepare(app_path: &str, dirs: &[PathBuf], open_file: Option<&str>) -> AppWindow {
     let launcher_url = Arc::new(Mutex::new(None));
     let child_slot = Arc::new(Mutex::new(None));
     let (tx, rx) = channel();
@@ -447,7 +478,7 @@ pub fn prepare(app_path: &str, dirs: &[PathBuf]) -> AppWindow {
             app,
         };
     };
-    let mut command = launcher_command(&app, &runtime);
+    let mut command = launcher_command(&app, &runtime, open_file);
     match command.spawn() {
         Ok(mut child) => {
             eprintln!(
@@ -497,7 +528,7 @@ impl AppWindow {
     /// Start acting on the launcher's output once the window exists.
     /// A window attaches once; the child handle stays on the AppWindow so the
     /// run loop can still kill the launcher when the shell exits.
-    pub fn attach(self, window: WebviewWindow) {
+    pub fn attach(self, window: WebviewWindow, open_file: Arc<OpenFileHost>) {
         let rx_owner = self.rx;
         let launcher_url = self.launcher_url.clone();
         let generation = self.generation.clone();
@@ -512,10 +543,11 @@ impl AppWindow {
                     deadline.saturating_duration_since(Instant::now())
                 };
                 match rx_owner.recv_timeout(timeout) {
-                    Ok(Nav::Url(url)) => {
+                    Ok(Nav::Url { url, local_fs }) => {
                         shown = true;
                         if let Ok(parsed) = Url::parse(&url) {
                             let _ = window.navigate(parsed.clone());
+                            open_file.set_target(&url, local_fs);
                             crate::emit_value(serde_json::json!({ "t": "navigated", "url": url }));
                             // Not the launcher itself: leave a way back on the page.
                             // The eval may land before the new document exists, so it
@@ -553,9 +585,15 @@ impl AppWindow {
                     }
                     Ok(Nav::Home) => {
                         let home = launcher_url.lock().unwrap().clone();
-                        if let Some(home) = home.and_then(|h| Url::parse(&h).ok()) {
-                            let _ = window.navigate(home);
+                        if let Some(home) = home {
+                            if let Ok(parsed) = Url::parse(&home) {
+                                let _ = window.navigate(parsed);
+                            }
+                            open_file.set_target(&home, false);
                         }
+                    }
+                    Ok(Nav::OpenFile { path, request_id }) => {
+                        open_file.request(&path, Some(&request_id));
                     }
                     Ok(Nav::Exited(code)) => {
                         if !shown && code == 0 {
@@ -629,7 +667,7 @@ pub fn kill_launcher(child: &Arc<Mutex<Option<Child>>>) {
 /// The endpoint layout mirrors pi-web-desktop/src/single-instance.mjs; keep
 /// the two in sync. Overly long unix paths (the launcher's hashed tmpdir
 /// fallback) are not probed and simply return false.
-pub fn show_existing_instance(title: &str) -> bool {
+pub fn show_existing_instance(title: &str, open_file: Option<(&str, &str)>) -> bool {
     let key: String = title
         .chars()
         .map(|c| {
@@ -644,10 +682,19 @@ pub fn show_existing_instance(title: &str) -> bool {
     if std::env::var_os("PI_WEB_DESKTOP_UNDER_SHELL").is_some() {
         return false; // this run was spawned by a shell — it owns the window flow
     }
+    let message = match open_file {
+        Some((path, request_id)) => serde_json::json!({
+            "cmd": "open-file",
+            "path": path,
+            "requestId": request_id
+        })
+        .to_string(),
+        None => "{\"cmd\":\"show\"}".to_string(),
+    };
     match std::env::var("OS") {
         Ok(os) if os == "Windows_NT" => {
             let pipe = format!(r"\\.\pipe\pi-web-desktop-{}", key);
-            handoff_show(&pipe, false)
+            handoff_show(&pipe, false, &message)
         }
         _ => {
             let Some(state_home) = std::env::var_os("XDG_STATE_HOME")
@@ -663,7 +710,7 @@ pub fn show_existing_instance(title: &str) -> bool {
                 .join("instances")
                 .join(format!("{}.sock", key));
             if path.as_os_str().len() < 100 {
-                handoff_show(&path.to_string_lossy(), true)
+                handoff_show(&path.to_string_lossy(), true, &message)
             } else {
                 false
             }
@@ -683,12 +730,13 @@ fn truncate_at_char_boundary(s: &str, max: usize) -> String {
 }
 
 #[cfg(unix)]
-fn handoff_show(endpoint: &str, _is_socket: bool) -> bool {
+fn handoff_show(endpoint: &str, _is_socket: bool, message: &str) -> bool {
     use std::io::{Read, Write};
     let Ok(mut stream) = std::os::unix::net::UnixStream::connect(endpoint) else {
         return false;
     };
-    let _ = stream.write_all(b"{\"cmd\":\"show\"}\n");
+    let line = format!("{message}\n");
+    let _ = stream.write_all(line.as_bytes());
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
     let mut ack = String::new();
     let _ = stream.read_to_string(&mut ack);
@@ -696,7 +744,7 @@ fn handoff_show(endpoint: &str, _is_socket: bool) -> bool {
 }
 
 #[cfg(windows)]
-fn handoff_show(endpoint: &str, _is_socket: bool) -> bool {
+fn handoff_show(endpoint: &str, _is_socket: bool, message: &str) -> bool {
     use std::io::{Read, Write};
     let Ok(mut pipe) = std::fs::OpenOptions::new()
         .read(true)
@@ -705,7 +753,8 @@ fn handoff_show(endpoint: &str, _is_socket: bool) -> bool {
     else {
         return false;
     };
-    let _ = pipe.write_all(b"{\"cmd\":\"show\"}\n");
+    let line = format!("{message}\n");
+    let _ = pipe.write_all(line.as_bytes());
     let mut ack = String::new();
     let _ = pipe.read_to_string(&mut ack);
     ack.contains("\"ok\"")

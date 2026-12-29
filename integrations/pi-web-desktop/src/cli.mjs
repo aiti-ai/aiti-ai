@@ -32,6 +32,7 @@ import { acquireInstance } from "./single-instance.mjs";
 import { autostartPath, autostartContent, installAutostart, uninstallAutostart, autostartStatus } from "./autostart.mjs";
 import { runHome } from "./home.mjs";
 import { runUpdateCommand } from "./update.mjs";
+import { createOpenFileState, newRequestId, validateOpenFileTarget } from "./open-file.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, "..", "..", "..");
@@ -121,6 +122,8 @@ Service (local pi-web):
   --stop-on-exit           stop the server this run started when the window exits
   --no-window              service action only, do not open the window
   --wait <sec>             readiness wait (default 10 attach / 60 start; 0 = once)
+  --open-file <path>       open a local *.ppt.html / scene.json when the home
+                           window is shown (right-click verb / Open With entry)
   A desktop-started server serves the bare root of a production build: the dev
   shape variables of the launching shell (PI_WEB_BASE_PATH, PI_WEB_DEV_DIST,
   PI_WEB_DIST_DIR, TURBOPACK) are not passed to it.
@@ -198,6 +201,7 @@ const VALUE_KEYS = new Set([
   "single-instance",
   "update-channel",
   "update-manifest",
+  "open-file",
 ]);
 
 export function parseArgs(argv) {
@@ -459,6 +463,15 @@ export async function run(argv, { log = console.log } = {}) {
   const stateFile = stateFileIn(stateDir);
   const port = servePort(options);
 
+  // --open-file: only valid for the home flow (--url/--html are not file-sharing).
+  let openFileTarget = null;
+  if (options.openFile !== undefined) {
+    if (options.url || options.html) throw new Error("--open-file cannot be combined with --url/--html");
+    const check = validateOpenFileTarget(options.openFile);
+    if (!check.ok) throw new Error(`--open-file: ${check.error}`);
+    openFileTarget = check;
+  }
+
   if (options.updateCheck || options.updateStage || options.updateStatus || options.updateClear || options.updateApply) {
     return runUpdateCommand(options, { stateDir, launcherPath: LAUNCHER_PATH, repoRoot: REPO_ROOT, log });
   }
@@ -503,6 +516,7 @@ export async function run(argv, { log = console.log } = {}) {
       const shellLog = join(stateDir, "logs", "shell.log");
       const shellArgs = ["--app", appJson, "--close-to-tray"];
       if (options.title) shellArgs.push("--title", options.title);
+      if (openFileTarget) shellArgs.push("--open-file", openFileTarget.path);
       log(`[home] detaching the shell (${binary})`);
       spawnDetached(binary, shellArgs, { logFile: shellLog, env: process.env });
       return 0;
@@ -513,12 +527,16 @@ export async function run(argv, { log = console.log } = {}) {
     // that started this launcher closes itself when the launcher exits 0
     // without a URL.
     const title = options.title ?? DEFAULT_TITLE;
+    const openFileState = createOpenFileState();
+    if (openFileTarget) openFileState.set(openFileTarget.path);
     let instance = null;
     if (bool(options, "singleInstance", true)) {
       const claim = await claimSlot({
         key: title,
         stateDir,
-        action: { cmd: "show" },
+        action: openFileTarget
+          ? { cmd: "open-file", path: openFileTarget.path, requestId: newRequestId() }
+          : { cmd: "show" },
         orphaned: () => !isProcessAlive(birthPpid),
         onCommand: (message, { orphan } = {}) => {
           // A hand-off addressed to a ghost: this shell is gone, so shut the
@@ -528,7 +546,19 @@ export async function run(argv, { log = console.log } = {}) {
             lifecycle.shutdown();
             return;
           }
-          if (message && message.cmd === "show") process.stdout.write(`${JSON.stringify({ t: "show" })}\n`);
+          if (!message) return;
+          if (message.cmd === "show") process.stdout.write(`${JSON.stringify({ t: "show" })}\n`);
+          if (message.cmd === "open-file") {
+            const check = validateOpenFileTarget(message.path);
+            if (!check.ok) {
+              console.error(`pi-web-desktop: ignoring open-file: ${check.error}`);
+              return;
+            }
+            const entry = openFileState.set(check.path, typeof message.requestId === "string" ? message.requestId : undefined);
+            // In the --app topology the launcher only talks to the shell over
+            // stdout (its stdin is null): forward the pending file there.
+            process.stdout.write(`${JSON.stringify({ t: "open-file", path: entry.path, requestId: entry.requestId })}\n`);
+          }
         },
         log: (line) => console.error(`pi-web-desktop: ${line}`),
         title,
@@ -552,6 +582,7 @@ export async function run(argv, { log = console.log } = {}) {
         lifecycle,
         log,
         identity: desktopIdentity({ launcherPath: LAUNCHER_PATH, repoRoot: REPO_ROOT, integrationsDir: join(HERE, ".."), stateDir }),
+        openFile: openFileState,
         autostart: {
           status: () => autostartStatus({ path: autostartPath() }),
           set: (enabled) => setAutostart(enabled, { options, port, stateDir }),

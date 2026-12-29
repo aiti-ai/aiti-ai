@@ -9,7 +9,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { defaultScene, validateScene, type DemoScene } from "./scene.ts";
+import { defaultScene, validateScene, SCENE_FORMAT, type DemoScene } from "./scene.ts";
 import { sceneForTemplate } from "./templates.ts";
 import { normalizeSceneInput } from "./argo-compat.ts";
 import { PACING_PRESETS, type PacingPreset } from "../shared/pacing.ts";
@@ -105,11 +105,20 @@ export function readSceneFile(dir: string, file?: string): unknown {
 export function writeSceneFile(dir: string, rawRaw: unknown): { errors: string[]; warnings: string[] } {
   // accept Argo scenes manifests dropped in as scene.json (normalized before writing)
   const conv = normalizeSceneInput(rawRaw);
-  const v = validateScene(conv.scene);
+  const scene = withSceneFormat(conv.scene);
+  const v = validateScene(scene);
   if (!v.ok) throw new Error("scene invalid: " + v.errors.join("; "));
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "scene.json"), JSON.stringify(conv.scene, null, 2), "utf8");
+  writeFileSync(join(dir, "scene.json"), JSON.stringify(scene, null, 2), "utf8");
   return { errors: [], warnings: [...conv.warnings, ...v.warnings] };
+}
+
+/** Ensure newly written scenes carry the P1b type marker; legacy inputs stay readable. */
+function withSceneFormat(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+  if (obj.aitiFormat !== undefined && obj.aitiFormat !== null && obj.aitiFormat !== "") return obj;
+  return { aitiFormat: SCENE_FORMAT, ...obj };
 }
 
 export function loadValidatedScene(dir: string, file?: string, opts?: { checksMode?: "on" | "off" }): DemoScene {
@@ -206,7 +215,7 @@ export function renameProject(stateDir: string, id: string, opts: { name?: strin
     const scenePath = join(root, finalId, "scene.json");
     const raw = JSON.parse(readFileSync(scenePath, "utf8")) as Record<string, unknown>;
     raw.name = name;
-    writeFileSync(scenePath, JSON.stringify(raw, null, 2), "utf8");
+    writeFileSync(scenePath, JSON.stringify(withSceneFormat(raw), null, 2), "utf8");
   }
   const scene = JSON.parse(readFileSync(join(root, finalId, "scene.json"), "utf8")) as { name?: string };
   return { id: finalId, name: String(scene.name || finalId) };
@@ -226,7 +235,7 @@ export function duplicateProject(stateDir: string, id: string, name?: string): {
   mkdirSync(dest, { recursive: true });
   const scene = JSON.parse(JSON.stringify(raw)) as { name?: string };
   scene.name = display;
-  writeFileSync(join(dest, "scene.json"), JSON.stringify(scene, null, 2), "utf8");
+  writeFileSync(join(dest, "scene.json"), JSON.stringify(withSceneFormat(scene), null, 2), "utf8");
   for (const dir of ["auth", "assets", "blocks", "scripts"]) {
     if (existsSync(join(src, dir))) cpSync(join(src, dir), join(dest, dir), { recursive: true });
   }
@@ -247,7 +256,7 @@ export function createProjectFromTemplate(stateDir: string, name: string, templa
   mkdirSync(join(dir, "scripts"), { recursive: true });
   mkdirSync(join(dir, "assets"), { recursive: true });
   const scene = sceneForTemplate(name, template, targetUrl, pacingPreset, language);
-  writeFileSync(join(dir, "scene.json"), JSON.stringify(scene, null, 2), "utf8");
+  writeFileSync(join(dir, "scene.json"), JSON.stringify(withSceneFormat(scene), null, 2), "utf8");
   return { id, dir };
 }
 
@@ -433,7 +442,7 @@ export function createProjectFromTemplateAt(root: string, name: string, template
   mkdirSync(join(dir, "scripts"), { recursive: true });
   mkdirSync(join(dir, "assets"), { recursive: true });
   const scene = sceneForTemplate(name, template, targetUrl, pacingPreset, language);
-  writeFileSync(join(dir, "scene.json"), JSON.stringify(scene, null, 2), "utf8");
+  writeFileSync(join(dir, "scene.json"), JSON.stringify(withSceneFormat(scene), null, 2), "utf8");
   return { id, dir };
 }
 
@@ -455,7 +464,7 @@ export function renameProjectAt(root: string, id: string, opts: { name?: string;
     const scenePath = join(root, finalId, "scene.json");
     const raw = JSON.parse(readFileSync(scenePath, "utf8")) as Record<string, unknown>;
     raw.name = name;
-    writeFileSync(scenePath, JSON.stringify(raw, null, 2), "utf8");
+    writeFileSync(scenePath, JSON.stringify(withSceneFormat(raw), null, 2), "utf8");
   }
   const scene = JSON.parse(readFileSync(join(root, finalId, "scene.json"), "utf8")) as { name?: string };
   return { id: finalId, name: String(scene.name || finalId) };
@@ -474,7 +483,7 @@ export function duplicateProjectAt(root: string, id: string, name?: string): { i
   mkdirSync(dest, { recursive: true });
   const scene = JSON.parse(JSON.stringify(raw)) as { name?: string };
   scene.name = display;
-  writeFileSync(join(dest, "scene.json"), JSON.stringify(scene, null, 2), "utf8");
+  writeFileSync(join(dest, "scene.json"), JSON.stringify(withSceneFormat(scene), null, 2), "utf8");
   for (const dir of ["auth", "assets", "blocks", "scripts"]) {
     if (existsSync(join(src, dir))) cpSync(join(src, dir), join(dest, dir), { recursive: true });
   }

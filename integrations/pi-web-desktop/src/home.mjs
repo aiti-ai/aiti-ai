@@ -10,7 +10,7 @@
 
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { instancesFileIn, instanceUrl, readInstances } from "./instances.mjs";
+import { instancesFileIn, instanceUrl, readInstances, sharesLocalFs } from "./instances.mjs";
 import { withLang } from "./lang.mjs";
 import { desktopNameFileIn, readDesktopName, withDesktopName, writeDesktopName } from "./desktop-name.mjs";
 import { startHomeServer } from "./home-server.mjs";
@@ -71,6 +71,7 @@ export async function runHome(options, {
   ensure = ensureLocalServer,
   identity = null,
   autostart = null,
+  openFile = null,
 } = {}) {
   const instancesFile = instancesFileIn(stateDir);
   const desktopNameFile = desktopNameFileIn(stateDir);
@@ -120,7 +121,11 @@ export async function runHome(options, {
       url = withDesktopName(instanceUrl(entry), desktopName);
       log(`[home] ${entry.name}: ${url}`);
     }
-    emit({ t: "navigate", url });
+    const localFs = sharesLocalFs(entry);
+    emit({ t: "navigate", url, localFs });
+    // The pending web banner was for the home window; once the user enters a
+    // local instance the shell injects the file into that page itself.
+    if (localFs) openFile?.clear();
     return url;
   };
 
@@ -197,6 +202,7 @@ export async function runHome(options, {
       status,
       discover,
       startDefault,
+      openFile: openFile || undefined,
       desktopName: () => desktopName,
       setDesktopName: (name) => {
         desktopName = writeDesktopName(desktopNameFile, name);

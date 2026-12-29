@@ -194,7 +194,7 @@ test("extension API: POST /templates/create materializes a project with collisio
   const d = await r.json();
   assert.equal(d.ok, true);
   assert.equal(path.basename(d.path), "我的演示.ppt.html");
-  assert.equal(readFileSync(d.path, "utf8"), HTML);
+  assert.equal(readFileSync(d.path, "utf8"), "<!-- aiti-ppt-deck:1 -->\n" + HTML);
   assert.ok(d.designPath.endsWith(path.join("fixture-theme", "design.md")));
   assert.ok(existsSync(d.designPath));
 
@@ -209,7 +209,7 @@ test("extension API: POST /templates/create materializes a project with collisio
   assert.equal(dEn.ok, true);
   assert.equal(dEn.lang, "en");
   assert.equal(dEn.path, path.join(WORK, "English-Deck.ppt.html"));
-  assert.equal(readFileSync(dEn.path, "utf8"), HTML_EN);
+  assert.equal(readFileSync(dEn.path, "utf8"), "<!-- aiti-ppt-deck:1 -->\n" + HTML_EN);
   assert.ok(dEn.designPath.endsWith(path.join("fixture-theme", "design.en.md")));
 
   const missing = await ext.server.api(makeReq({ templateId: "fixture-theme", cwd: path.join(TMP, "nope") }), apiCtx(["templates", "create"]));

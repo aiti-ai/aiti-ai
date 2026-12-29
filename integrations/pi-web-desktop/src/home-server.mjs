@@ -11,7 +11,8 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findInstance, readInstances, removeInstance, upsertInstance } from "./instances.mjs";
+import { findInstance, readInstances, removeInstance, sharesLocalFs, upsertInstance } from "./instances.mjs";
+import { validateOpenFileTarget } from "./open-file.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const HOME_PAGE = join(HERE, "..", "assets", "home.html");
@@ -35,7 +36,7 @@ async function readBody(req, limit = 64 * 1024) {
 /**
  * Start the home server on a random loopback port.
  * deps: { instancesFile, runtimeInfo(), piWebInfo(), openInstance(entry), stopInstance(entry),
- *         status(entry), install(), cancelInstall(), installStatus, log }
+ *         status(entry), install(), cancelInstall(), installStatus, openFile?, log }
  */
 export async function startHomeServer({
   deps,
@@ -50,6 +51,7 @@ export async function startHomeServer({
       runtime: await deps.runtimeInfo(),
       piWeb: await deps.piWebInfo(),
       desktopName: deps.desktopName ? deps.desktopName() : null,
+      pendingOpenFile: deps.openFile ? deps.openFile.get() : null,
       instances: readInstances(deps.instancesFile).instances,
     })],
     ["GET", /^\/api\/instances$/, async () => ({ instances: readInstances(deps.instancesFile).instances })],
@@ -72,6 +74,18 @@ export async function startHomeServer({
     ["POST", /^\/api\/instances\/([a-z0-9-]+)\/open$/, async (_req, match) => {
       const entry = findInstance(deps.instancesFile, match[1]);
       if (!entry) return { status: 404, body: { error: "no such instance" } };
+      // A pending local file can only be injected into an instance that shares
+      // this machine's filesystem. Remote instances (and container-backed local
+      // ones) need an upload, which is P2.
+      if (deps.openFile && deps.openFile.get() && !sharesLocalFs(entry)) {
+        return {
+          status: 409,
+          body: {
+            error: "Local files can only be opened by a local instance that shares this machine's filesystem; remote upload is not supported yet.",
+            code: "OPEN_FILE_REMOTE_UNSUPPORTED",
+          },
+        };
+      }
       return { url: await deps.openInstance(entry) };
     }],
     ["POST", /^\/api\/instances\/([a-z0-9-]+)\/stop$/, async (_req, match) => {
@@ -83,6 +97,16 @@ export async function startHomeServer({
       const entry = findInstance(deps.instancesFile, match[1]);
       if (!entry) return { status: 404, body: { error: "no such instance" } };
       return await deps.status(entry);
+    }],
+    ["POST", /^\/api\/open-file$/, async (req) => {
+      // The shell posts its pending (already validated) path once the home page
+      // is visible; the page learns it via /api/state and the SSE stream.
+      if (!deps.openFile) return { status: 404, body: { error: "open-file not supported" } };
+      const body = await readBody(req);
+      const check = validateOpenFileTarget(body?.path);
+      if (!check.ok) return { status: 400, body: { error: check.error } };
+      const requestId = typeof body?.requestId === "string" ? body.requestId : undefined;
+      return { ok: true, pendingOpenFile: deps.openFile.set(check.path, requestId) };
     }],
     ["POST", /^\/api\/install$/, async () => await deps.install()],
     ["POST", /^\/api\/resolve-address$/, async (req) => (deps.resolveAddress ? await deps.resolveAddress(await readBody(req)) : { error: "not available" })],
@@ -117,6 +141,27 @@ export async function startHomeServer({
         const send = (data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
         send(deps.installStatus.get());
         const unsubscribe = deps.installStatus.subscribe(send);
+        const keepAlive = setInterval(() => res.write(": keep-alive\n\n"), keepAliveMs);
+        keepAlive.unref?.();
+        streams.add(res);
+        req.on("close", () => {
+          clearInterval(keepAlive);
+          unsubscribe();
+          streams.delete(res);
+        });
+        return;
+      }
+      if (req.method === "GET" && path === "/api/events") {
+        // Pending open-file changes for the home banner; the installer has its
+        // own stream above. Event-driven (SSE) — the page never polls.
+        if (!deps.openFile) {
+          res.writeHead(204).end();
+          return;
+        }
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+        const send = (data) => res.write(`data: ${JSON.stringify({ pendingOpenFile: data })}\n\n`);
+        send(deps.openFile.get());
+        const unsubscribe = deps.openFile.subscribe(send);
         const keepAlive = setInterval(() => res.write(": keep-alive\n\n"), keepAliveMs);
         keepAlive.unref?.();
         streams.add(res);

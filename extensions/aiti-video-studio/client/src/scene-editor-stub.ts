@@ -15,10 +15,11 @@ import { requestOpen } from "./open-api";
 const API = "/api/extensions/aiti-video-studio";
 const PROVIDER_ID = "aiti-video-studio.scene";
 const TEXT_PROVIDER_ID = "aiti-editor.text";
+const SCENE_FORMAT = "video-studio-scene@2";
 /** Auto-open at most once per file path in this page session. */
 const autoOpened = new Set<string>();
 
-interface OpenFileResult { ok?: boolean; id?: string; error?: string; code?: string }
+interface OpenFileResult { ok?: boolean; id?: string; error?: string; code?: string; workspaceDir?: string }
 
 function el(tag: string, css: string, text?: string): HTMLElement {
   const n = document.createElement(tag);
@@ -32,6 +33,10 @@ function isObject(v: unknown): v is Record<string, any> {
 }
 
 function looksLikeScene(scene: Record<string, any>): boolean {
+  // The explicit format marker wins when present; unknown versions are not
+  // auto-opened (the JSON tab remains available for repairs). Legacy files
+  // without the marker keep the structural heuristic.
+  if (typeof scene.aitiFormat === "string" && scene.aitiFormat) return scene.aitiFormat === SCENE_FORMAT;
   return scene.surface === "film" || scene.surface === "browser" || scene.surface === "desktop"
     || Array.isArray(scene.steps) || isObject(scene.film);
 }
@@ -103,7 +108,13 @@ function renderSceneStub(host: any, opts: { filePath: string }): { el: HTMLEleme
   const jsonBtn = el("button", secondaryStyle, translateUiText("打开 JSON")) as HTMLButtonElement;
   jsonBtn.type = "button";
   jsonBtn.setAttribute("data-vs-stub-json", "1");
-  actions.append(openBtn, jsonBtn);
+  // Shown only after the server refuses an over-broad workspace (home/root):
+  // registering that as a workspace is explicit user confirmation, never automatic.
+  const forceBtn = el("button", secondaryStyle, translateUiText("仍要登记并打开")) as HTMLButtonElement;
+  forceBtn.type = "button";
+  forceBtn.setAttribute("data-vs-stub-force", "1");
+  forceBtn.style.display = "none";
+  actions.append(openBtn, jsonBtn, forceBtn);
 
   const msg = el("div", "min-height:18px;font-size:12px;color:var(--text-muted,#888);");
   wrap.appendChild(msg);
@@ -129,29 +140,44 @@ function renderSceneStub(host: any, opts: { filePath: string }): { el: HTMLEleme
   }
   jsonBtn.addEventListener("click", openJson);
 
-  async function openInStudio(): Promise<void> {
+  async function openInStudio(allowBroadWorkspace = false): Promise<void> {
     if (opening || dead) return;
     opening = true;
     openBtn.disabled = true;
+    forceBtn.disabled = true;
+    forceBtn.style.display = "none";
     setMsg(translateUiText("正在打开 Video Studio…"));
     try {
       const r = await fetch(apiUrl(`${API}/open-file`), {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ filePath }),
+        body: JSON.stringify(
+          allowBroadWorkspace
+            ? { filePath, allowBroadWorkspace: true }
+            : { filePath },
+        ),
       });
       const d = await r.json().catch(() => ({} as OpenFileResult)) as OpenFileResult;
       if (dead) return;
-      if (!r.ok || !d?.ok || !d.id) { setMsg(`${translateUiText("打开失败")}: ${String(d?.error || `HTTP ${r.status}`)}`, "error"); return; }
+      if (!r.ok || !d?.ok || !d.id) {
+        if (d?.code === "WORKSPACE_BROAD" && !allowBroadWorkspace) {
+          forceBtn.style.display = "";
+          setMsg(translateUiText("此 scene.json 的上级目录范围过大（主目录或根目录），不会自动登记为工作区；请确认是否仍要登记并打开。"), "error");
+          return;
+        }
+        setMsg(`${translateUiText("打开失败")}: ${String(d?.error || `HTTP ${r.status}`)}`, "error");
+        return;
+      }
       requestOpen(d.id);
       setMsg(`${translateUiText("已在 Video Studio 中打开")} · ${d.id}`, "ok");
     } catch (e) {
       if (!dead) setMsg(`${translateUiText("打开失败")}: ${String((e as Error)?.message || e)}`, "error");
     } finally {
       opening = false;
-      if (!dead) openBtn.disabled = false;
+      if (!dead) { openBtn.disabled = false; forceBtn.disabled = false; }
     }
   }
   openBtn.addEventListener("click", () => { void openInStudio(); });
+  forceBtn.addEventListener("click", () => { void openInStudio(true); });
 
   function renderScene(scene: Record<string, any> | null, parseError?: string): void {
     body.replaceChildren();

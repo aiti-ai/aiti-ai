@@ -1411,6 +1411,8 @@ const EN: Record<string, string> = {
   "正在打开 Video Studio…": "Opening Video Studio…",
   "已在 Video Studio 中打开": "Opened in Video Studio",
   "打开失败": "Open failed",
+  "仍要登记并打开": "Register and open anyway",
+  "此 scene.json 的上级目录范围过大（主目录或根目录），不会自动登记为工作区；请确认是否仍要登记并打开。": "The parent directory of this scene.json is too broad (home or filesystem root) and will not be registered as a workspace automatically; confirm if you still want to register it and open.",
   "正在读取 scene.json…": "Reading scene.json…",
   "读取 scene.json 失败": "Failed to read scene.json",
   "不是合法 JSON": "Not valid JSON",

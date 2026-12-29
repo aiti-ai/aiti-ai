@@ -17,7 +17,7 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { listProjectsAt, isSafeProjectDirName, type ProjectRow } from "./store.ts";
 
@@ -82,6 +82,27 @@ function save(): void {
   const tmp = `${configPath}.tmp-${process.pid}`;
   writeFileSync(tmp, JSON.stringify({ version: 1, workspaces: external, dismissed } satisfies ConfigFile, null, 2), "utf8");
   renameSync(tmp, configPath);
+}
+
+/**
+ * Over-broad roots that must NOT be auto-registered just because a scene.json
+ * sits under them: the user's home directory, any ancestor of home, and
+ * filesystem/drive roots. Opening ~/Downloads/scene.json yields workspace=~
+ * — registering that would turn every home subdirectory into a "project".
+ */
+export function isBroadWorkspaceRoot(inputPath: string): boolean {
+  let dir: string;
+  try { dir = normalizePath(inputPath); } catch { return false; }
+  const norm = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+  const target = norm(dir);
+  let home: string | null = null;
+  try { home = norm(realpathSync(homedir())); } catch { home = null; }
+  if (home) {
+    if (target === home) return true;
+    const prefix = target.endsWith(sep) ? target : `${target}${sep}`;
+    if (home.startsWith(prefix)) return true;
+  }
+  return norm(dirname(dir)) === target;
 }
 
 export function initWorkspaces(opts: { configDir: string; stateDir: string }): void {

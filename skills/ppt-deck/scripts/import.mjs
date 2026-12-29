@@ -735,7 +735,8 @@ const writeStr = (str) => {
   outBytes += b.length;
 };
 
-writeStr(`<!DOCTYPE html>
+writeStr(`<!-- aiti-ppt-deck:1 -->
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">

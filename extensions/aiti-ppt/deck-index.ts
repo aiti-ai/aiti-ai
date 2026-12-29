@@ -21,6 +21,33 @@ export interface SlideSpan { start: number; end: number; notes: string; text: st
 export interface VarDef { name: string; offset: number; len: number }
 export interface VarSpan { start: number; end: number }
 
+export const DECK_MARKER_PREFIX = "<!-- aiti-ppt-deck:";
+export const DECK_MARKER_VERSION = 1;
+
+/** Byte-0 marker line for `.ppt.html` files (P1b): an HTML comment, parsed as a comment by deck-index. */
+export function deckMarkerLine(version = DECK_MARKER_VERSION): string {
+  return `${DECK_MARKER_PREFIX}${version} -->`;
+}
+
+/** True when text starts with the deck marker (a UTF-8 BOM is tolerated). */
+export function hasDeckMarker(text: string): boolean {
+  const s = String(text ?? "").replace(/^\uFEFF/, "");
+  return s.startsWith(DECK_MARKER_PREFIX);
+}
+
+/**
+ * Prepend the marker at byte 0 (idempotent). A leading BOM is removed so the
+ * marker really is offset 0; already-marked content (any version) is returned
+ * unchanged. Legacy decks without the marker remain valid — callers only use
+ * this on newly written/updated files.
+ */
+export function withDeckMarker(html: string, version = DECK_MARKER_VERSION): string {
+  let s = String(html ?? "");
+  if (s.charCodeAt(0) === 0xfeff) s = s.slice(1);
+  if (s.startsWith(DECK_MARKER_PREFIX)) return s;
+  return `${deckMarkerLine(version)}\n${s}`;
+}
+
 export interface DeckManifest {
   path: string;
   bytes: number;

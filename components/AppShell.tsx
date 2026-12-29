@@ -217,6 +217,7 @@ import { runNewSessionPreparers, type NewSessionPreparer } from "@/hooks/new-ses
 import { isToolPreset, type ToolPreset } from "@/lib/tool-presets";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
+import { DESKTOP_OPEN_FILE_EVENT, DESKTOP_OPEN_FILE_PENDING_KEY, parseDesktopOpenFileDetail } from "@/lib/desktop-open-file";
 import { buildAtMentionsText, buildAtMentionText, buildFileLineMentionText } from "@/lib/file-fuzzy";
 import {
   claimExtensionAttentionNotification,
@@ -3192,6 +3193,39 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     }
     openHostFileTab(filePath, fileName, options);
   }, [openHostFileTab]);
+
+  // Desktop shell open-file channel: `pi-web:open-file` { path, requestId } →
+  // reuse handleOpenFile (file tab + extension viewers). A slow-hydration
+  // fallback pending entry is written by the shell's dispatcher into
+  // sessionStorage on this origin; consume and clear it on mount.
+  const handleOpenFileRef = useRef(handleOpenFile);
+  handleOpenFileRef.current = handleOpenFile;
+  const handledOpenFileRequestsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handle = (value: unknown) => {
+      const detail = parseDesktopOpenFileDetail(value);
+      if (!detail) return;
+      if (detail.requestId) {
+        const seen = handledOpenFileRequestsRef.current;
+        if (seen.has(detail.requestId)) return;
+        seen.add(detail.requestId);
+        if (seen.size > 64) {
+          const oldest = seen.values().next().value;
+          if (oldest !== undefined) seen.delete(oldest);
+        }
+      }
+      try { window.sessionStorage.removeItem(DESKTOP_OPEN_FILE_PENDING_KEY); } catch { /* storage unavailable */ }
+      handleOpenFileRef.current(detail.path, getFileName(detail.path));
+    };
+    const onOpenFile = (event: Event) => handle(event);
+    window.addEventListener(DESKTOP_OPEN_FILE_EVENT, onOpenFile);
+    try {
+      const raw = window.sessionStorage.getItem(DESKTOP_OPEN_FILE_PENDING_KEY);
+      if (raw) handle(JSON.parse(raw));
+    } catch { /* ignore malformed pending entries / storage failures */ }
+    return () => window.removeEventListener(DESKTOP_OPEN_FILE_EVENT, onOpenFile);
+  }, []);
 
   // The explorer moved, renamed or deleted an entry: open tabs of it (or of
   // anything below a folder) follow it or close, parked workspaces included.

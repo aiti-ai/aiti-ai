@@ -20,7 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
-import { indexDeckFile, readDeckRange, readDeckRegion, resolveSlideVars, patchDeckNarration, patchDeckSlide } from "./deck-index.ts";
+import { indexDeckFile, readDeckRange, readDeckRegion, resolveSlideVars, patchDeckNarration, patchDeckSlide, withDeckMarker, hasDeckMarker } from "./deck-index.ts";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -117,6 +117,17 @@ const ARTIFACT_TTL_MS = 60 * 60 * 1000;
 /** A PPT project is one visible `*.ppt.html` file in the workspace (Video Studio: marker-file project). */
 function isPptHtml(file: string): boolean {
   return !!file && path.isAbsolute(file) && /\.ppt\.html$/i.test(file);
+}
+
+/** Ensure an imported/legacy file on disk starts with the deck marker (reads only the head when already marked). */
+function ensureDeckMarkerOnDisk(file: string): void {
+  let head = "";
+  try { head = readFileSync(file, "utf8").slice(0, 64); } catch { return; }
+  if (hasDeckMarker(head)) return;
+  try {
+    const full = readFileSync(file, "utf8");
+    writeFileSync(file, withDeckMarker(full));
+  } catch { /* leave legacy content untouched if it cannot be rewritten */ }
 }
 
 /** Short-lived opaque tokens for SSE URLs (a real filesystem path must never enter a URL). */
@@ -456,7 +467,7 @@ export default {
           const stem = bare.replace(/[^\w.\u4e00-\u9fff-]+/g, "-").replace(/^-+|-+$/g, "") || `deck-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}`;
           let file = path.join(cwd, stem + ".ppt.html");
           if (existsSync(file)) file = path.join(cwd, `${stem}-${Date.now()}.ppt.html`);
-          writeFileSync(file, tpl.html);
+          writeFileSync(file, withDeckMarker(tpl.html));
           return json({
             ok: true,
             path: file,
@@ -593,6 +604,7 @@ export default {
           return json({ ok: false, error: "failed to start import: " + ((e as Error)?.message || e) }, 500);
         }
         const summary = parseSummary(run.stdout);
+        if (run.code === 0) ensureDeckMarkerOnDisk(target);
         try { rmSync(workDir, { recursive: true, force: true }); } catch { /* ignore */ }
         if (run.code !== 0) {
           return json({ ok: false, error: (run.stderr || run.stdout || `import exited ${run.code}`).slice(-4000) }, 500);
@@ -641,7 +653,7 @@ export default {
         const stem = bare.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || `deck-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}`;
         let file = path.join(cwd, stem + ".ppt.html");
         if (existsSync(file)) file = path.join(cwd, `${stem}-${Date.now()}.ppt.html`);
-        writeFileSync(file, html);
+        writeFileSync(file, withDeckMarker(html));
         return json({ ok: true, path: file });
       }
 
@@ -790,7 +802,7 @@ export default {
         const html = typeof body?.html === "string" ? body.html : "";
         if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
         if (!html.trim()) return json({ ok: false, error: "html is required" }, 400);
-        writeFileSync(file, html);
+        writeFileSync(file, withDeckMarker(html));
         return json({ ok: true, path: file, mtime: statSync(file).mtimeMs });
       }
 

@@ -15,6 +15,7 @@ mod display;
 mod geometry;
 mod lang;
 mod local_server;
+mod open_file;
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -108,6 +109,8 @@ struct Config {
     state_file: String,
     /// app.json: run the launcher it names and show its UI (entry-point mode).
     app: String,
+    /// Local file to open in a local pi-web instance (`*.ppt.html` / `scene.json`).
+    open_file: String,
     /// The launcher UI's URL when the launcher runs OUTSIDE the app-launch flow
     /// (it spawned this shell instead of the other way around): stdin navigates
     /// to an instance then re-inject the way-back-to-launcher button.
@@ -131,6 +134,7 @@ impl Default for Config {
             persist_geometry: false,
             state_file: String::new(),
             app: String::new(),
+            open_file: String::new(),
             window: WindowCfg::default(),
         }
     }
@@ -319,6 +323,7 @@ fn apply_cli(cfg: &mut Config, key: &str, value: &str) {
         "persist-geometry" => cfg.persist_geometry = need_bool(key, value),
         "state-file" => cfg.state_file = value.to_string(),
         "app" => cfg.app = value.to_string(),
+        "open-file" => cfg.open_file = value.to_string(),
         other => die(&format!("unknown option --{other}")),
     }
 }
@@ -453,7 +458,7 @@ fn main() {
             "config-json" => {
                 config_json = Some(value.unwrap_or_else(|| die("--config-json requires JSON")))
             }
-            "html" | "root" | "display" => {
+            "html" | "root" | "display" | "open-file" => {
                 // These need a real value; a bare `--html` must not become "true".
                 let value = value.unwrap_or_else(|| die(&format!("--{key} requires a value")));
                 if key == "html" {
@@ -571,6 +576,41 @@ fn main() {
             cfg.schema
         );
     }
+    // --open-file: validate before any window/hand-off; an invalid request gets
+    // a visible error page (never a silent exit from a GUI launch).
+    let mut open_file_request: Option<(String, String)> = None;
+    let mut open_file_error: Option<String> = None;
+    if !cfg.open_file.trim().is_empty() {
+        if !cfg.url.trim().is_empty() || !cfg.html.trim().is_empty() {
+            open_file_error = Some("--open-file cannot be combined with --url/--html".to_string());
+        } else {
+            match open_file::validate_path(cfg.open_file.trim()) {
+                Ok(path) => open_file_request = Some((path, open_file::new_request_id())),
+                Err(error) => open_file_error = Some(error),
+            }
+        }
+    }
+    if let Some(error) = open_file_error {
+        eprintln!("aiti-desktop-widget: open-file: {error}");
+        let html = open_file_error_page(&error);
+        let url = local_server::start_text(&html)
+            .map(|page| page.url)
+            .unwrap_or_else(|_| "about:blank".to_string());
+        cfg.app.clear();
+        cfg.html.clear();
+        cfg.url = url;
+        cfg.allow_remote = false;
+        cfg.tray = false;
+        cfg.close_to_tray = false;
+        cfg.persist_geometry = false;
+        cfg.launcher_url.clear();
+        cfg.open_file.clear();
+        open_file_request = None;
+    }
+    let open_file_host = Arc::new(open_file::OpenFileHost::new());
+    if let Some((path, request_id)) = &open_file_request {
+        open_file_host.request(path, Some(request_id));
+    }
     let mut has_app = !cfg.app.trim().is_empty();
     // No entry given: a shell installed next to an app.json (the deb's
     // /usr/bin/pi-web-desktop symlink → ../lib/pi-web-desktop/aiti-desktop-widget)
@@ -599,13 +639,24 @@ fn main() {
     // the launcher once the window has navigated to an instance.
     // A second icon click / CLI launch must not flash the starting page:
     // hand "show" to the live instance's single-instance slot instead.
-    if has_app && app_launch::show_existing_instance(&cfg.window.title) {
+    if has_app
+        && app_launch::show_existing_instance(
+            &cfg.window.title,
+            open_file_request
+                .as_ref()
+                .map(|(path, request_id)| (path.as_str(), request_id.as_str())),
+        )
+    {
         eprintln!("aiti-desktop-widget: pi-web is already open — brought it to the front");
         return;
     }
     let mut app_window: Option<app_launch::AppWindow> = None;
     if has_app {
-        let prepared = app_launch::prepare(cfg.app.trim(), &app_launch::runtime_dirs());
+        let prepared = app_launch::prepare(
+            cfg.app.trim(),
+            &app_launch::runtime_dirs(),
+            open_file_request.as_ref().map(|(path, _)| path.as_str()),
+        );
         if let Some(win) = &prepared.app.manifest.window {
             if !explicit_size {
                 if let Some(width) = win.width {
@@ -713,7 +764,35 @@ fn main() {
         })
     };
     let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
-    run(cfg, state_path, restore_geometry, icon, app_window, context);
+    run(
+        cfg,
+        state_path,
+        restore_geometry,
+        icon,
+        app_window,
+        context,
+        open_file_host,
+    );
+}
+
+fn escape_page_text(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Small visible error page for an invalid `--open-file` request.
+fn open_file_error_page(error: &str) -> String {
+    let message = escape_page_text(error);
+    format!(
+        r#"<!doctype html><html><head><meta charset="utf-8"><title>pi-web-desktop — cannot open file</title>
+<style>html,body{{height:100%;margin:0}}body{{display:grid;place-items:center;font:14px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;background:#14181d;color:#e6e8eb}}
+.m{{max-width:620px;padding:24px}}h1{{font-size:17px;margin:0 0 10px}}pre{{white-space:pre-wrap;word-break:break-word;background:#1d2228;border:1px solid #2c333b;border-radius:8px;padding:10px 12px;color:#fca5a5}}
+.d{{color:#9aa3ad;font-size:12px;margin-top:12px}}</style></head>
+<body><div class="m"><h1>pi-web-desktop cannot open this file</h1><pre>{message}</pre>
+<p class="d">pi-web-desktop opens only *.ppt.html and scene.json files.</p></div></body></html>"#
+    )
 }
 
 fn print_help() {
@@ -765,11 +844,12 @@ fn print_help() {
     println!("  --state-file <path>      geometry state file (default <config dir>/geometry.json)");
     println!("  --config <path>          runtime JSON config");
     println!("  --config-json <json>     inline runtime JSON config");
+    println!("  --open-file <path>       open a local *.ppt.html / scene.json in a local instance");
     println!("  -h, --help               show this help");
     println!("  -V, --version            show version");
     println!();
     println!("Precedence: CLI > --config / --config-json > defaults.");
-    println!("stdin JSONL: {{\"cmd\":\"move\",\"x\":..,\"y\":..}} / move+display / center / resize / navigate / set / displays / show / hide / close");
+    println!("stdin JSONL: {{\"cmd\":\"move\",\"x\":..,\"y\":..}} / move+display / center / resize / navigate / set / displays / show / hide / close / open-file");
     println!(
         "stdout JSONL: ready (url, display, monitors, x, y, width, height) / displays / moved / resized / tray / hidden / shown / closed"
     );
@@ -782,6 +862,7 @@ fn run(
     icon: Option<tauri::image::Image<'static>>,
     app_window: Option<app_launch::AppWindow>,
     context: tauri::Context<tauri::Wry>,
+    open_file: Arc<open_file::OpenFileHost>,
 ) {
     let init_script = if cfg.window.draggable {
         Some(drag_script(&cfg.window.drag_region))
@@ -812,6 +893,8 @@ fn run(
             }
         }
     }
+    open_file.bind_home(home_state.clone());
+    let open_file_setup = Arc::clone(&open_file);
     // All tray text comes from app.json's i18n labels; the shell only resolves
     // the best key for the system locale (English defaults when undeclared).
     let tray_labels = app_window
@@ -922,6 +1005,8 @@ fn run(
                     .map_err(|e| format!("icon rejected: {e}"))?;
             }
             let window = builder.build()?;
+            open_file_setup.set_window(window.clone());
+            open_file_setup.set_target(&initial_url, false);
             // Position before show() so a placement on a secondary monitor never flashes
             // at the default location. Physical coordinates avoid mixed-DPI scaling errors
             // in the window manager's logical space.
@@ -981,7 +1066,7 @@ fn run(
             let launcher_child = app_window.as_ref().map(|app| app.child.clone());
             if let Some(app_win) = app_window {
                 // Starts navigating the window from the launcher's stdout.
-                app_win.attach(window.clone());
+                app_win.attach(window.clone(), open_file_setup.clone());
             }
             watch_events(
                 window.clone(),
@@ -1004,6 +1089,7 @@ fn run(
                 win.width,
                 win.height,
                 stdin_launcher_url,
+                open_file_setup.clone(),
             );
             Ok(())
         })
@@ -1015,13 +1101,41 @@ fn run(
     // (an orphaned --home keeps the single-instance slot, and the next icon
     // click hands "show" to a ghost — nothing ever shows).
     if let Some(child) = exit_hook_child {
-        app.run(move |_app, event| {
-            if let tauri::RunEvent::Exit = event {
-                app_launch::kill_launcher(&child);
+        let open_file_run = Arc::clone(&open_file);
+        app.run(move |_app, event| match event {
+            tauri::RunEvent::Exit => app_launch::kill_launcher(&child),
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Opened { urls } => handle_opened_urls(&open_file_run, &urls),
+            _ => {
+                let _ = &open_file_run;
             }
         });
     } else {
-        app.run(|_app, _event| {});
+        let open_file_run = Arc::clone(&open_file);
+        app.run(move |_app, event| match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Opened { urls } => handle_opened_urls(&open_file_run, &urls),
+            _ => {
+                let _ = &open_file_run;
+            }
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn handle_opened_urls(open_file: &Arc<open_file::OpenFileHost>, urls: &[Url]) {
+    for url in urls {
+        if url.scheme() != "file" {
+            continue;
+        }
+        let Ok(path) = url.to_file_path() else {
+            continue;
+        };
+        let text = path.to_string_lossy().to_string();
+        match open_file::validate_path(&text) {
+            Ok(valid) => open_file.request(&valid, None),
+            Err(error) => eprintln!("aiti-desktop-widget: Opened ignored: {error}"),
+        }
     }
 }
 
@@ -1179,6 +1293,7 @@ fn start_stdin(
     width: f64,
     height: f64,
     launcher_url: Option<String>,
+    open_file: Arc<open_file::OpenFileHost>,
 ) {
     let nav_generation = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     std::thread::spawn(move || {
@@ -1208,6 +1323,11 @@ fn start_stdin(
                                 eprintln!("aiti-desktop-widget: navigate failed: {e}");
                                 continue;
                             }
+                            let local_fs = value
+                                .get("localFs")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            open_file.set_target(raw, local_fs);
                             // Away from the launcher UI: leave a way back on the
                             // page (same idea as the app-launch flow's injection).
                             if let Some(home) = &launcher_url {
@@ -1238,6 +1358,14 @@ fn start_stdin(
                         }
                         Err(e) => eprintln!("aiti-desktop-widget: {e}"),
                     }
+                }
+                "open-file" => {
+                    let Some(path) = value.get("path").and_then(Value::as_str) else {
+                        eprintln!("aiti-desktop-widget: open-file needs path");
+                        continue;
+                    };
+                    let request_id = value.get("requestId").and_then(Value::as_str);
+                    open_file.request(path, request_id);
                 }
                 "move" => {
                     let display = display_field(&value);

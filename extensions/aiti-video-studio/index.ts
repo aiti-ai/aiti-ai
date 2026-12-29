@@ -50,7 +50,7 @@ import {
 } from "./server/store.ts";
 import {
   initWorkspaces, listWorkspaces, addWorkspace, updateWorkspace, removeWorkspace, ensureCurrentWorkspace, findWorkspaceByPath,
-  listAllProjects, listProjectsInWorkspace, requireProject, getWorkspace, MAX_UNPINNED, type ProjectInfo,
+  isBroadWorkspaceRoot, listAllProjects, listProjectsInWorkspace, requireProject, getWorkspace, MAX_UNPINNED, type ProjectInfo,
 } from "./server/workspaces.ts";
 import { TEMPLATES } from "./server/templates.ts";
 import { validateScene, defaultScene, type DemoScene } from "./server/scene.ts";
@@ -481,9 +481,21 @@ async function handleApi(
       const projectDir = dirname(file);
       const workspaceDir = dirname(projectDir);
       const dirId = basename(projectDir);
+      const allowBroadWorkspace = body.allowBroadWorkspace === true;
       let ws = findWorkspaceByPath(workspaceDir);
       let added = false;
       if (!ws) {
+        // r6: home / its ancestors / filesystem roots are too broad to register
+        // automatically; the editor stub asks the user explicitly and retries
+        // with allowBroadWorkspace:true. Nothing is written on refusal.
+        if (!allowBroadWorkspace && isBroadWorkspaceRoot(workspaceDir)) {
+          return json({
+            ok: false,
+            code: "WORKSPACE_BROAD",
+            workspaceDir,
+            error: `workspace directory is too broad to register automatically (${workspaceDir}); confirm with allowBroadWorkspace:true`,
+          }, 409);
+        }
         try {
           // Explicit file-open must not be blocked by the unpinned-workspace quota:
           // add unpinned while there is room, otherwise pin the new workspace (pin bypasses the limit).

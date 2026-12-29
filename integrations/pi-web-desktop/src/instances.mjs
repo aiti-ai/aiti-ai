@@ -114,6 +114,15 @@ export function instanceUrl(entry) {
   return `http://127.0.0.1:${entry.port}${entry.basePath || ""}/`;
 }
 
+/** Whether a local instance serves files from THIS machine's filesystem.
+ * Remote instances and container-backed local instances (Docker engine / WSL /
+ * tunneled loopback) do not: a desktop path is not a server path there. */
+export function sharesLocalFs(entry) {
+  if (!entry || entry.kind !== "local") return false;
+  if (entry.engine === "docker" || entry.runtime === "docker") return false;
+  return true;
+}
+
 export function findInstance(file, id, { read = readFileSync } = {}) {
   return readInstances(file, { read }).instances.find((entry) => entry.id === id) ?? null;
 }

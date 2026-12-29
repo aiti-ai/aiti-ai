@@ -112,7 +112,7 @@ export function buildStaging({ launcherDir, shellBinary, outDir, icon256 }) {
       "Name=pi-web-desktop",
       "Comment=pi-web as a desktop app",
       // The icon is the shell: it shows the launcher UI app.json defines.
-      "Exec=/usr/lib/pi-web-desktop/aiti-desktop-widget --app /usr/lib/pi-web-desktop/app.json --close-to-tray",
+      "Exec=/usr/lib/pi-web-desktop/aiti-desktop-widget --app /usr/lib/pi-web-desktop/app.json --close-to-tray --open-file %f",
       "Icon=pi-web-desktop",
       "Terminal=false",
       "Categories=Development;",

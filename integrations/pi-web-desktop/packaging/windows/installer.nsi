@@ -73,6 +73,21 @@ Section "pi-web-desktop" SecMain
   CreateShortcut "$SMPROGRAMS\pi-web-desktop\pi-web-desktop.lnk" "$INSTDIR\aiti-desktop-widget.exe" "--app $\"$INSTDIR\app.json$\" --close-to-tray" "$INSTDIR\icons\icon.ico" 0
   CreateShortcut "$DESKTOP\pi-web-desktop.lnk" "$INSTDIR\aiti-desktop-widget.exe" "--app $\"$INSTDIR\app.json$\" --close-to-tray" "$INSTDIR\icons\icon.ico" 0
 
+  ; Open-file integration: right-click verbs only. The .html/.json default programs
+  ; stay untouched (no UserChoice writes); AppliesTo limits each verb to its target
+  ; file name. Open-with candidates and custom suffixes stay opt-in.
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.html\shell\pi-web-desktop-open" "" "Open with pi-web-desktop"
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.html\shell\pi-web-desktop-open" "AppliesTo" 'System.FileName:"*.ppt.html"'
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.html\shell\pi-web-desktop-open" "Icon" "$INSTDIR\icons\icon.ico"
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.html\shell\pi-web-desktop-open\command" "" '"$INSTDIR\aiti-desktop-widget.exe" --app "$INSTDIR\app.json" --close-to-tray --open-file "%1"'
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.json\shell\pi-web-desktop-open" "" "Open with pi-web-desktop"
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.json\shell\pi-web-desktop-open" "AppliesTo" 'System.FileName:"scene.json"'
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.json\shell\pi-web-desktop-open" "Icon" "$INSTDIR\icons\icon.ico"
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.json\shell\pi-web-desktop-open\command" "" '"$INSTDIR\aiti-desktop-widget.exe" --app "$INSTDIR\app.json" --close-to-tray --open-file "%1"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\aiti-desktop-widget.exe" "" "$INSTDIR\aiti-desktop-widget.exe"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\aiti-desktop-widget.exe" "Path" "$INSTDIR"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
+
   ; The launcher runs on the machine's Node; guide instead of failing.
   nsExec::ExecToStack 'node --version'
   Pop $0
@@ -90,6 +105,10 @@ Section "Uninstall"
   Delete "$DESKTOP\pi-web-desktop.lnk"
   DeleteRegKey HKCU "Software\pi-web-desktop"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\pi-web-desktop"
+  DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.html\shell\pi-web-desktop-open"
+  DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.json\shell\pi-web-desktop-open"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\aiti-desktop-widget.exe"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 SectionEnd
 
 Function LaunchAfterInstall
