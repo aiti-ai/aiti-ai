@@ -113,8 +113,11 @@ node scripts/video.mjs deck.html --out deck.mp4
 #    direct CLI override: --vs-cli <extDir>/cli/aiti-video-studio.mjs (or AITI_VIDEO_STUDIO_CLI)
 #    Video Studio also registers the pi-web extension command `pi-web vs` (e.g. pi-web vs record <project-key> --auto --json)
 
-# 8. publish an interactive static site (GitHub Pages / EdgeOne adapters)
+# 8. publish an interactive static site (choose a player: classic | bespoke-*)
 node scripts/publish.mjs deck.html --out publish-demo --target local
+node scripts/publish.mjs deck.html --out publish-bespoke --player bespoke-paper --player-accent "#b23a2e"
+#    customization: --player-theme midnight|paper|neon, --player-config '{"autoplayMs":5000,"showTimer":true}'
+#    or --player-config @player.json; players/README.md documents the player library
 node scripts/publish.mjs deck.html --target local --no-voice       # silent site (no audio, speech off)
 node scripts/publish.mjs deck.html --target github-pages          # prints git commands
 node scripts/publish.mjs deck.html --target github-pages --push --repo <git-url>   # explicit consent

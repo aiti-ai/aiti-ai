@@ -94,6 +94,7 @@ references/conversion-whitelist.md   supported / degraded / blocked CSS & elemen
 references/design-guide.md      type scale, color roles, slide recipes
 scripts/lib.mjs                 shared helpers
 scripts/templates.mjs           template catalog list/get (remote + cache, local dir override)
+scripts/players/                site player library (classic + Bespoke.js themes, README.md)
 scripts/validate.mjs            structural lint
 scripts/preview.mjs             PNG previews
 scripts/import.mjs              PPTX -> HTML via @jvmr/pptx-to-html (+ jsdom in Node)
