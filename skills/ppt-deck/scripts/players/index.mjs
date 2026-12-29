@@ -114,8 +114,9 @@ export function renderPlayer({ player = "classic", spec, theme, accent, config, 
       theme: norm.theme,
       accent: norm.accent,
       config: { ...base.config, ...norm.config, player: norm.id, engine: norm.engine, theme: norm.theme, accent: norm.accent },
-      css: base.css + (norm.css ? "\n/* custom player css */\n" + norm.css : ""),
-      customJs: norm.js,
+      css: norm.css || base.css,
+      js: norm.js || base.js,
+      customJs: "",
       custom: true,
       label: norm.name,
     };
@@ -169,8 +170,8 @@ export function normalizePlayerSpec(spec) {
   }
   const css = typeof spec.css === "string" ? spec.css : "";
   const js = typeof spec.js === "string" ? spec.js : "";
-  if (css.length > 200_000) throw new Error("player custom CSS is too large (200KB limit)");
-  if (js.length > 200_000) throw new Error("player custom JS is too large (200KB limit)");
+  if (css.length > 200_000) throw new Error("player CSS is too large (200KB limit)");
+  if (js.length > 200_000) throw new Error("player JS is too large (200KB limit)");
   const id = typeof spec.id === "string" && /^[a-z0-9][a-z0-9-]{1,48}$/.test(spec.id) ? spec.id : "custom";
   const name = typeof spec.name === "string" && spec.name.trim() ? spec.name.trim().slice(0, 120) : "Custom player";
   const description = typeof spec.description === "string" ? spec.description.trim().slice(0, 500) : "";

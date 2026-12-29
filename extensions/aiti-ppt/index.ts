@@ -551,8 +551,33 @@ export default {
         }
       }
 
+      // POST /players/base -> generate base CSS/JS for draft engine/theme/accent/config
+      if (p[0] === "players" && p[1] === "base" && p.length === 2 && req.method === "POST") {
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        const body = (await req.json().catch(() => null)) as any;
+        try {
+          const mod = await loadPlayerModule(skill.dir);
+          const spec = mod.normalizePlayerSpec({
+            engine: body?.engine,
+            theme: body?.theme,
+            accent: body?.accent || undefined,
+            config: body?.config || {},
+          });
+          const rendered = mod.renderPlayer({
+            spec: { ...spec, css: "", js: "" },
+            slidesHtml: "",
+            slideCount: 0,
+            hasVoice: false,
+          });
+          return json({ ok: true, css: String(rendered.css || ""), js: String(rendered.js || ""), engine: spec.engine, theme: spec.theme, accent: spec.accent });
+        } catch (e) {
+          return json({ ok: false, error: (e as Error)?.message || String(e) }, 400);
+        }
+      }
+
       // POST /players { name?, description?, engine?, theme?, accent?, config?, css?, js?, cloneFrom? }
-      // -> create a custom player, or clone an existing preset/custom player
+      // css/js are complete replacement code; empty means use generated base. -> create/clone a custom player
       if (p[0] === "players" && p.length === 1 && req.method === "POST") {
         const skill = resolveSkillDir();
         if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);

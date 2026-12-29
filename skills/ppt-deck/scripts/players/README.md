@@ -38,6 +38,10 @@ You can also override CSS variables in the generated page (`--ppt-accent`,
 `--ppt-bg`, `--ppt-panel`, `--ppt-border`, `--ppt-fg`, `--ppt-muted`) or
 replace the whole player block with your own script.
 
+Custom player specs (`--player-spec <json|@file>`) accept complete `css` and
+`js` strings that replace the generated player CSS/JS. Leave either field empty
+to keep the engine-generated base code.
+
 ## Bespoke.js
 
 The Bespoke players vendor [Bespoke.js](https://github.com/markdalgleish/bespoke.js)

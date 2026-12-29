@@ -333,6 +333,7 @@ html.dark .ppt-pubbox { color-scheme: dark; }
 .ppt-plibta { width: 100%; box-sizing: border-box; min-height: 62px; border: 1px solid var(--border, #d8d8d8); border-radius: 7px; padding: 7px 9px; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--bg, #fff); color: var(--text, #1a1a1a); resize: vertical; }
 .ppt-plibmsg { font-size: 12px; color: #b54708; background: #fff7e6; border: 1px solid #f5d9a8; border-radius: 7px; padding: 7px 10px; }
 .ppt-plibactions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 6px; }
+.ppt-plibcodebtns { display: flex; gap: 6px; }
 .ppt-plibcodehead { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--text-muted, #64748b); margin-top: 4px; }
 .ppt-plibcodehead .ppt-btn { padding: 2px 8px; font-size: 11px; }
 .ppt-plibdetails { border: 1px solid var(--border, #e0e4ec); border-radius: 8px; padding: 8px 10px; background: var(--bg, #f8f9fb); }
@@ -919,6 +920,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const touchRef = useRef<{ x: number; y: number; t: number; moved: boolean } | null>(null);
   const wheelLockRef = useRef(0);
   const slideCountRef = useRef(0);
+  const playerBaseCodeRef = useRef<{ css: string; js: string } | null>(null);
+  const playerDetailSeqRef = useRef(0);
+  const playerBaseSeqRef = useRef(0);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -949,6 +953,28 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   function newPlayerDraft(): PlayerDraft {
     return { name: "我的播放器", description: "", engine: "bespoke", theme: "midnight", accent: "", config: {}, css: "", js: "" };
   }
+  async function fetchPlayerDetail(id: string): Promise<any | null> {
+    try {
+      const r = await fetch(apiUrl(API + "/players/" + encodeURIComponent(id)));
+      const d = await r.json().catch(() => null);
+      return d && d.ok ? d : null;
+    } catch { return null; }
+  }
+  async function fetchBaseCode(d: { engine: string; theme: string; accent: string; config: Record<string, any> }): Promise<{ css: string; js: string } | null> {
+    try {
+      const r = await fetch(apiUrl(API + "/players/base"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ engine: d.engine, theme: d.engine === "classic" ? "default" : d.theme, accent: d.accent || "", config: d.config || {} }),
+      });
+      const j = await r.json().catch(() => null);
+      if (!j || !j.ok) return null;
+      return { css: String(j.css || ""), js: String(j.js || "") };
+    } catch { return null; }
+  }
+  function setPlayerBase(code: { css: string; js: string } | null) {
+    playerBaseCodeRef.current = code;
+    setPlayerBaseCode(code);
+  }
   function allPlayers(): PlayerEntry[] {
     return [...playerLib.custom, ...playerLib.presets];
   }
@@ -967,14 +993,10 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       const wanted = selectId || playerLibSel || exportOpts.player;
       const found = all.find((p) => p.id === wanted);
       if (found) {
-        if (openManager) {
-          setPlayerLibSel(found.id);
-          setPlayerLibNew(false);
-          setPlayerDraft(draftFromPlayer(found));
-        }
+        if (openManager) void selectPlayerEntry(found);
       } else if (openManager) {
         const fallback = presets.find((p) => p.id === "classic") || presets[0];
-        if (fallback) { setPlayerLibSel(fallback.id); setPlayerLibNew(false); setPlayerDraft(draftFromPlayer(fallback)); }
+        if (fallback) void selectPlayerEntry(fallback);
       }
       if (exportOpts.player && !all.some((p) => p.id === exportOpts.player)) {
         patchExportOptions({ player: "classic" });
@@ -985,14 +1007,31 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       setPlayerLibLoading(false);
     }
   }
-  async function loadPlayerBaseCode(id: string) {
-    if (!id) { setPlayerBaseCode(null); return; }
-    try {
-      const r = await fetch(apiUrl(API + "/players/" + encodeURIComponent(id)));
-      const d = await r.json().catch(() => null);
-      if (!d || !d.ok) { setPlayerBaseCode(null); return; }
-      setPlayerBaseCode({ css: String(d.baseCss || ""), js: String(d.baseJs || "") });
-    } catch { setPlayerBaseCode(null); }
+  async function regenDraftBase(next: PlayerDraft) {
+    const seq = ++playerBaseSeqRef.current;
+    const prevBase = playerBaseCodeRef.current;
+    setPlayerDraft(next);
+    const base = await fetchBaseCode(next);
+    if (!base || seq !== playerBaseSeqRef.current) return;
+    setPlayerBase(base);
+    setPlayerDraft((cur) => {
+      if (!cur) return cur;
+      const takeCss = !cur.css || (!!prevBase && cur.css === prevBase.css);
+      const takeJs = !cur.js || (!!prevBase && cur.js === prevBase.js);
+      return { ...cur, css: takeCss ? base.css : cur.css, js: takeJs ? base.js : cur.js };
+    });
+  }
+  function applyDraftPatch(patch: Partial<PlayerDraft>) {
+    if (!playerDraft) return;
+    const engine = patch.engine ?? playerDraft.engine;
+    const theme = patch.theme ?? playerDraft.theme;
+    const next: PlayerDraft = { ...playerDraft, ...patch, engine, theme: engine === "classic" ? "default" : (theme === "default" ? "midnight" : theme) };
+    void regenDraftBase(next);
+  }
+  function resetPlayerCode(kind: "css" | "js") {
+    const base = playerBaseCodeRef.current;
+    if (!base) return;
+    setPlayerDraft((cur) => cur ? { ...cur, [kind]: base[kind] } : cur);
   }
   async function copyPlayerCode(text: string, label: string) {
     try {
@@ -1005,22 +1044,46 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     setPlayerLibMsg("");
     setPlayerLibError("");
     setPlayerLibDel("");
-    setPlayerBaseCode(null);
+    setPlayerBase(null);
     void loadPlayers(exportOpts.player || "classic", true);
   }
-  function selectPlayerEntry(p: PlayerEntry) {
+  async function selectPlayerEntry(p: PlayerEntry) {
+    const seq = ++playerDetailSeqRef.current;
+    playerBaseSeqRef.current++;
     setPlayerLibSel(p.id);
     setPlayerLibNew(false);
     setPlayerDraft(draftFromPlayer(p));
     setPlayerLibMsg("");
     setPlayerLibDel("");
+    const d = await fetchPlayerDetail(p.id);
+    if (seq !== playerDetailSeqRef.current || !d) return;
+    const dp = d.player || {};
+    const base = { css: String(d.baseCss || ""), js: String(d.baseJs || "") };
+    const engine = dp.engine === "bespoke" ? "bespoke" : "classic";
+    const theme = engine === "classic" ? "default" : (dp.theme && dp.theme !== "default" ? String(dp.theme) : "midnight");
+    setPlayerBase(base);
+    setPlayerDraft((cur) => cur ? {
+      ...cur,
+      name: String(dp.nameZh || dp.name || cur.name),
+      description: String(dp.description || dp.desc || cur.description),
+      engine, theme,
+      accent: String(dp.accent || ""),
+      config: { ...(dp.config || {}) },
+      css: String(dp.css || "") || base.css,
+      js: String(dp.js || "") || base.js,
+    } : cur);
   }
   function startNewPlayer() {
+    ++playerDetailSeqRef.current;
+    playerBaseSeqRef.current++;
+    setPlayerBase(null);
     setPlayerLibNew(true);
     setPlayerLibSel("");
-    setPlayerDraft(newPlayerDraft());
     setPlayerLibMsg("");
     setPlayerLibDel("");
+    const d = newPlayerDraft();
+    setPlayerDraft(d);
+    void regenDraftBase(d);
   }
   async function savePlayerDraft() {
     if (!playerDraft) return;
@@ -1028,6 +1091,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     setPlayerLibBusy(true);
     setPlayerLibMsg("");
     try {
+      const base = playerBaseCodeRef.current;
       const body = {
         name: playerDraft.name.trim(),
         description: playerDraft.description.trim(),
@@ -1035,8 +1099,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         theme: playerDraft.engine === "classic" ? "default" : playerDraft.theme,
         accent: playerDraft.accent || "",
         config: playerDraft.config,
-        css: playerDraft.css,
-        js: playerDraft.js,
+        css: base && playerDraft.css === base.css ? "" : playerDraft.css,
+        js: base && playerDraft.js === base.js ? "" : playerDraft.js,
       };
       const creating = playerLibNew;
       const r = await fetch(apiUrl(API + "/players" + (creating ? "" : "/" + encodeURIComponent(playerLibSel))), {
@@ -1047,12 +1111,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
       await loadPlayers(d.player?.id, false);
-      if (d.player?.id) {
-        setPlayerLibSel(d.player.id);
-        setPlayerLibNew(false);
-        setPlayerDraft(draftFromPlayer(d.player));
-        void loadPlayerBaseCode(d.player.id);
-      }
+      if (d.player?.id) await selectPlayerEntry({ ...d.player, builtin: false });
       setPlayerLibMsg(creating ? "已创建播放器" : "已保存修改");
     } catch (e) {
       setPlayerLibMsg("保存失败：" + ((e as Error)?.message || e));
@@ -1072,12 +1131,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
       await loadPlayers(d.player?.id, false);
-      if (d.player) {
-        setPlayerLibSel(d.player.id);
-        setPlayerLibNew(false);
-        setPlayerDraft(draftFromPlayer(d.player));
-        void loadPlayerBaseCode(d.player.id);
-      }
+      if (d.player) await selectPlayerEntry({ ...d.player, builtin: false });
       setPlayerLibMsg("已复制到我的播放器");
     } catch (e) {
       setPlayerLibMsg("复制失败：" + ((e as Error)?.message || e));
@@ -1095,8 +1149,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
       if (exportOpts.player === id) patchExportOptions({ player: "classic" });
       await loadPlayers("classic", false);
-      const fallback = allPlayers().find((p) => p.id === "classic") || playerLib.presets[0];
-      if (fallback) { setPlayerLibSel(fallback.id); setPlayerLibNew(false); setPlayerDraft(draftFromPlayer(fallback)); void loadPlayerBaseCode(fallback.id); }
+      await selectPlayerEntry({ id: "classic", builtin: true });
       setPlayerLibMsg("已删除播放器");
     } catch (e) {
       setPlayerLibMsg("删除失败：" + ((e as Error)?.message || e));
@@ -1913,10 +1966,6 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     else if (playerLibOpen && !playerLibLoaded) void loadPlayers(undefined, false);
   }, [publishDialogOpen, playerLibOpen]);
   useEffect(() => {
-    if (playerLibOpen && playerLibSel && !playerLibNew) void loadPlayerBaseCode(playerLibSel);
-    else if (playerLibNew) setPlayerBaseCode(null);
-  }, [playerLibOpen, playerLibSel, playerLibNew]);
-  useEffect(() => {
     if (!playerLibLoaded) void loadPlayers(undefined, false);
   }, [playerLibLoaded]);
   useEffect(() => {
@@ -1948,33 +1997,6 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       window.removeEventListener("keydown", wake);
     };
   }, [presenting, presentHudAutoHide, showNotes]);
-  useEffect(() => {
-    if (!presenting) return;
-    const css = String(presentPlayerDef.css || "");
-    if (!css.trim()) return;
-    const style = document.createElement("style");
-    style.setAttribute("data-aiti-present-player-css", "1");
-    style.textContent = css;
-    document.head.appendChild(style);
-    return () => { style.remove(); };
-  }, [presenting, presentPlayerDef.id, presentPlayerDef.css]);
-  useEffect(() => {
-    if (!presenting) return;
-    const code = String(presentPlayerDef.js || "");
-    if (!code.trim()) return;
-    try {
-      const api = {
-        next: () => presentNavigateRef.current(presentIndexRef.current + 1),
-        prev: () => presentNavigateRef.current(presentIndexRef.current - 1),
-        go: (i: number) => presentNavigateRef.current(i),
-        get index() { return presentIndexRef.current; },
-        get slideCount() { return slideCountRef.current; },
-        root: () => presentRootRef.current,
-        document,
-      };
-      new Function("player", code)(api);
-    } catch (e) { console.warn("[aiti-ppt] present player script failed:", e); }
-  }, [presenting, presentPlayerDef.id, presentPlayerDef.js]);
 
   // ---------- workspace / deck library ----------
   async function loadWorkspaces() {
@@ -3390,7 +3412,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
               {exportOpts.playerAccent ? <button type="button" className="ppt-btn" onClick={() => patchExportOptions({ playerAccent: "" })}>默认</button> : null}
             </span>
           </div>
-          <div className="ppt-optssub">点击「播放器库…」可查看/复制预置播放器，并增删改查自己的播放器（名称、引擎/主题、主色、配置与自定义 CSS/JS）。生成后也可在 index.html 的 aiti-player-config 中继续调整。</div>
+          <div className="ppt-optssub">点击「播放器库…」可查看/复制预置播放器，并增删改查自己的播放器（名称、引擎/主题、主色、配置与 CSS/JS 代码）。生成后也可在 index.html 的 aiti-player-config 中继续调整。</div>
           <div className="ppt-optslabel">发布目标</div>
           <select className="ppt-sel" value={pubTarget} onChange={(e: any) => setPubTarget((e.target as HTMLSelectElement).value as "local" | "github-pages" | "edgeone")}>
             <option value="local">仅生成站点（本地）</option>
@@ -3474,18 +3496,17 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
                       {!playerLibNew && selected ? <span className="ppt-muted">{selected.id}</span> : null}
                     </div>
                     {isPreset ? <div className="ppt-optssub">这是预置播放器，不能直接修改。点击「复制到我的播放器」创建一个可编辑副本。</div> : null}
-                    <div className="ppt-optssub">基础 CSS/JS 由引擎、主题、主色与配置自动生成（随保存生效）；自定义 CSS/JS 会追加在基础代码之后，留空也能正常播放。</div>
                     <label className="ppt-newfield"><span>名称</span><input value={playerDraft.name} disabled={isPreset || playerLibBusy} onChange={(e: any) => patchDraft({ name: (e.target as HTMLInputElement).value })} /></label>
                     <label className="ppt-newfield"><span>描述</span><input value={playerDraft.description} disabled={isPreset || playerLibBusy} onChange={(e: any) => patchDraft({ description: (e.target as HTMLInputElement).value })} /></label>
                     <div className="ppt-plibrow2">
                       <label className="ppt-newfield"><span>基础引擎</span>
-                        <select value={playerDraft.engine} disabled={isPreset || playerLibBusy} onChange={(e: any) => { const engine = (e.target as HTMLSelectElement).value; patchDraft({ engine, theme: engine === "classic" ? "default" : (playerDraft.theme === "default" ? "midnight" : playerDraft.theme) }); }}>
+                        <select value={playerDraft.engine} disabled={isPreset || playerLibBusy} onChange={(e: any) => applyDraftPatch({ engine: (e.target as HTMLSelectElement).value })}>
                           <option value="classic">Classic（底部控制条）</option>
                           <option value="bespoke">Bespoke（极简 HUD / 概览）</option>
                         </select>
                       </label>
                       <label className="ppt-newfield"><span>主题</span>
-                        <select value={playerDraft.theme} disabled={isPreset || playerLibBusy || playerDraft.engine === "classic"} onChange={(e: any) => patchDraft({ theme: (e.target as HTMLSelectElement).value })}>
+                        <select value={playerDraft.theme} disabled={isPreset || playerLibBusy || playerDraft.engine === "classic"} onChange={(e: any) => applyDraftPatch({ theme: (e.target as HTMLSelectElement).value })}>
                           {playerDraft.engine === "classic" ? <option value="default">经典默认</option> : Object.entries(PLAYER_THEME_LABEL).filter(([k]) => k !== "default").map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                         </select>
                       </label>
@@ -3493,38 +3514,33 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
                     <div className="ppt-plibrow2">
                       <label className="ppt-newfield"><span>主色（可选）</span>
                         <span className="ppt-plibcolor">
-                          <input type="color" value={playerDraft.accent || accentFallback} disabled={isPreset || playerLibBusy} onChange={(e: any) => patchDraft({ accent: (e.target as HTMLInputElement).value })} />
-                          <input value={playerDraft.accent} placeholder={`默认 ${accentFallback}`} disabled={isPreset || playerLibBusy} onChange={(e: any) => patchDraft({ accent: (e.target as HTMLInputElement).value })} />
-                          <button type="button" className="ppt-btn" disabled={isPreset || playerLibBusy || !playerDraft.accent} onClick={() => patchDraft({ accent: "" })}>默认</button>
+                          <input type="color" value={playerDraft.accent || accentFallback} disabled={isPreset || playerLibBusy} onChange={(e: any) => applyDraftPatch({ accent: (e.target as HTMLInputElement).value })} />
+                          <input value={playerDraft.accent} placeholder={`默认 ${accentFallback}`} disabled={isPreset || playerLibBusy} onChange={(e: any) => applyDraftPatch({ accent: (e.target as HTMLInputElement).value })} />
+                          <button type="button" className="ppt-btn" disabled={isPreset || playerLibBusy || !playerDraft.accent} onClick={() => applyDraftPatch({ accent: "" })}>默认</button>
                         </span>
                       </label>
                       <label className="ppt-newfield"><span>自动播放间隔（ms）</span>
-                        <input type="number" min={1000} step={500} value={playerDraft.config.autoplayMs ?? 5000} disabled={isPreset || playerLibBusy} onChange={(e: any) => patchDraft({ config: { ...playerDraft.config, autoplayMs: Number((e.target as HTMLInputElement).value) || 5000 } })} />
+                        <input type="number" min={1000} step={500} value={playerDraft.config.autoplayMs ?? 5000} disabled={isPreset || playerLibBusy} onChange={(e: any) => applyDraftPatch({ config: { ...playerDraft.config, autoplayMs: Number((e.target as HTMLInputElement).value) || 5000 } })} />
                       </label>
                     </div>
                     <div className="ppt-plibchecks">
                       {([['autoplay','自动播放'],['hudAutoHide','自动隐藏 HUD'],['showTimer','显示计时器'],['loop','循环播放'],['voice','语音默认开启']] as Array<[keyof PlayerDraft['config'], string]>).map(([k, label]) => (
-                        <label key={k}><input type="checkbox" checked={playerDraft.config[k] === undefined ? (k === 'hudAutoHide' || k === 'showTimer' || k === 'voice') : !!playerDraft.config[k]} disabled={isPreset || playerLibBusy} onChange={(e: any) => patchDraft({ config: { ...playerDraft.config, [k]: (e.target as HTMLInputElement).checked } })} /> {label}</label>
+                        <label key={k}><input type="checkbox" checked={playerDraft.config[k] === undefined ? (k === 'hudAutoHide' || k === 'showTimer' || k === 'voice') : !!playerDraft.config[k]} disabled={isPreset || playerLibBusy} onChange={(e: any) => applyDraftPatch({ config: { ...playerDraft.config, [k]: (e.target as HTMLInputElement).checked } })} /> {label}</label>
                       ))}
                     </div>
                     {isPreset ? (
                       <>
-                        <div className="ppt-plibcodehead"><span>基础 CSS（引擎自动生成 · 只读）</span><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerBaseCode?.css || "", "CSS")}>复制 CSS</button></div>
-                        <textarea className="ppt-plibta" readOnly value={playerBaseCode ? playerBaseCode.css : "加载中…"} />
-                        <div className="ppt-plibcodehead"><span>基础 JS（引擎自动生成 · 只读）</span><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerBaseCode?.js || "", "JS")}>复制 JS</button></div>
-                        <textarea className="ppt-plibta" readOnly value={playerBaseCode ? playerBaseCode.js : "加载中…"} />
+                        <div className="ppt-plibcodehead"><span>CSS</span><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerDraft.css || "", "CSS")}>复制 CSS</button></div>
+                        <textarea className="ppt-plibta" readOnly value={playerDraft.css || "加载中…"} />
+                        <div className="ppt-plibcodehead"><span>JS</span><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerDraft.js || "", "JS")}>复制 JS</button></div>
+                        <textarea className="ppt-plibta" readOnly value={playerDraft.js || "加载中…"} />
                       </>
                     ) : (
                       <>
-                        <label className="ppt-newfield"><span>自定义 CSS（追加覆盖，可留空）</span><textarea className="ppt-plibta" spellCheck={false} value={playerDraft.css} disabled={playerLibBusy} onChange={(e: any) => patchDraft({ css: (e.target as HTMLTextAreaElement).value })} placeholder="例如：:root { --ppt-accent: #ff6b6b; }" /></label>
-                        <label className="ppt-newfield"><span>自定义 JS（追加执行，可留空）</span><textarea className="ppt-plibta" spellCheck={false} value={playerDraft.js} disabled={playerLibBusy} onChange={(e: any) => patchDraft({ js: (e.target as HTMLTextAreaElement).value })} placeholder="例如：console.log(document.title);" /></label>
-                        <details className="ppt-plibdetails">
-                          <summary>查看基础 CSS / JS（引擎自动生成 · 只读）</summary>
-                          <div className="ppt-plibcodehead"><span>基础 CSS</span><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerBaseCode?.css || "", "基础 CSS")}>复制 CSS</button></div>
-                          <textarea className="ppt-plibta" readOnly value={playerBaseCode ? playerBaseCode.css : "加载中…"} />
-                          <div className="ppt-plibcodehead"><span>基础 JS</span><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerBaseCode?.js || "", "基础 JS")}>复制 JS</button></div>
-                          <textarea className="ppt-plibta" readOnly value={playerBaseCode ? playerBaseCode.js : "加载中…"} />
-                        </details>
+                        <div className="ppt-plibcodehead"><span>CSS</span><span className="ppt-plibcodebtns"><button type="button" className="ppt-btn" disabled={!playerBaseCode || playerDraft.css === playerBaseCode.css} onClick={() => resetPlayerCode("css")}>重置</button><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerDraft.css || "", "CSS")}>复制</button></span></div>
+                        <textarea className="ppt-plibta" spellCheck={false} value={playerDraft.css} disabled={playerLibBusy} onChange={(e: any) => patchDraft({ css: (e.target as HTMLTextAreaElement).value })} />
+                        <div className="ppt-plibcodehead"><span>JS</span><span className="ppt-plibcodebtns"><button type="button" className="ppt-btn" disabled={!playerBaseCode || playerDraft.js === playerBaseCode.js} onClick={() => resetPlayerCode("js")}>重置</button><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerDraft.js || "", "JS")}>复制</button></span></div>
+                        <textarea className="ppt-plibta" spellCheck={false} value={playerDraft.js} disabled={playerLibBusy} onChange={(e: any) => patchDraft({ js: (e.target as HTMLTextAreaElement).value })} />
                       </>
                     )}
                     {playerLibMsg ? <div className="ppt-plibmsg">{playerLibMsg}</div> : null}

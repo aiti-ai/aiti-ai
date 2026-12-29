@@ -41,6 +41,18 @@ test("player library: list presets, view, create, update, duplicate, delete with
   assert.match(preset.baseCss, /#ppt-stage/);
   assert.match(preset.baseJs, /Bespoke\.js|bespoke/);
 
+  const baseCodeRes = await ext.server.api(req("players/base", "POST", {
+    engine: "bespoke", theme: "neon", accent: "#ff00aa", config: { showTimer: true },
+  }), ctx(["players", "base"], "POST"));
+  const baseCode = await baseCodeRes.json();
+  assert.equal(baseCodeRes.status, 200);
+  assert.match(baseCode.css, /#ff00aa/);
+  assert.ok(String(baseCode.js || "").length > 1000);
+  assert.equal(String(baseCode.css || "").includes(".my-custom-mark"), false);
+
+  const badBase = await ext.server.api(req("players/base", "POST", { engine: "nope" }), ctx(["players", "base"], "POST"));
+  assert.equal(badBase.status, 400);
+
   const cloneRes = await ext.server.api(req("players", "POST", { cloneFrom: "bespoke-paper" }), ctx(["players"]));
   const cloned = await cloneRes.json();
   assert.equal(cloneRes.status, 200);
@@ -56,7 +68,7 @@ test("player library: list presets, view, create, update, duplicate, delete with
     theme: "neon",
     accent: "#ff00aa",
     config: { autoplayMs: 4200, hudAutoHide: false, showTimer: true },
-    css: ".ppt-brand { border-color: #ff00aa; }",
+    css: ".my-custom-mark { border-color: #ff00aa; }",
     js: "window.__customPlayer = true;",
   }), ctx(["players"]));
   const created = await createdRes.json();
@@ -70,17 +82,20 @@ test("player library: list presets, view, create, update, duplicate, delete with
   const detail = await detailRes.json();
   assert.equal(detailRes.status, 200);
   assert.equal(detail.player.css.includes("#ff00aa"), true);
+  assert.equal(detail.player.css.includes("#ppt-stage"), false);
   assert.ok(String(detail.baseCss || "").includes("var(--ppt-accent"));
   assert.ok(String(detail.baseJs || "").length > 1000);
 
   const updRes = await ext.server.api(req("players/" + id, "PUT", {
-    name: "My Neon Updated", engine: "classic", theme: "default", accent: "#123456", config: {}, js: "",
+    name: "My Neon Updated", engine: "classic", theme: "default", accent: "#123456", config: {}, css: "", js: "",
   }), ctx(["players", id]));
   const upd = await updRes.json();
   assert.equal(updRes.status, 200);
   assert.equal(upd.player.name, "My Neon Updated");
   assert.equal(upd.player.engine, "classic");
   assert.equal(upd.player.accent, "#123456");
+  assert.equal(upd.player.css, "");
+  assert.equal(upd.player.js, "");
 
   // presets are read-only and protected from delete
   const putPreset = await ext.server.api(req("players/classic", "PUT", { name: "hack" }), ctx(["players", "classic"]));
@@ -119,7 +134,8 @@ test("player library: list presets, view, create, update, duplicate, delete with
   const siteHtml = readFileSync(path.join(pub.dir, "index.html"), "utf8");
   assert.match(siteHtml, /data-player="custom-[0-9a-f]+"/);
   assert.match(siteHtml, /--ppt-accent: #123456/);
-  assert.match(siteHtml, /#ff00aa/);
+  assert.match(siteHtml, /#ppt-stage/);
+  assert.equal(siteHtml.includes("#ff00aa"), false);
   const manifest = JSON.parse(readFileSync(path.join(pub.dir, "manifest.json"), "utf8"));
   assert.equal(manifest.player.custom, true);
   assert.equal(manifest.player.id, dup.player.id);

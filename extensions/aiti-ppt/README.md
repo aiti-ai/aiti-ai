@@ -25,11 +25,11 @@ HTML deck ⇄ PowerPoint, inside pi-web.
 - Publish dialog includes a **player** selector (classic voice player or
   Bespoke.js midnight/paper/neon themes) plus an optional accent color.
 - Daily playback (▶) and the publish dialog choose from the same player
-  library; present mode applies the selected player's theme, accent, custom
-  CSS/JS and behavior config (autoplay interval, timer, looping, auto-hiding chrome).
+  library; present mode applies the selected player's theme, accent and
+  behavior config (autoplay interval, timer, looping, auto-hiding chrome).
 - **Player library**: browse/copy the built-in player presets and manage your
   own players (create, view, edit, duplicate, delete, search) with custom
-  engine/theme, accent, autoplay config and custom CSS/JS overrides.
+  engine/theme, accent, autoplay config and directly editable full CSS/JS code.
 - Lazy multi-page loading: a streaming index splits `*.ppt.html` into byte-range
   slide chunks (image CSS vars resolved per chunk); preview/presentation fetch
   only the current page window and the raw source editor loads on demand.
