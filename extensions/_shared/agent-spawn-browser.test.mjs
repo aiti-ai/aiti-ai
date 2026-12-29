@@ -39,3 +39,22 @@ test("agentSpawnEnv merges a per-session browser override and explicit sessionEn
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("agentSpawnEnv resolves a composite session binding from a bare native id", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "spawn-browser-alias-"));
+  try {
+    const processEnv = { PI_CODING_AGENT_DIR: dir, PATH: "/bin" };
+    await setGlobalBrowser(dir, "auto");
+    await setSessionBrowser(dir, "claude:11111111-2222-3333-4444-555555555555", "chrome");
+    const env = agentSpawnEnv({
+      cli: "claude-code",
+      governance: (cli, extra) => ({ ...extra }),
+      processEnv,
+      sessionId: "11111111-2222-3333-4444-555555555555",
+    });
+    assert.equal(env.AITI_BROWSER, "chrome");
+    assert.equal(env.PLAYWRIGHT_MCP_BROWSER, "chrome");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

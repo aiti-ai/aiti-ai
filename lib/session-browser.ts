@@ -1,6 +1,8 @@
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
   addCustomBrowser,
+  findSessionBrowserBinding,
+  relocateSessionBrowserBinding,
   browserEnvForChoice,
   BrowserSettingsError,
   effectiveBrowserChoice,
@@ -88,4 +90,28 @@ export function sessionBrowserEnvironment(
 
 export function currentGlobalBrowserChoice(agentDir: string = getAgentDir()): BrowserChoice {
   return readBrowserSettings(agentDir).default;
+}
+
+/**
+ * Browser env for an explicit per-session binding only (null when the session has no
+ * override). Lookup accepts native ids and composite aliases (claude:<id>, codex:<id>).
+ * Used by external agent session spawn paths (agent-starter wrapper / provider env).
+ */
+export function explicitSessionBrowserEnvironment(
+  agentDir: string,
+  sessionId?: string | null,
+  processEnv: NodeJS.ProcessEnv = process.env,
+): Record<string, string> | null {
+  const settings = readBrowserSettings(agentDir);
+  const match = findSessionBrowserBinding(settings, sessionId);
+  if (!match) return null;
+  return browserEnvForChoice(match.browser, settings, { env: processEnv }).env;
+}
+
+export async function relocateSessionBrowserValues(
+  agentDir: string,
+  fromIds: Array<string | undefined | null>,
+  toId: string | undefined | null,
+): Promise<boolean> {
+  return relocateSessionBrowserBinding(agentDir, fromIds, toId);
 }

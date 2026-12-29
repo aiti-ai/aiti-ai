@@ -8,7 +8,7 @@
  * Choice tokens: auto | msedge | chrome | chromium | firefox | custom:<id>.
  * Per-session value "default" follows the global default.
  */
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, delimiter, join, win32 as winPath, posix as posixPath } from "node:path";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
@@ -193,6 +193,73 @@ function withQueue<T>(agentDir: string, fn: () => T | Promise<T>): Promise<T> {
 
 export function readBrowserSettings(agentDir: string = resolveAgentDir()): BrowserSettings {
   return readFile(agentDir);
+}
+
+/** Strip one or more composite prefixes (claude:<id>, codex:<id>, doubled prefixes). */
+export function nativeBrowserSessionId(value: string): string {
+  let v = String(value || "").trim();
+  if (!v) return "";
+  const colon = v.indexOf(":");
+  if (colon <= 0) return v;
+  const prefix = `${v.slice(0, colon)}:`;
+  let native = v.slice(colon + 1);
+  while (native.startsWith(prefix)) native = native.slice(prefix.length);
+  return native || v;
+}
+
+/** Find the stored binding for a session id, accepting native ids and unique ":<native>" suffixes. */
+export function findSessionBrowserBinding(
+  settings: BrowserSettings,
+  sessionId?: string | null,
+): { key: string; browser: BrowserChoice; updatedAt: string } | null {
+  if (!sessionId) return null;
+  const id = String(sessionId).trim();
+  if (!id) return null;
+  const exact = settings.sessions[id];
+  if (exact && validBrowserChoice(exact.browser)) return { key: id, browser: exact.browser, updatedAt: exact.updatedAt };
+  const native = nativeBrowserSessionId(id);
+  if (!native) return null;
+  const matches = Object.entries(settings.sessions).filter(([key, entry]) =>
+    validBrowserChoice(entry.browser)
+    && (key === native
+      || key.endsWith(`:${native}`)
+      || nativeBrowserSessionId(key) === native));
+  if (!matches.length) return null;
+  matches.sort((a, b) => String(b[1].updatedAt || "").localeCompare(String(a[1].updatedAt || "")));
+  const [key, entry] = matches[0];
+  return { key, browser: entry.browser, updatedAt: entry.updatedAt };
+}
+
+/** Effective choice for a session id that may be native or composite (alias-aware). */
+export function effectiveBrowserChoiceForSessionId(
+  settings: BrowserSettings,
+  sessionId?: string | null,
+): { choice: BrowserChoice; source: "session" | "global" } {
+  const match = findSessionBrowserBinding(settings, sessionId);
+  if (match) return { choice: match.browser, source: "session" };
+  return { choice: settings.default, source: "global" };
+}
+
+/** Move a session binding from provisional/native aliases to the real backend id. */
+export function relocateSessionBrowserBinding(
+  agentDir: string,
+  fromIds: Array<string | undefined | null>,
+  toId: string | undefined | null,
+): Promise<boolean> {
+  const target = String(toId || "").trim();
+  const sources = [...new Set(fromIds.map((v) => String(v || "").trim()).filter((v) => v && v !== target))];
+  if (!target || !sources.length) return Promise.resolve(false);
+  return withQueue(agentDir, () => {
+    const settings = readFile(agentDir);
+    if (settings.sessions[target]) return false;
+    const hit = sources.find((key) => settings.sessions[key]);
+    if (!hit) return false;
+    const entry = settings.sessions[hit];
+    delete settings.sessions[hit];
+    settings.sessions[target] = { browser: entry.browser, updatedAt: new Date().toISOString() };
+    writeFile(agentDir, settings);
+    return true;
+  });
 }
 
 /** Effective choice for a session (session override when present, else global default). */
@@ -381,6 +448,58 @@ export function detectSystemBrowsers(opts: { platform?: string; env?: NodeJS.Pro
   return out;
 }
 
+/** Playwright browser cache root candidates (respects PLAYWRIGHT_BROWSERS_PATH). */
+export function playwrightCacheRoots(opts: { platform?: string; env?: NodeJS.ProcessEnv; home?: string } = {}): string[] {
+  const platform = opts.platform ?? process.platform;
+  const env = opts.env ?? process.env;
+  const home = opts.home ?? homedir();
+  const explicit = String(env.PLAYWRIGHT_BROWSERS_PATH || "").trim();
+  if (explicit && explicit !== "0") return [explicit];
+  if (platform === "darwin") return [join(home, "Library", "Caches", "ms-playwright")];
+  if (platform === "win32") return [join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "ms-playwright")];
+  return [join(home, ".cache", "ms-playwright")];
+}
+
+/** Find an installed Playwright-cached Chromium/Firefox executable (newest revision wins). */
+export function findPlaywrightCachedExecutable(
+  kind: "chromium" | "firefox",
+  opts: { platform?: string; env?: NodeJS.ProcessEnv; home?: string; exists?: (p: string) => boolean } = {},
+): string | null {
+  const platform = opts.platform ?? process.platform;
+  const exists = opts.exists ?? existsSync;
+  const rel: string[] = kind === "chromium"
+    ? (platform === "win32"
+      ? ["chrome-win64/chrome.exe", "chrome-win/chrome.exe"]
+      : platform === "darwin"
+        ? ["chrome-mac/Chromium.app/Contents/MacOS/Chromium", "chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium", "chrome-mac-x64/Chromium.app/Contents/MacOS/Chromium"]
+        : ["chrome-linux64/chrome", "chrome-linux/chrome"])
+    : (platform === "win32"
+      ? ["firefox/firefox.exe"]
+      : platform === "darwin"
+        ? ["firefox/Nightly.app/Contents/MacOS/firefox", "firefox/firefox"]
+        : ["firefox/firefox"]);
+  const re = new RegExp(`^${kind}-(\\d+)$`);
+  for (const root of playwrightCacheRoots(opts)) {
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(root).map((name) => String(name));
+    } catch {
+      continue;
+    }
+    const dirs = entries
+      .map((name) => ({ name, rev: Number((re.exec(name) || [])[1] || 0) }))
+      .filter((x) => x.rev > 0)
+      .sort((a, b) => b.rev - a.rev);
+    for (const d of dirs) {
+      for (const relPath of rel) {
+        const candidate = join(root, d.name, ...relPath.split("/"));
+        if (exists(candidate)) return candidate;
+      }
+    }
+  }
+  return null;
+}
+
 export function resolveSystemBrowserForKind(
   kind: "msedge" | "chrome" | "chromium",
   opts: { platform?: string; env?: NodeJS.ProcessEnv; exists?: (path: string) => boolean; home?: string } = {},
@@ -436,6 +555,10 @@ export function browserEnvForChoice(choice: SessionBrowserChoice | undefined, se
       const detected = detectSystemBrowsers({ platform, env, exists, home: opts.home })[0];
       if (detected?.kind === "msedge") keys.PLAYWRIGHT_MCP_BROWSER = "msedge";
       else if (detected?.kind === "chrome") keys.PLAYWRIGHT_MCP_BROWSER = "chrome";
+      else {
+        const cached = findPlaywrightCachedExecutable("chromium", { platform, env, home: opts.home, exists });
+        if (cached) keys.PLAYWRIGHT_MCP_EXECUTABLE_PATH = cached;
+      }
     }
     return { env: keys, effective, ...(warning ? { warning } : {}) };
   }
@@ -447,11 +570,20 @@ export function browserEnvForChoice(choice: SessionBrowserChoice | undefined, se
   }
   if (effective === "chromium") {
     keys.AITI_BROWSER = "chromium";
+    // Playwright MCP ships its own Playwright revision; hand it our downloaded
+    // Chromium executable so the selected browser is actually used.
+    const cached = findPlaywrightCachedExecutable("chromium", { platform, env, home: opts.home, exists });
+    if (cached) keys.PLAYWRIGHT_MCP_EXECUTABLE_PATH = cached;
     return { env: keys, effective, ...(warning ? { warning } : {}) };
   }
   if (effective === "firefox") {
     keys.AITI_BROWSER = "firefox";
     keys.PLAYWRIGHT_MCP_BROWSER = "firefox";
+    // Do NOT force PLAYWRIGHT_MCP_EXECUTABLE_PATH for Firefox: Playwright MCP uses
+    // a patched Firefox tied to its own Playwright revision (0.0.88 expects
+    // firefox-1588; an older cached build loads but tool calls time out). The
+    // browser manager installs each detected MCP's matching Firefox into the
+    // shared cache, and MCP resolves it through PLAYWRIGHT_MCP_BROWSER=firefox.
     return { env: keys, effective, ...(warning ? { warning } : {}) };
   }
   const cid = customIdOf(effective);

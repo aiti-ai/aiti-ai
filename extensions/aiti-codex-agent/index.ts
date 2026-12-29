@@ -234,6 +234,8 @@ class CodexHandle {
   private aliveFlag = true;
   private running = false;
   private threadId: string | undefined;
+  /** Initial spawn env from the host (new-session browser/display choice). */
+  sessionEnv?: Record<string, string>;
   private lastUsage: Record<string, unknown> | undefined;
   /** 会话累计用量（本 handle 存活期逐轮累加；getUsageTotals 数据源，进程重启归零） */
   private usageTotals = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, turns: 0 };
@@ -313,7 +315,14 @@ class CodexHandle {
 
     // P1' 启动包装（docs/aiti-custom-agent-plan.md）：extman spawn.command/spawn.argsPrefix，
     // 缺省 = 行为不变；fresh/resume 两分支共用一次解析；P2 launchOverride（委托路径）优先
-    const codexEnv = agentSpawnEnv({ cli: "codex", governance: governanceEnv, extId: "aiti-codex-agent", envList: spawnEnvList("aiti-codex-agent") });
+    const codexEnv = agentSpawnEnv({
+      cli: "codex",
+      governance: governanceEnv,
+      extId: "aiti-codex-agent",
+      envList: spawnEnvList("aiti-codex-agent"),
+      sessionId: this.threadId || this.id,
+      sessionEnv: this.sessionEnv,
+    });
     const ov = this.launchOverride;
     const codexLaunch = (driverArgs: string[]) => resolveCliLaunch({
       defaultCommand: cli,
@@ -1068,6 +1077,7 @@ export default {
           // All Sessions 历史行复活：composite id "codex:<threadId>" → sid 即真实 codex thread id
           const id = rawSid ? `codex:${rawSid}` : `codex:new-${++counter}-${Date.now()}`;
           const handle = new CodexHandle(id, options.cwd ?? process.cwd());
+          handle.sessionEnv = (options as { sessionEnv?: Record<string, string> }).sessionEnv;
           if (isGatewayModel((options as any).model?.id)) {
             const ref = gatewayModelRef(String((options as any).model?.id));
             const models = await readPiModelsForGateway();
@@ -1157,6 +1167,7 @@ export default {
           const id = rawSid ? `codex:${rawSid}` : `codex:new-${++counter}-${Date.now()}`;
           const handle = new CodexHandle(id, options.cwd ?? process.cwd());
           handle.launchOverride = launch;
+          handle.sessionEnv = (options as { sessionEnv?: Record<string, string> }).sessionEnv;
           if (typeof options.model?.id === "string" && options.model.id) {
             handle.model = { id: options.model.id, provider: "codex" };
           }

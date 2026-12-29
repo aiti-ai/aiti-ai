@@ -4,11 +4,15 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   addCustomBrowser,
+  effectiveBrowserChoiceForSessionId,
+  findPlaywrightCachedExecutable,
+  findSessionBrowserBinding,
+  relocateSessionBrowserBinding,
   browserEnvForChoice,
   detectSystemBrowsers,
   effectiveBrowserChoice,
@@ -196,4 +200,57 @@ test("resolveChromiumBrowser: auto/system, bundled fallback, Firefox fallback + 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("session binding lookup accepts composite/native aliases and relocates provisional keys", async () => {
+  const dir = tmpDir();
+  try {
+    await setSessionBrowser(dir, "claude:abc-123", "chrome");
+    let s = readBrowserSettings(dir);
+    assert.equal(findSessionBrowserBinding(s, "abc-123")?.key, "claude:abc-123");
+    assert.equal(findSessionBrowserBinding(s, "claude:abc-123")?.browser, "chrome");
+    assert.deepEqual(effectiveBrowserChoiceForSessionId(s, "abc-123"), { choice: "chrome", source: "session" });
+    assert.equal(findSessionBrowserBinding(s, "other"), null);
+
+    // provisional composite key -> real composite key (after session_backend_ready)
+    await setSessionBrowser(dir, "claude:new-1-2", "msedge");
+    const moved = await relocateSessionBrowserBinding(dir, ["claude:new-1-2"], "claude:real-456");
+    assert.equal(moved, true);
+    s = readBrowserSettings(dir);
+    assert.equal(s.sessions["claude:new-1-2"], undefined);
+    assert.equal(s.sessions["claude:real-456"]?.browser, "msedge");
+    // target already bound -> leave both untouched
+    await setSessionBrowser(dir, "claude:new-3", "firefox");
+    const skipped = await relocateSessionBrowserBinding(dir, ["claude:new-3"], "claude:real-456");
+    assert.equal(skipped, false);
+    s = readBrowserSettings(dir);
+    assert.equal(s.sessions["claude:new-3"]?.browser, "firefox");
+    assert.equal(s.sessions["claude:real-456"]?.browser, "msedge");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Playwright cached executable lookup + MCP env mapping for chromium/firefox", () => {
+  const cache = tmpDir();
+  try {
+    const mkp = (rel) => { const full = join(cache, rel); mkdirSync(join(full, ".."), { recursive: true }); return full; };
+    const chromeExe = mkp("chromium-1243/chrome-linux64/chrome");
+    const firefoxExe = mkp("firefox-1543/firefox/firefox");
+    writeFileSync(chromeExe, ""); writeFileSync(firefoxExe, "");
+    const env = { PLAYWRIGHT_BROWSERS_PATH: cache };
+    assert.equal(findPlaywrightCachedExecutable("chromium", { env, platform: "linux" }), chromeExe);
+    assert.equal(findPlaywrightCachedExecutable("firefox", { env, platform: "linux" }), firefoxExe);
+    const settings = { version: 1, default: "auto", custom: [], sessions: {} };
+    const chromiumEnv = browserEnvForChoice("chromium", settings, { env, platform: "linux", exists: existsSync }).env;
+    assert.equal(chromiumEnv.AITI_BROWSER, "chromium");
+    assert.equal(chromiumEnv.PLAYWRIGHT_MCP_EXECUTABLE_PATH, chromeExe);
+    const firefoxEnv = browserEnvForChoice("firefox", settings, { env, platform: "linux", exists: existsSync }).env;
+    assert.equal(firefoxEnv.AITI_BROWSER, "firefox");
+    assert.equal(firefoxEnv.PLAYWRIGHT_MCP_BROWSER, "firefox");
+    assert.equal(firefoxEnv.PLAYWRIGHT_MCP_EXECUTABLE_PATH, "", "Firefox must use MCP's own matched revision");
+    const autoEnv = browserEnvForChoice("auto", settings, { env, platform: "linux", exists: (p) => p === chromeExe }).env;
+    assert.equal(autoEnv.PLAYWRIGHT_MCP_BROWSER, "");
+    assert.equal(autoEnv.PLAYWRIGHT_MCP_EXECUTABLE_PATH, chromeExe);
+  } finally { rmSync(cache, { recursive: true, force: true }); }
 });

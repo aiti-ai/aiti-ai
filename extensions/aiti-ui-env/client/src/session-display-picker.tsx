@@ -48,6 +48,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
   const [displaySupported, setDisplaySupported] = useState<boolean | null>(null);
   const [browserSupported, setBrowserSupported] = useState<boolean | null>(null);
   const [injectable, setInjectable] = useState(true);
+  const [browserInjectable, setBrowserInjectable] = useState(true);
   const [open, setOpen] = useState(false);
   const [displays, setDisplays] = useState<any[]>([]);
   const [current, setCurrent] = useState<"default" | "sys" | number | string>("default");
@@ -114,6 +115,10 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
       // their env is fixed at spawn time, so a change there applies after restart.
       const injectableNow = !hosting || (hosting.agent === "pi" && !["external", "tui-bridge"].includes(String(hostingMode)));
       setInjectable(injectableNow);
+      // Browser overrides work for pi sessions and provider-backed external agents on
+      // their next spawn/resume; TUI-bridge/external attach sessions cannot be injected.
+      const browserInjectableNow = !hosting || !["tui-bridge", "external"].includes(String(hostingMode));
+      setBrowserInjectable(browserInjectableNow);
       const winMode = status?.multiDisplay?.capabilities?.monitors === true;
       setWinMode(winMode);
       const ok = injectableNow && host?.supported !== false
@@ -299,7 +304,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
             {browserSupported ? (
               <>
                 {sectionLabel(t("浏览器"))}
-                {sessionId && !injectable ? (
+                {sessionId && !browserInjectable ? (
                   <div style={{ fontSize: 10.5, color: C.dim, padding: "4px 8px", lineHeight: 1.45 }}>
                     {t("当前会话不支持会话级浏览器覆盖；请在弹窗修改全局默认或在新会话选择")}
                   </div>

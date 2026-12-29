@@ -73,6 +73,9 @@ export { createLocalHandle } from "./local.ts";
 // Wrapper-compatible adapter (lets existing /api/agent/* routes drive handles)
 export { HandleSessionAdapter, handleModelToClient, type WrappedSessionLike } from "./handle-adapter.ts";
 
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { BROWSER_ENV_KEYS } from "@aiti-ai/ext-shared/browser-env";
+import { explicitSessionBrowserEnvironment, relocateSessionBrowserValues } from "../session-browser.ts";
 import { getProvider, findProvidersForAgent, listProviders, DEFAULT_PROVIDER_TYPE, type SessionProvider, type SessionCapabilityGate } from "./providers.ts";
 import type { CreateSessionOptions, QueueSeedEntry } from "./providers.ts";
 import { loadQueue } from "../queue-store.ts";
@@ -180,6 +183,15 @@ function withHostMarkers<T extends { env?: Record<string, string | undefined> }>
  *   createSession({ detach: false })        → direct for this session
  *   otherwise                               → the wrapper strategy when available
  */
+function pickBrowserEnv(source: Record<string, string> | undefined): Record<string, string> | null {
+  if (!source) return null;
+  const out: Record<string, string> = {};
+  for (const key of BROWSER_ENV_KEYS) {
+    if (typeof source[key] === "string") out[key] = source[key];
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 async function withAgentStarter(
   provider: SessionProvider | undefined,
   options: CreateSessionOptions,
@@ -195,13 +207,33 @@ async function withAgentStarter(
     // address exactly the provider that started the process (agentKey alone is
     // ambiguous: several backends can drive "pi").
     const owner = provider?.type;
+    const stagedBrowser = pickBrowserEnv(options.sessionEnv);
     const tagged = {
       kind: starter.kind,
-      spawn: async (command: string, args: string[], spawnOptions?: Record<string, unknown>) =>
-        starter.spawn(command, args, {
-          ...withHostMarkers((spawnOptions ?? {}) as { env?: Record<string, string | undefined> }),
+      spawn: async (command: string, args: string[], spawnOptions?: Record<string, unknown>) => {
+        // Per-session browser binding (host settings file) + new-session staged choice.
+        // Providers that use the agent-starter get the browser env here, including
+        // external CLIs; provider env (global default + user spawn.env) is the base.
+        const sid = String((spawnOptions as { sessionId?: unknown } | undefined)?.sessionId ?? options.sessionId ?? "").trim();
+        let liveBrowser: Record<string, string> | null = null;
+        if (sid) {
+          try { liveBrowser = explicitSessionBrowserEnvironment(getAgentDir(), sid); } catch { /* best effort */ }
+        }
+        const overlay = { ...(stagedBrowser ?? {}), ...(liveBrowser ?? {}) };
+        const base = { ...(spawnOptions ?? {}) } as { env?: Record<string, string | undefined> };
+        if (Object.keys(overlay).length) {
+          const env: Record<string, string | undefined> = { ...(base.env ?? process.env) };
+          for (const [key, value] of Object.entries(overlay)) {
+            if (value === "") delete env[key];
+            else env[key] = value;
+          }
+          base.env = env;
+        }
+        return starter.spawn(command, args, {
+          ...withHostMarkers(base),
           ...(owner ? { owner } : {}),
-        }),
+        });
+      },
     };
     return { ...options, agentStarter: tagged };
   } catch (err) {
@@ -240,6 +272,9 @@ function watchBackendRebind(handle: SessionHandle, spawnKey: string): void {
     // fall back to the key the session was spawned under.
     const from = typeof oldId === "string" && oldId ? oldId : spawnKey;
     if (!from || from === event.id) return;
+    try {
+      void relocateSessionBrowserValues(getAgentDir(), [from, spawnKey, nativeSessionId(from)], event.id).catch(() => undefined);
+    } catch { /* best effort */ }
     void getWrapperStarter()
       .then((wrapper) => {
         if (!wrapper) return;
@@ -459,6 +494,11 @@ export async function openExternalSession(
     while (next.startsWith(repeated)) next = next.slice(repeated.length);
     if (next !== options.sessionId) options = { ...options, sessionId: next };
   }
+  // Per-session browser binding (host settings; explicit staged choice wins).
+  try {
+    const browserEnv = explicitSessionBrowserEnvironment(getAgentDir(), options.sessionId ?? sid ?? compositeId);
+    if (browserEnv) options = { ...options, sessionEnv: { ...browserEnv, ...(options.sessionEnv ?? {}) } };
+  } catch { /* best effort */ }
   // Resume-without-cwd recovery (composite-id URL restore after a host restart): the
   // caller only knows the session id — the workspace lives in the session file header.
   // Resolve it once so backend children spawn in the session's real workspace instead
@@ -1111,7 +1151,15 @@ async function createSessionHandleUncached(
   }
   // Resolve the file once: adoption and spawn must both see it (and the backend
   // must not derive the project bucket from cwd).
-  const effective = await withResolvedSessionFile(options, type, provider.type);
+  let effective = await withResolvedSessionFile(options, type, provider.type);
+  // Per-session browser binding for providers that do not go through agent-starter
+  // (e.g. codex spawns a CLI per turn from sessionEnv); explicit staged choice wins.
+  if (effective.sessionId) {
+    try {
+      const browserEnv = explicitSessionBrowserEnvironment(getAgentDir(), effective.sessionId);
+      if (browserEnv) effective = { ...effective, sessionEnv: { ...browserEnv, ...(effective.sessionEnv ?? {}) } };
+    } catch { /* best effort */ }
+  }
   // A detached agent may already host this session (extension reload, recycle,
   // a second door into the same id): adopt it instead of starting a second
   // process on the same session file.

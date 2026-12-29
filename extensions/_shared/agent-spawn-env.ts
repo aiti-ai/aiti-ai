@@ -32,7 +32,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentDir, dataRoot } from "./paths.ts";
-import { BROWSER_ENV_KEYS, browserEnvForChoice, effectiveBrowserChoice, readBrowserSettings } from "./browser-env.ts";
+import { BROWSER_ENV_KEYS, browserEnvForChoice, effectiveBrowserChoiceForSessionId, readBrowserSettings } from "./browser-env.ts";
 
 /** extman feature source (ctx.features, captured at startup; same DI approach as plan P1, with the __piWebExt fallback when absent) */
 type FeaturesLike = { get(extId: string, fid: string): boolean | string | undefined };
@@ -208,7 +208,7 @@ export function readSessionBrowserEnv(
 	try {
 		const dir = agentDir(processEnv);
 		const settings = readBrowserSettings(dir);
-		const effective = effectiveBrowserChoice(settings, sessionId);
+		const effective = effectiveBrowserChoiceForSessionId(settings, sessionId);
 		return browserEnvForChoice(effective.choice, settings, { env: processEnv }).env;
 	} catch {
 		return {};

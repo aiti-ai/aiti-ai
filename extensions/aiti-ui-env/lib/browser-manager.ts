@@ -8,7 +8,7 @@
  * progress on the event bus, support cancel. No startup prewarm / no polling.
  */
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join } from "node:path";
 import { detectSystemBrowsers } from "@aiti-ai/ext-shared/browser-env";
@@ -164,6 +164,66 @@ async function candidateHosts(services?: ServicesLike | null, env: NodeJS.Proces
   return [OFFICIAL_HOST, CN_MIRROR_HOST];
 }
 
+/** Candidate Playwright CLI paths bundled with installed @playwright/mcp packages
+ *  (npx cache + global npm roots). Each MCP revision needs its own Firefox build. */
+function findMcpPlaywrightClis(env: NodeJS.ProcessEnv = process.env): string[] {
+  const out: string[] = [];
+  const home = env.HOME || env.USERPROFILE || "";
+  const roots: string[] = [];
+  const npx = home ? join(home, ".npm", "_npx") : "";
+  if (npx) {
+    try {
+      for (const entry of readdirSync(npx)) {
+        roots.push(join(npx, entry, "node_modules"));
+      }
+    } catch { /* no npx cache */ }
+  }
+  if (home) {
+    try {
+      for (const entry of readdirSync(join(home, ".nvm", "versions", "node"))) {
+        roots.push(join(home, ".nvm", "versions", "node", entry, "lib", "node_modules"));
+      }
+    } catch { /* not nvm */ }
+    roots.push(join(home, ".npm-global", "lib", "node_modules"), join(home, ".local", "lib", "node_modules"));
+  }
+  roots.push("/usr/local/lib/node_modules", "/usr/lib/node_modules");
+  if (env.APPDATA) roots.push(join(env.APPDATA, "npm", "node_modules"));
+  const dir = String(env.PLAYWRIGHT_MCP_DIR || "").trim();
+  if (dir) roots.push(dir);
+  const seen = new Set<string>();
+  for (const root of roots) {
+    const candidates = [
+      join(root, "@playwright", "mcp", "node_modules", "playwright-core", "cli.js"),
+      join(root, "playwright-core", "cli.js"),
+    ];
+    for (const cli of candidates) {
+      if (seen.has(cli) || !existsSync(cli)) continue;
+      seen.add(cli);
+      out.push(cli);
+    }
+  }
+  return out;
+}
+
+/** Install the Firefox build matching each detected Playwright MCP's own Playwright
+ *  (MCP pins patched Firefox revisions; the generic 1.63 build does not drive it). */
+async function installMcpFirefox(
+  host: string,
+  env: NodeJS.ProcessEnv,
+  log: (m: string) => void,
+): Promise<{ attempted: number; installed: number; errors: string[] }> {
+  const clis = findMcpPlaywrightClis(env);
+  let installed = 0;
+  const errors: string[] = [];
+  for (const cli of clis) {
+    // Older Playwright MCP builds ship a CLI without --no-progress/--no-remove.
+    const res = await runPlaywrightInstall("firefox", cli, host, env, undefined, (line) => log(line), true);
+    if (res.code === 0) installed += 1;
+    else errors.push(`${cli}: ${(res.output || "").trim().split(/\r?\n/).slice(-1)[0]?.slice(0, 160) || `exit ${res.code}`}`);
+  }
+  return { attempted: clis.length, installed, errors };
+}
+
 function runPlaywrightInstall(
   kind: BrowserInstallKind,
   cli: string,
@@ -171,6 +231,7 @@ function runPlaywrightInstall(
   env: NodeJS.ProcessEnv,
   services?: ServicesLike | null,
   onOutput?: (text: string) => void,
+  minimalArgs = false,
 ): Promise<{ code: number; output: string; canceled: boolean }> {
   return new Promise((resolveDone) => {
     const childEnv: NodeJS.ProcessEnv = { ...env };
@@ -184,7 +245,8 @@ function runPlaywrightInstall(
     }
     let child;
     try {
-      child = spawn(resolveNodeBin(childEnv), [cli, "install", kind, "--no-progress", "--no-remove"], {
+      const args = minimalArgs ? [cli, "install", kind] : [cli, "install", kind, "--no-progress", "--no-remove"];
+      child = spawn(resolveNodeBin(childEnv), args, {
         env: childEnv,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
@@ -259,7 +321,21 @@ export async function startBrowserInstall(kind: BrowserInstallKind, services?: S
         const exe = await playwrightExecutablePath(kind);
         const ok = !!exe && existsSync(exe);
         if (ok) {
-          const done = setState({ kind, state: "done", startedAt, updatedAt: Date.now(), host: hostLabel(host), message: `installed: ${exe}` }, services);
+          let extra = "";
+          if (kind === "firefox") {
+            // Playwright MCP pins its own patched Firefox revision; install it too
+            // when an MCP package is present in the npx/global caches.
+            const fps = await installMcpFirefox(host, process.env, (line) => {
+              const cur = runtime().states[kind];
+              if (cur.state !== "running") return;
+              runtime().states[kind] = { ...cur, updatedAt: Date.now(), message: line };
+              publish(kind, runtime().states[kind], services);
+            });
+            if (fps.attempted > 0) {
+              extra = `; MCP Firefox: ${fps.installed}/${fps.attempted}${fps.errors.length ? ` (${fps.errors[0]})` : ""}`;
+            }
+          }
+          const done = setState({ kind, state: "done", startedAt, updatedAt: Date.now(), host: hostLabel(host), message: `installed: ${exe}${extra}` }, services);
           return;
         }
         lastOutput = `playwright install exited 0 but executable is missing${exe ? `: ${exe}` : ""}`;
