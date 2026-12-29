@@ -18,7 +18,7 @@ import {
 const SKIP_NOT_WIN = process.platform !== "win32" ? "reserved device-name file behavior is win32-only" : false;
 
 test("isWindowsReservedPath: reserved names and segments", () => {
-  for (const p of ["nul", "NUL", "nul.txt", "dir/nul", "dir\\NUL.TXT", "D:\\a\\con\\b.txt", "com1", "LPT9.log", "aux", "prn."]) {
+  for (const p of ["nul", "NUL", "nul.txt", "nul ", "dir/nul", "dir\\NUL.TXT", "con .txt", "D:\\a\\con\\b.txt", "com1", "LPT9.log", "aux", "prn."]) {
     assert.equal(isWindowsReservedPath(p), true, `${p} should be reserved`);
   }
   for (const p of ["null", "null.txt", "column", "conx", "com0", "lpt0", "src/auxiliary/a.ts", ""]) {

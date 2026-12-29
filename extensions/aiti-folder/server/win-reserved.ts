@@ -20,7 +20,8 @@ const WIN_RESERVED_STEMS = new Set([
 /** True when any path segment has a Windows reserved device stem (case-insensitive). */
 export function isWindowsReservedPath(p: string): boolean {
   return p.split(/[\\/]+/).filter(Boolean).some((seg) => {
-    const stem = seg.split(".", 1)[0].toUpperCase();
+    // Win32 resolves device names after stripping trailing dots/spaces from the stem.
+    const stem = seg.split(".", 1)[0].replace(/[ .]+$/, "").toUpperCase();
     return WIN_RESERVED_STEMS.has(stem);
   });
 }
