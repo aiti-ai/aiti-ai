@@ -73,6 +73,17 @@ export const useCallback = <T extends (...args: never[]) => unknown>(fn: T, deps
 export const useMemo = <T>(fn: () => T, deps?: unknown[]) => c<(...a: unknown[]) => T>("useMemo")(fn, deps);
 
 // ---------- Host utilities (add/remove as needed) ----------
+/** getLocale(): current host UI locale (follows the pi-web language setting; navigator fallback). */
+export function getLocale(): string {
+  const fn = _ctx?.getLocale as (() => string) | undefined;
+  if (typeof fn === "function") {
+    try {
+      const v = fn();
+      if (typeof v === "string" && v.trim()) return v;
+    } catch { /* fall through */ }
+  }
+  try { return String((globalThis as any).localStorage?.getItem?.("pi-locale") || (typeof navigator !== "undefined" ? navigator.language : "") || "en"); } catch { return "en"; }
+}
 /** apiUrl(p): prefix a relative path with the current basePath (safe for multi-instance /dev). */
 export function apiUrl(p: string): string {
   const fn = _ctx?.apiUrl as ((p: string) => string) | undefined;

@@ -215,3 +215,64 @@ export function setSlideHidden(html: string, index: number, hidden: boolean): st
 export function blankSlideHtml(): string {
   return '<section class="slide" data-pptx-notes="">\n  <h2 style="font-size:64px;line-height:1.2;margin:0 0 24px;">新的一页</h2>\n  <p style="font-size:36px;line-height:1.6;margin:0 0 20px;">在这里输入本页内容，双击文字可直接编辑。</p>\n</section>';
 }
+
+/** Choose the AI prompt language from the host UI locale (zh-* => zh, everything else => en). */
+export function conflictPromptLang(locale: string): "zh" | "en" {
+  return /^zh\b/i.test(String(locale || "").trim()) ? "zh" : "en";
+}
+
+export interface ConflictPromptInput {
+  path: string;
+  index: number;
+  basePath?: string;
+  localPath?: string;
+  remotePath?: string;
+  patchTool?: string;
+}
+
+/** Build the AI merge-conflict prompt in the current UI language (zh / en). */
+export function buildConflictMergePrompt(lang: "zh" | "en", inp: ConflictPromptInput): string {
+  const idx = Math.max(0, Math.floor(Number(inp.index) || 0));
+  const page = idx + 1;
+  const patch = inp.patchTool || "";
+  if (lang === "en") {
+    const lines = [
+      "[aiti-ppt] Web editor save conflict: merge the three versions and write back",
+      "Target file: " + inp.path,
+      "Page: page " + page + " (0-based index: " + idx + ")",
+      inp.basePath
+        ? "Base version (last synced): " + inp.basePath
+        : "Base version (last synced): snapshot not found; compare the local and latest disk versions to merge",
+      "Local version (user edits in the web editor): " + (inp.localPath || "(missing)"),
+      "Latest on disk (external/AI edits): " + (inp.remotePath || "(missing)"),
+      "",
+      "Requirements: start from the latest disk version and merge in the changes from the local version relative to the base, keeping non-conflicting changes from both sides; when the same spot conflicts, prefer the user's (local) change and explain it in your reply.",
+      "Write-back options (choose one):",
+      patch
+        ? ('1) Write the merged result to a temporary file, then run: node "' + patch + '" --deck "' + inp.path + '" --index ' + idx + " --html <merged file>")
+        : "1) Edit the target file directly and replace only this page's HTML",
+      "2) Or edit the target file directly, changing only page " + page + " and saving it.",
+      "Reply done when finished.",
+    ];
+    return lines.join("\n");
+  }
+  const lines = [
+    "[aiti-ppt] 网页编辑保存冲突：请合并三方版本并写回",
+    "目标文件：" + inp.path,
+    "页码：第 " + page + " 页（0-based index: " + idx + "）",
+    inp.basePath
+      ? ("基线版本（上次同步）：" + inp.basePath)
+      : "基线版本（上次同步）：未找到快照，可按本地与磁盘最新版本对比合并",
+    "本地版本（网页编辑器中用户的修改）：" + (inp.localPath || "(缺失)"),
+    "磁盘最新版本（外部/AI 修改）：" + (inp.remotePath || "(缺失)"),
+    "",
+    "要求：以磁盘最新版本为基础，合入本地版本相对基线的改动，保留双方不冲突的修改；同一处改动冲突时优先保留用户（本地）改动并在回复里说明。",
+    "写回方式（二选一）：",
+    patch
+      ? ('1) 先把合并结果写成临时文件，再运行：node "' + patch + '" --deck "' + inp.path + '" --index ' + idx + ' --html <合并结果文件>')
+      : "1) 直接编辑目标文件，只替换这一页的 HTML",
+    "2) 或直接编辑目标文件，只修改第 " + page + " 页并保存。",
+    "完成后回复 done。",
+  ];
+  return lines.join("\n");
+}

@@ -6,6 +6,7 @@ import test from "node:test";
 import {
   slideSpans, slideHiddenFlags, extractSlideForEdit, replaceSlideHtml, insertSlideHtml,
   duplicateSlideHtml, deleteSlideHtml, setSlideHidden, blankSlideHtml,
+  conflictPromptLang, buildConflictMergePrompt,
 } from "./web-edit-utils.ts";
 
 const DECK = `<!DOCTYPE html>
@@ -74,4 +75,35 @@ test("setSlideHidden toggles data-pptx-hidden on the root tag only", () => {
   const existing = setSlideHidden(DECK, 1, false);
   assert.equal(slideHiddenFlags(existing)[1], false);
   assert.equal(/data-pptx-hidden/.test(existing.slice(slideSpans(existing)[1].start, slideSpans(existing)[1].start + 80)), false);
+});
+
+test("conflict merge prompt language follows the UI locale and localizes both variants", () => {
+  assert.equal(conflictPromptLang("zh-CN"), "zh");
+  assert.equal(conflictPromptLang("zh-TW"), "zh");
+  assert.equal(conflictPromptLang("zh"), "zh");
+  assert.equal(conflictPromptLang("en"), "en");
+  assert.equal(conflictPromptLang("en-US"), "en");
+  assert.equal(conflictPromptLang(""), "en");
+  const args = {
+    path: "/tmp/deck.ppt.html",
+    index: 2,
+    basePath: "/h/base.html",
+    localPath: "/h/local.html",
+    remotePath: "/h/remote.html",
+    patchTool: "/ext/tools/patch-slide.mjs",
+  };
+  const zh = buildConflictMergePrompt("zh", args);
+  assert.match(zh, /网页编辑保存冲突/);
+  assert.match(zh, /第 3 页（0-based index: 2）/);
+  assert.match(zh, /node "\/ext\/tools\/patch-slide.mjs" --deck "\/tmp\/deck.ppt.html" --index 2/);
+  assert.equal(/\[aiti-ppt\] Web editor save conflict/.test(zh), false);
+  const en = buildConflictMergePrompt("en", args);
+  assert.match(en, /\[aiti-ppt\] Web editor save conflict/);
+  assert.match(en, /Page: page 3 \(0-based index: 2\)/);
+  assert.match(en, /node "\/ext\/tools\/patch-slide.mjs" --deck "\/tmp\/deck.ppt.html" --index 2/);
+  assert.match(en, /prefer the user's \(local\) change/);
+  assert.equal(/网页编辑保存冲突/.test(en), false);
+  const noBase = buildConflictMergePrompt("en", { path: "/tmp/x.ppt.html", index: 0 });
+  assert.match(noBase, /snapshot not found/);
+  assert.match(noBase, /page 1 \(0-based index: 0\)/);
 });

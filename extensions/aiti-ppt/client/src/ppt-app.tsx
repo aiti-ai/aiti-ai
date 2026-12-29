@@ -8,10 +8,10 @@
  *        the export summary returned by skills/ppt-deck/scripts/export.mjs.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiUrl, ensureMaterialized, extSvc, openFile, openFolder, sendChatMessage } from "./host-shim";
+import { apiUrl, ensureMaterialized, extSvc, getLocale, openFile, openFolder, sendChatMessage } from "./host-shim";
 import { WebEditorModal } from "./web-editor";
 import type { WebEditUi, WebEditConflict, WebHistUi } from "./web-editor";
-import { slideSpans, slideHiddenFlags, extractSlideForEdit, replaceSlideHtml, insertSlideHtml, duplicateSlideHtml, deleteSlideHtml, setSlideHidden, blankSlideHtml } from "./web-edit-utils";
+import { slideSpans, slideHiddenFlags, extractSlideForEdit, replaceSlideHtml, insertSlideHtml, duplicateSlideHtml, deleteSlideHtml, setSlideHidden, blankSlideHtml, conflictPromptLang, buildConflictMergePrompt } from "./web-edit-utils";
 
 const API = "/api/extensions/aiti-ppt";
 
@@ -3958,23 +3958,16 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     const c = s.conflict;
     const files = c.files || {};
     const path = String(s.path || deckPathRef.current || "");
-    const lines = [
-      "[aiti-ppt] 网页编辑保存冲突：请合并三方版本并写回",
-      "目标文件：" + path,
-      "页码：第 " + (s.index + 1) + " 页（0-based index: " + s.index + "）",
-      files.base ? ("基线版本（上次同步）：" + files.base) : "基线版本（上次同步）：未找到快照，可按本地与磁盘最新版本对比合并",
-      "本地版本（网页编辑器中用户的修改）：" + (files.local || "(缺失)"),
-      "磁盘最新版本（外部/AI 修改）：" + (files.remote || "(缺失)"),
-      "",
-      "要求：以磁盘最新版本为基础，合入本地版本相对基线的改动，保留双方不冲突的修改；同一处改动冲突时优先保留用户（本地）改动并在回复里说明。",
-      "写回方式（二选一）：",
-      c.patchTool
-        ? ('1) 先把合并结果写成临时文件，再运行：node \"' + c.patchTool + '\" --deck \"' + path + '\" --index ' + s.index + " --html <合并结果文件>")
-        : "1) 直接编辑目标文件，只替换这一页的 HTML",
-      "2) 或直接编辑目标文件，只修改第 " + (s.index + 1) + " 页并保存。",
-      "完成后回复 done。",
-    ];
-    const sent = sendChatMessage(lines.join("\n"), "followUp");
+    const lang = conflictPromptLang(getLocale());
+    const prompt = buildConflictMergePrompt(lang, {
+      path,
+      index: s.index,
+      basePath: files.base || "",
+      localPath: files.local || "",
+      remotePath: files.remote || "",
+      patchTool: c.patchTool || "",
+    });
+    const sent = sendChatMessage(prompt, "followUp");
     if (!sent) {
       patchWebEdit({ statusKind: "conflict", statusText: "无可用的聊天会话，请手动处理冲突" });
       return;

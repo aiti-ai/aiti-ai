@@ -91,7 +91,9 @@ This extension is part of the **aiti** ecosystem — a personal AI development w
   (base/local/remote + meta.json, newest 30 revisions per slide) and offer
   `交给 AI 合并` (locks the canvas, sends the three snapshot paths plus the
   `tools/patch-slide.mjs --deck <deck> --index <n> --html <merged>` command to
-  the chat agent, then auto-loads the merged result when the file changes),
+  the chat agent (the prompt text follows the host UI locale: Chinese for zh-*
+  locales, English otherwise; the merged deck keeps its own content language),
+  then auto-loads the merged result when the file changes),
   `载入磁盘版本` or `用我的版本覆盖`. A successful save also records a revision;
   `POST /deck/history` lists stored revisions.
 - Server endpoints added: `POST /deck/visual` (raw slide + deck CSS + referenced
