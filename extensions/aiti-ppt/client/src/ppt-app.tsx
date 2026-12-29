@@ -120,6 +120,7 @@ const CSS = `
 .ppt-btn.primary { background: #245bce; border-color: #245bce; color: #fff; }
 .ppt-btn.primary:hover { background: #1d4ed8; }
 .ppt-sel { padding: 5px 8px; border: 1px solid #d8d8d8; border-radius: 7px; background: #ffffff; color: #1a1a1a; font-size: 12.5px; }
+.ppt-pubvoice { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: #1a1a1a; cursor: pointer; white-space: nowrap; }
 .ppt-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: #f1f3f8; border: 1px solid #e0e0e0; font-size: 11.5px; color: #666; }
 .ppt-chip b { color: #1a1a1a; font-weight: 600; }
 .ppt-chip button { border: none; background: none; cursor: pointer; color: inherit; padding: 0 0 0 2px; }
@@ -710,6 +711,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const [videoBusy, setVideoBusy] = useState(false);
   const [videoMsg, setVideoMsg] = useState("");
   const [pubTarget, setPubTarget] = useState<"local" | "github-pages" | "edgeone">("local");
+  const [pubVoice, setPubVoice] = useState(true);
   const [pubBusy, setPubBusy] = useState(false);
   const [pubMsg, setPubMsg] = useState("");
   const [pubConfirm, setPubConfirm] = useState(false);
@@ -2431,10 +2433,22 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     try {
       const target = deckPath || (await persistDeck());
       if (!target) throw new Error("需要工作区来保存项目文件");
-      const r = await fetch(apiUrl(API + "/publish"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPath: target, target: pubTarget, deploy }) });
+      const vs = voiceSettingsRef.current;
+      const r = await fetch(apiUrl(API + "/publish"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          deckPath: target, target: pubTarget, deploy,
+          voice: pubVoice,
+          tts: { engine: vs.engine, voice: vs.edgeVoice, localVoice: vs.localVoice, provider: vs.localProvider, rate: vs.rate },
+        }),
+      });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
-      setPubMsg((deploy ? "已发布：" : "站点已生成：") + d.dir);
+      const warn = Array.isArray(d.warnings) && d.warnings.length ? "（" + d.warnings.join("；") + "）" : "";
+      const vinfo = pubVoice && d.voice
+        ? ` · 语音 生成 ${Number(d.voice.generated) || 0} 页 / 复用 ${Number(d.voice.reused) || 0} 页`
+        : "";
+      setPubMsg((deploy ? "已发布：" : "站点已生成：") + d.dir + warn + vinfo);
       setPubConfirm(false);
     } catch (e) {
       setPubMsg("发布失败：" + ((e as Error).message || e));
@@ -2676,6 +2690,10 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
             <option value="github-pages">GitHub Pages</option>
             <option value="edgeone">EdgeOne</option>
           </select>
+          <label className="ppt-pubvoice" title={pubVoice ? "生成站点时用当前语音设置合成每页语音并内嵌到站点；播放时仍可静音" : "生成不带语音的站点（自动播放只按页停留时间翻页）"}>
+            <input type="checkbox" checked={pubVoice} onChange={(e: any) => setPubVoice((e.target as HTMLInputElement).checked)} />
+            生成语音
+          </label>
           <button className="ppt-btn" disabled={pubBusy} onClick={() => { if (pubTarget === "local" || pubConfirm) publishDeck(pubTarget !== "local"); else setPubConfirm(true); }}>
             {pubBusy ? "发布中…" : pubTarget === "local" ? "生成站点" : pubConfirm ? "确认部署" : "发布"}
           </button>

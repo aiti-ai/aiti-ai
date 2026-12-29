@@ -69,8 +69,9 @@ node scripts/smoke.mjs
 node scripts/video.mjs deck.html --out deck.mp4
 # direct CLI override: --vs-cli <extDir>/cli/aiti-video-studio.mjs (also `pi-web vs record ...`)
 
-# interactive static site + optional publish
+# interactive static site + optional publish (player: voice toggle, 0.5x-2x speed, readable pacing)
 node scripts/publish.mjs deck.html --out publish-demo --target local
+node scripts/publish.mjs deck.html --target local --no-voice   # silent site
 node scripts/publish.mjs deck.html --target github-pages --push --repo <git-url>
 ```
 
@@ -98,7 +99,7 @@ scripts/preview.mjs             PNG previews
 scripts/import.mjs              PPTX -> HTML via @jvmr/pptx-to-html (+ jsdom in Node)
 scripts/narration.mjs           embedded narration: pause markers, durations, generate/read/write
 scripts/video.mjs               MP4 through Video Studio (project + media scene + record)
-scripts/publish.mjs             interactive static site + GitHub Pages / EdgeOne adapters
+scripts/publish.mjs             interactive static site (voice toggle, speed control) + GitHub Pages / EdgeOne adapters
 scripts/export.mjs              editable / image export + output self-check
 scripts/smoke.mjs                end-to-end self test (includes the round trip)
 demo/slides.html                4-slide verified demo

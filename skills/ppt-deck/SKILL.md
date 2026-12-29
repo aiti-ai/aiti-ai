@@ -113,6 +113,7 @@ node scripts/video.mjs deck.html --out deck.mp4
 
 # 8. publish an interactive static site (GitHub Pages / EdgeOne adapters)
 node scripts/publish.mjs deck.html --out publish-demo --target local
+node scripts/publish.mjs deck.html --target local --no-voice       # silent site (no audio, speech off)
 node scripts/publish.mjs deck.html --target github-pages          # prints git commands
 node scripts/publish.mjs deck.html --target github-pages --push --repo <git-url>   # explicit consent
 node scripts/publish.mjs deck.html --target edgeone --deploy        # needs edgeone login
@@ -212,7 +213,22 @@ Narration lives in the deck itself, after the slides:
 - break points: `[[pause 1.5]]` (seconds), `[[pause 800ms]]`, bare `[[pause]]` = 1s;
 - `durationMs`: total on-screen time for that slide (0 = fit to speech);
 - `audio`: optional recorded voice, `subtitle`: optional subtitle text;
+- `autoplay`: optional top-level boolean that starts the published site in autoplay;
 - never rendered into the slide - presentation and published pages do not show it.
+
+## Published site player
+
+`publish.mjs` writes a self-contained interactive site (`index.html` + assets).
+Its player has autoplay (`▶` / `A`), a voice on/off toggle (`🔊`) when narration
+audio or text exists, and six speeds (`0.5×`–`2×`, saved per browser). Pacing is
+readable by default: speech plays to the end plus ~0.9s before flipping, and
+slides without narration stay for a content-based estimate (never a quick
+blink). Speed scales speech rate / audio playback speed and every wait.
+
+`--no-voice` builds a silent site: narration audio is not copied and the player
+never speaks (it still honors `durationMs` or the reading estimate). The
+`aiti-ppt` extension can synthesize missing narration audio with TTS at publish
+time (`voice` option) and reuses cached clips in `<deck>.ppt.assets/`.
 
 ## Demo and docs
 

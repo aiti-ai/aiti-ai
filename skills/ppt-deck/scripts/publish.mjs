@@ -9,7 +9,8 @@
  *
  * The player shows one slide at a time, never renders the narration text, and supports
  * keyboard / wheel / touch navigation plus autoplay (narration audio > browser TTS),
- * break-point pauses and per-slide durations.
+ * a voice on/off toggle, 0.5x-2x playback speed, break-point pauses and per-slide
+ * durations. Slides without narration get a readable, content-based default dwell.
  *
  * Publishing targets:
  *   --target local             build only (default)
@@ -19,8 +20,9 @@
  *       --deploy               actually run `edgeone makers deploy <dir>`
  *
  * Usage:
- *   node scripts/publish.mjs deck.html [--out DIR] [--title T] [--keep-scripts]
+ *   node scripts/publish.mjs deck.html [--out DIR] [--title T] [--keep-scripts] [--no-voice]
  *        [--target local|github-pages|edgeone] [--push --repo URL] [--branch gh-pages] [--deploy]
+ *   --no-voice builds a silent site (no narration audio copied, player speech disabled)
  */
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -42,10 +44,14 @@ const PLAYER_CSS = `
     line-height: 1; padding: 5px 7px; border-radius: 6px; }
   #ppt-bar button:hover { background: #232c3a; color: #fff; }
   #ppt-bar button.on { color: #60a5fa; }
+  #ppt-bar select { border: 1px solid #2c3543; border-radius: 6px; background: transparent; color: #cbd5e1;
+    font-size: 12px; line-height: 1; padding: 4px 5px; cursor: pointer; outline: none; }
+  #ppt-bar select:hover { background: #232c3a; color: #fff; }
+  #ppt-bar select option { background: #11141b; color: #e5e7eb; }
   #ppt-count { font-size: 11.5px; color: #94a3b8; min-width: 46px; text-align: center; font-variant-numeric: tabular-nums; }
   #ppt-progress { width: 140px; height: 4px; border-radius: 2px; background: #2c3543; overflow: hidden; }
   #ppt-progress > div { height: 100%; width: 0; background: #4f8cff; transition: width .2s ease; }
-  @media (max-width: 640px) { #ppt-progress { width: 70px; } }
+  @media (max-width: 640px) { #ppt-bar { gap: 4px; padding: 5px 7px; } #ppt-progress { width: 54px; } #ppt-bar select { padding: 3px 2px; } }
 `;
 
 const PLAYER_JS = `
@@ -54,11 +60,31 @@ const PLAYER_JS = `
   var narration = {};
   try { narration = JSON.parse(document.getElementById('aiti-ppt-narration').textContent || '{}'); } catch (e) {}
   var notes = narration.slides || [];
-  var idx = 0, auto = false, token = 0, audio = null;
+  var idx = 0, auto = false, token = 0, audio = null, audioResolve = null;
   var stage = document.getElementById('ppt-stage');
   var counter = document.getElementById('ppt-count');
   var progress = document.querySelector('#ppt-progress > div');
   var btnAuto = document.getElementById('ppt-auto');
+  var btnVoice = document.getElementById('ppt-voice');
+  var selSpeed = document.getElementById('ppt-speed');
+  var SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  var SPEED_KEY = 'aiti-ppt-player-speed';
+  var TAIL_MS = 900;
+  var EMPTY_SLIDE_MS = 6000;
+  var baseRate = Number(narration.rate) > 0 ? Number(narration.rate) : 1;
+  var siteHasVoice = narration.siteVoice !== false && notes.some(function (n) { return n && (n.audio || String(n.text || '').trim()); });
+  var voiceOn = siteHasVoice;
+  var speed = 1;
+  try { var savedSpeed = Number(localStorage.getItem(SPEED_KEY)); if (SPEEDS.indexOf(savedSpeed) >= 0) speed = savedSpeed; } catch (e) {}
+  function syncVoiceBtn() {
+    if (!btnVoice) return;
+    btnVoice.style.display = siteHasVoice ? '' : 'none';
+    btnVoice.classList.toggle('on', voiceOn);
+    btnVoice.textContent = voiceOn ? '🔊' : '🔇';
+    btnVoice.title = voiceOn ? '语音：开（点击静音）' : '语音：关（点击开启）';
+  }
+  if (selSpeed) selSpeed.value = String(speed);
+  syncVoiceBtn();
 
   function baseSize(el) {
     var prev = el.style.transform; el.style.transform = 'none';
@@ -81,7 +107,11 @@ const PLAYER_JS = `
     progress.style.width = slides.length ? ((idx + 1) / slides.length * 100) + '%' : '0%';
   }
   function show(i) { idx = Math.max(0, Math.min(slides.length - 1, i)); layout(); }
-  function stopAudio() { if (audio) { try { audio.pause(); } catch (e) {} audio = null; } try { speechSynthesis.cancel(); } catch (e) {} }
+  function stopAudio() {
+    if (audio) { try { audio.pause(); } catch (e) {} audio = null; }
+    if (audioResolve) { var r = audioResolve; audioResolve = null; r({ ok: false, blocked: false }); }
+    try { speechSynthesis.cancel(); } catch (e) {}
+  }
   function sleep(ms, tk) { return new Promise(function (res) { setTimeout(res, Math.max(0, ms)); }).then(function () { return tk === token; }); }
   function segment(text) {
     var re = /\\[\\[\\s*pause(?:\\s*[:=]?\\s*(\\d+(?:\\.\\d+)?)\\s*(ms|s)?)?\\s*\\]\\]/gi, out = [], last = 0, m;
@@ -94,40 +124,95 @@ const PLAYER_JS = `
     if (last < text.length) out.push({ text: text.slice(last) });
     return out;
   }
+  function pauseParse(text) {
+    var total = 0;
+    var clean = String(text || '').replace(/\\[\\[\\s*pause(?:\\s*[:=]?\\s*(\\d+(?:\\.\\d+)?)\\s*(ms|s)?)?\\s*\\]\\]/gi, function (_m, v, u) {
+      var ms = 1000;
+      if (v != null) { var n = Number(v), unit = (u || (n < 100 ? 's' : 'ms')).toLowerCase(); ms = unit === 's' ? n * 1000 : n; }
+      total += ms;
+      return '';
+    });
+    return { clean: clean, pause: total };
+  }
+  function estimateMs(n, i) {
+    var explicit = Number(n && n.durationMs) || 0;
+    if (explicit > 0) return explicit;
+    var parsed = pauseParse(n && n.text ? n.text : '');
+    if (!parsed.clean.trim() && !parsed.pause && slides[i]) parsed = pauseParse(String(slides[i].textContent || '').replace(/\\s+/g, ' ').trim());
+    var chars = String(parsed.clean || '').replace(/\\s+/g, '').length;
+    if (!chars && !parsed.pause) return EMPTY_SLIDE_MS;
+    return Math.max(4500, Math.min(18000, Math.round(chars * 190 + parsed.pause + 2200)));
+  }
   async function speak(text, tk) {
     var segs = segment(text);
     for (var i = 0; i < segs.length; i++) {
-      if (tk !== token) return false;
+      if (tk !== token) return { ok: false, blocked: false };
       var seg = segs[i];
-      if (seg.pause) { if (!(await sleep(seg.pause, tk))) return false; continue; }
+      if (seg.pause) { if (!(await sleep(seg.pause / speed, tk))) return { ok: false, blocked: false }; continue; }
       var t = (seg.text || '').trim(); if (!t) continue;
       if ('speechSynthesis' in window) {
-        await new Promise(function (res) {
+        var r = await new Promise(function (res) {
           var u = new SpeechSynthesisUtterance(t);
-          u.onend = res; u.onerror = res; speechSynthesis.speak(u);
+          u.rate = Math.max(0.1, Math.min(10, baseRate * speed));
+          u.onend = function () { res({ ok: true, blocked: false }); };
+          u.onerror = function (ev) { res({ ok: false, blocked: !!ev && ev.error === 'not-allowed' }); };
+          try { speechSynthesis.speak(u); } catch (e) { res({ ok: false, blocked: false }); }
         });
-      } else if (!(await sleep(Math.max(800, t.length * 180), tk))) return false;
+        if (tk !== token) return { ok: false, blocked: false };
+        if (!r.ok) return r;
+      } else if (!(await sleep(Math.max(800, t.length * 220) / speed, tk))) {
+        return { ok: false, blocked: false };
+      }
     }
-    return tk === token;
+    return { ok: true, blocked: false };
   }
   function playAudio(src, tk) {
     return new Promise(function (res) {
-      audio = new Audio(src);
-      audio.onended = function () { res(tk === token); };
-      audio.onerror = function () { res(tk === token); };
-      audio.play().catch(function () { res(tk === token); });
+      var a = new Audio(src);
+      audio = a;
+      function done(v) { if (audioResolve === res) audioResolve = null; if (audio === a) audio = null; res(v); }
+      audioResolve = res;
+      try { a.playbackRate = speed; a.preservesPitch = true; } catch (e) {}
+      a.onended = function () { done({ ok: true, blocked: false }); };
+      a.onerror = function () { done({ ok: false, blocked: false }); };
+      try {
+        var p = a.play();
+        if (p && p.catch) p.catch(function (err) { done({ ok: false, blocked: !!(err && err.name === 'NotAllowedError') }); });
+      } catch (e) { done({ ok: false, blocked: false }); }
     });
   }
   async function run(i, tk) {
     if (tk !== token) return;
+    if (i >= slides.length) { if (auto) setAuto(false); return; }
     show(i);
     var n = notes[i] || {};
     var t0 = performance.now();
-    if (n.audio) { if (!(await playAudio(n.audio, tk))) return; }
-    else if (n.text) { if (!(await speak(n.text, tk))) return; }
-    var dur = Number(n.durationMs) || 0;
-    if (dur > 0) { var left = dur - (performance.now() - t0); if (left > 0 && !(await sleep(left, tk))) return; }
-    else if (!(await sleep(400, tk))) return;
+    var hasText = String(n.text || '').trim();
+    var wantVoice = voiceOn && siteHasVoice && !!(n.audio || hasText);
+    var spoke = false, blocked = false;
+    if (wantVoice) {
+      if (n.audio) {
+        var ar = await playAudio(n.audio, tk);
+        if (tk !== token) return;
+        if (ar.ok) spoke = true;
+        else if (hasText) {
+          var sr = await speak(n.text, tk);
+          if (tk !== token) return;
+          spoke = sr.ok; blocked = sr.blocked;
+        } else if (ar.blocked) blocked = true;
+      } else if (hasText) {
+        var sr2 = await speak(n.text, tk);
+        if (tk !== token) return;
+        spoke = sr2.ok; blocked = sr2.blocked;
+      }
+    }
+    if (blocked) { setAuto(false); return; }
+    var explicit = Number(n.durationMs) || 0;
+    var wait;
+    if (explicit > 0) wait = explicit / speed - (performance.now() - t0);
+    else if (wantVoice && spoke) wait = TAIL_MS / speed;
+    else wait = estimateMs(n, i) / speed - (performance.now() - t0);
+    if (wait > 0 && !(await sleep(wait, tk))) return;
     if (tk !== token) return;
     if (i + 1 < slides.length) run(i + 1, tk); else setAuto(false);
   }
@@ -139,6 +224,25 @@ const PLAYER_JS = `
     stopAudio();
     if (auto) run(idx, token);
   }
+  function restartPage() {
+    if (!auto) return;
+    token++;
+    stopAudio();
+    run(idx, token);
+  }
+  if (btnVoice) btnVoice.addEventListener('click', function () {
+    if (!siteHasVoice) return;
+    voiceOn = !voiceOn;
+    syncVoiceBtn();
+    restartPage();
+  });
+  if (selSpeed) selSpeed.addEventListener('change', function () {
+    var v = Number(selSpeed.value);
+    if (!(v > 0)) return;
+    speed = Math.max(0.25, Math.min(4, v));
+    try { localStorage.setItem(SPEED_KEY, String(speed)); } catch (e) {}
+    if (audio) { try { audio.playbackRate = speed; audio.preservesPitch = true; } catch (e) {} }
+  });
   btnAuto.addEventListener('click', function () { setAuto(!auto); });
   document.getElementById('ppt-prev').addEventListener('click', function () { setAuto(false); show(idx - 1); });
   document.getElementById('ppt-next').addEventListener('click', function () { setAuto(false); show(idx + 1); });
@@ -199,7 +303,7 @@ function collectRefs(html, narration, deckDir) {
   return [...refs].filter((r) => existsSync(path.resolve(deckDir, r)));
 }
 
-const args = parseArgs(process.argv.slice(2), { booleans: ["keep-scripts", "push", "deploy"], aliases: { o: "out" } });
+const args = parseArgs(process.argv.slice(2), { booleans: ["keep-scripts", "push", "deploy", "no-voice"], aliases: { o: "out" } });
 const deck = args._[0];
 if (!deck || !existsSync(deck)) {
   console.error("usage: node scripts/publish.mjs <deck.ppt.html> [--out DIR] [--target local|github-pages|edgeone]");
@@ -214,6 +318,16 @@ const branch = String(args.branch || "gh-pages");
 
 const raw = readFileSync(deckAbs, "utf8");
 const narration = readNarration(raw) || { version: 1, slides: [] };
+const includeVoice = !args["no-voice"];
+const siteNarration = {
+  ...narration,
+  ...(includeVoice ? {} : { siteVoice: false }),
+  slides: (narration.slides || []).map((s) => {
+    const out = { ...s };
+    if (!includeVoice) delete out.audio;
+    return out;
+  }),
+};
 const dom = new JSDOM(raw);
 const doc = dom.window.document;
 const title = String(args.title || doc.title || doc.querySelector("h1")?.textContent || stem).trim();
@@ -227,7 +341,7 @@ for (const s of slides) if (!args["keep-scripts"]) for (const sc of s.querySelec
 const slidesHtml = slides.map((s) => s.outerHTML).join("\n");
 
 mkdirSync(outDir, { recursive: true });
-for (const ref of collectRefs(slidesHtml + styles, narration, deckDir)) {
+for (const ref of collectRefs(slidesHtml + styles, siteNarration, deckDir)) {
   const src = path.resolve(deckDir, ref);
   const dst = path.resolve(outDir, ref);
   if (!dst.startsWith(outDir + path.sep) || !statSync(src).isFile()) continue;
@@ -256,10 +370,19 @@ ${slidesHtml}
   <span id="ppt-count">1 / ${slides.length}</span>
   <button id="ppt-next" title="下一页 (→ / 空格)">›</button>
   <button id="ppt-auto" title="自动演示 (A)">▶</button>
+  <button id="ppt-voice" class="on" title="语音：开（点击静音）">🔊</button>
+  <select id="ppt-speed" title="播放速度">
+    <option value="0.5">0.5×</option>
+    <option value="0.75">0.75×</option>
+    <option value="1" selected>1×</option>
+    <option value="1.25">1.25×</option>
+    <option value="1.5">1.5×</option>
+    <option value="2">2×</option>
+  </select>
   <div id="ppt-progress"><div></div></div>
   <button id="ppt-full" title="全屏 (F)">⛶</button>
 </div>
-<script type="application/json" id="aiti-ppt-narration">${JSON.stringify(narration).replace(/<\/script/gi, "<\\/script")}</script>
+<script type="application/json" id="aiti-ppt-narration">${JSON.stringify(siteNarration).replace(/<\/script/gi, "<\\/script")}</script>
 <script>${PLAYER_JS}</script>
 </body>
 </html>
@@ -267,7 +390,7 @@ ${slidesHtml}
 writeFileSync(path.join(outDir, "index.html"), page);
 writeFileSync(path.join(outDir, "manifest.json"), JSON.stringify({
   title, source: deckAbs, slides: slides.length, narrationSlides: (narration.slides || []).length,
-  totalDurationMs: totalMs, generatedAt: new Date().toISOString(),
+  voiceIncluded: includeVoice, totalDurationMs: totalMs, generatedAt: new Date().toISOString(),
 }, null, 2));
 
 console.log(`published bundle: ${outDir}`);

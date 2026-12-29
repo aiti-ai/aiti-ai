@@ -259,6 +259,80 @@ function audioFileOf(deckPath: string, rel: string): string | null {
   return abs;
 }
 
+type SpeechSynthesisResult = {
+  ok: boolean;
+  buffer?: Buffer;
+  ext?: string;
+  contentType?: string;
+  engine?: string;
+  error?: string;
+  status?: number;
+};
+
+/** Synthesize one speech clip through aiti-ai-speek.tts (edge first, local fallback when engine is auto). */
+async function synthesizeSpeech(ctx: any, body: {
+  text?: unknown; engine?: unknown; voice?: unknown; localVoice?: unknown; provider?: unknown; rate?: unknown;
+}): Promise<SpeechSynthesisResult> {
+  const text = typeof body?.text === "string" ? body.text.trim() : "";
+  if (!text) return { ok: false, error: "text is required", status: 400 };
+  const tts = ctx.services?.get?.("aiti-ai-speek.tts") as any;
+  if (!tts) return { ok: false, error: "aiti-ai-speek.tts is not available", status: 503 };
+  const engineReq: "auto" | "edge" | "local" = body?.engine === "edge" || body?.engine === "local" ? body.engine : "auto";
+  const edgeVoice = typeof body?.voice === "string" && body.voice.trim() ? body.voice.trim() : undefined;
+  const localVoice = typeof body?.localVoice === "string" && body.localVoice.trim() ? body.localVoice.trim() : undefined;
+  const provider = typeof body?.provider === "string" && body.provider.trim() ? body.provider.trim() : undefined;
+  const rate = typeof body?.rate === "string" && /^[-+]?\d+(?:\.\d+)?%$/.test(body.rate.trim()) ? body.rate.trim() : undefined;
+  let cached: { buffer: Buffer; ext?: string; contentType?: string } | null = null;
+  let actualEngine = "";
+  let lastErr = "";
+  const tryEdge = async () => {
+    if (typeof tts.synthesizeEdge !== "function") throw new Error("edge-tts 不可用");
+    const r = await tts.synthesizeEdge({ text, ...(edgeVoice ? { voice: edgeVoice } : {}), ...(rate ? { rate } : {}) });
+    if (r?.ok && r.key) {
+      const hit = await tts.readCached(r.key);
+      if (hit?.buffer?.length) { cached = hit; actualEngine = "edge"; return; }
+    }
+    throw new Error(r?.error || "edge-tts produced no audio");
+  };
+  const tryLocal = async () => {
+    if (typeof tts.synthesize !== "function") throw new Error("本地 TTS 不可用");
+    if (typeof tts.ensure === "function") {
+      const st = await tts.ensure({ ...(provider ? { provider } : {}) });
+      if (st && st.running === false) {
+        const phase = st.prepare?.phase || st.status || (st.starting ? "starting" : "stopped");
+        throw new Error(`本地 TTS 未就绪（${st.error || phase}）`);
+      }
+    }
+    const r = await tts.synthesize({ texts: [text], ...(localVoice ? { voice: localVoice } : {}), ...(provider ? { model: provider } : {}) });
+    const key = r?.items?.[0]?.key || r?.keys?.[0];
+    if (key) {
+      const hit = await tts.readCached(key);
+      if (hit?.buffer?.length) { cached = hit; actualEngine = "local"; return; }
+    }
+    throw new Error(r?.error || r?.items?.[0]?.error || "本地 TTS produced no audio");
+  };
+  try {
+    if (engineReq === "edge") await tryEdge();
+    else if (engineReq === "local") await tryLocal();
+    else {
+      try { await tryEdge(); } catch (e) { lastErr = String((e as Error)?.message || e); }
+      if (!cached) {
+        try { await tryLocal(); } catch (e) { lastErr = [lastErr, String((e as Error)?.message || e)].filter(Boolean).join(" / "); }
+      }
+    }
+  } catch (e) {
+    lastErr = String((e as Error)?.message || e);
+  }
+  if (!cached) return { ok: false, error: "TTS failed: " + (lastErr || "no audio"), status: 502 };
+  return {
+    ok: true,
+    buffer: cached.buffer,
+    ext: cached.ext || ".mp3",
+    contentType: cached.contentType || "audio/mpeg",
+    engine: actualEngine || engineReq,
+  };
+}
+
 export default {
   id: "aiti-ppt",
   name: "PPT 导出（HTML → PPTX）",
@@ -772,62 +846,13 @@ export default {
         const body = (await req.json().catch(() => null)) as null | {
           text?: unknown; engine?: unknown; voice?: unknown; localVoice?: unknown; provider?: unknown; rate?: unknown;
         };
-        const text = typeof body?.text === "string" ? body.text.trim() : "";
-        if (!text) return json({ ok: false, error: "text is required" }, 400);
-        const tts = ctx.services?.get?.("aiti-ai-speek.tts") as any;
-        if (!tts) return json({ ok: false, error: "aiti-ai-speek.tts is not available" }, 503);
-        const engineReq: "auto" | "edge" | "local" = body?.engine === "edge" || body?.engine === "local" ? body.engine : "auto";
-        const edgeVoice = typeof body?.voice === "string" && body.voice.trim() ? body.voice.trim() : undefined;
-        const localVoice = typeof body?.localVoice === "string" && body.localVoice.trim() ? body.localVoice.trim() : undefined;
-        const provider = typeof body?.provider === "string" && body.provider.trim() ? body.provider.trim() : undefined;
-        const rate = typeof body?.rate === "string" && /^[-+]?\d+(?:\.\d+)?%$/.test(body.rate.trim()) ? body.rate.trim() : undefined;
-        let cached: { buffer: Buffer; ext: string; contentType: string } | null = null;
-        let actualEngine = "";
-        let lastErr = "";
-        const tryEdge = async () => {
-          if (typeof tts.synthesizeEdge !== "function") throw new Error("edge-tts 不可用");
-          const r = await tts.synthesizeEdge({ text, ...(edgeVoice ? { voice: edgeVoice } : {}), ...(rate ? { rate } : {}) });
-          if (r?.ok && r.key) {
-            const hit = await tts.readCached(r.key);
-            if (hit?.buffer?.length) { cached = hit; actualEngine = "edge"; return; }
-          }
-          throw new Error(r?.error || "edge-tts produced no audio");
-        };
-        const tryLocal = async () => {
-          if (typeof tts.synthesize !== "function") throw new Error("本地 TTS 不可用");
-          if (typeof tts.ensure === "function") {
-            const st = await tts.ensure({ ...(provider ? { provider } : {}) });
-            if (st && st.running === false) {
-              const phase = st.prepare?.phase || st.status || (st.starting ? "starting" : "stopped");
-              throw new Error(`本地 TTS 未就绪（${st.error || phase}）`);
-            }
-          }
-          const r = await tts.synthesize({ texts: [text], ...(localVoice ? { voice: localVoice } : {}), ...(provider ? { model: provider } : {}) });
-          const key = r?.items?.[0]?.key || r?.keys?.[0];
-          if (key) {
-            const hit = await tts.readCached(key);
-            if (hit?.buffer?.length) { cached = hit; actualEngine = "local"; return; }
-          }
-          throw new Error(r?.error || r?.items?.[0]?.error || "本地 TTS produced no audio");
-        };
-        try {
-          if (engineReq === "edge") await tryEdge();
-          else if (engineReq === "local") await tryLocal();
-          else {
-            try { await tryEdge(); } catch (e) { lastErr = String((e as Error)?.message || e); }
-            if (!cached) {
-              try { await tryLocal(); } catch (e) { lastErr = [lastErr, String((e as Error)?.message || e)].filter(Boolean).join(" / "); }
-            }
-          }
-        } catch (e) {
-          lastErr = String((e as Error)?.message || e);
-        }
-        if (!cached) return json({ ok: false, error: "TTS failed: " + (lastErr || "no audio") }, 502);
-        return new Response(new Uint8Array(cached.buffer), {
+        const r = await synthesizeSpeech(ctx, body || {});
+        if (!r.ok) return json({ ok: false, error: r.error }, r.status);
+        return new Response(new Uint8Array(r.buffer), {
           headers: {
-            "content-type": cached.contentType || "audio/mpeg",
+            "content-type": r.contentType,
             "cache-control": "no-store",
-            "x-tts-engine": actualEngine || engineReq,
+            "x-tts-engine": r.engine,
           },
         });
       }
@@ -1022,29 +1047,137 @@ export default {
         }
       }
 
-      // POST /publish { deckPath, target, deploy?, repo? } -> static site (+ optional push/deploy)
+      // POST /publish { deckPath, target, deploy?, repo?, voice?: boolean, tts?: {...} }
+      // -> static site (+ optional push/deploy). voice=true (default) synthesizes missing
+      // narration audio into the deck assets so the published site carries its own speech;
+      // voice=false builds a silent site (no audio copied, player speech disabled).
       if (p[0] === "publish" && p.length === 1 && req.method === "POST") {
-        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; target?: unknown; deploy?: unknown; repo?: unknown };
+        const body = (await req.json().catch(() => null)) as null | {
+          deckPath?: unknown; target?: unknown; deploy?: unknown; repo?: unknown; voice?: unknown; tts?: unknown;
+        };
         const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
         if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
         const skill = resolveSkillDir();
         if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
         const target = body?.target === "github-pages" || body?.target === "edgeone" ? body.target : "local";
         const outDir = path.join(path.dirname(deckPath), `publish-${path.basename(deckPath).replace(/\.ppt\.html$/i, "")}`);
-        const argv = [deckPath, "--out", outDir, "--target", target];
+        const withVoice = body?.voice !== false;
+        const rawTts = body?.tts && typeof body.tts === "object" ? body.tts as Record<string, unknown> : {};
+        const ttsOpts = {
+          ...(rawTts.engine != null ? { engine: rawTts.engine } : {}),
+          ...(typeof rawTts.voice === "string" ? { voice: rawTts.voice } : {}),
+          ...(typeof rawTts.localVoice === "string" ? { localVoice: rawTts.localVoice } : {}),
+          ...(typeof rawTts.provider === "string" ? { provider: rawTts.provider } : {}),
+          ...(typeof rawTts.rate === "string" ? { rate: rawTts.rate } : {}),
+        };
+        const deckDir = path.dirname(deckPath);
+        const stem = path.basename(deckPath).replace(/\.ppt\.html$/i, "");
+        let runDeck = deckPath;
+        let tempDeck = "";
+        let generated = 0, reused = 0;
+        const failed: number[] = [];
+        const warnings: string[] = [];
+        if (!withVoice) {
+          // publish.mjs handles --no-voice itself; nothing to synthesize.
+        } else {
+          try {
+            const narMod = await import(pathToFileURL(path.join(skill.dir, "scripts", "narration.mjs")).href) as any;
+            const rawHtml = readFileSync(deckPath, "utf8");
+            const existing = typeof narMod.readNarration === "function" ? narMod.readNarration(rawHtml) : null;
+            const auto = typeof narMod.autoNarration === "function" ? narMod.autoNarration(rawHtml) : null;
+            const prevSlides = existing && Array.isArray(existing.slides) ? existing.slides : [];
+            const autoSlides = auto && Array.isArray(auto.slides) ? auto.slides : [];
+            const slideCount = Math.max(autoSlides.length, prevSlides.length);
+            const mergedSlides = Array.from({ length: slideCount }, (_, i) => {
+              const p = prevSlides[i] || {};
+              const a = autoSlides[i] || {};
+              return { ...p, text: String(p.text || a.text || "").trim() };
+            });
+            const normalized = typeof narMod.normalizeNarration === "function"
+              ? narMod.normalizeNarration({ ...(existing || {}), slides: mergedSlides }, slideCount)
+              : { ...(existing || {}), slides: mergedSlides };
+            // Keep unknown top-level fields from the deck narration (e.g. autoplay).
+            const siteNarr = { ...(existing || {}), ...normalized };
+            const assetsDir = path.join(deckDir, stem + ".ppt.assets");
+            const audioExts = Object.keys(AUDIO_MIME);
+            const stripPauses = (v: unknown): string => typeof narMod.stripPauses === "function"
+              ? String(narMod.stripPauses(String(v || "")))
+              : String(v || "").replace(/\[\[\s*pause[^\]]*\]\]/gi, "");
+            const settingsKey = JSON.stringify([ttsOpts.engine || "", ttsOpts.voice || "", ttsOpts.localVoice || "", ttsOpts.provider || "", ttsOpts.rate || ""]);
+            let changed = false;
+            for (let i = 0; i < (siteNarr.slides || []).length; i++) {
+              const s = siteNarr.slides[i];
+              if (!s) continue;
+              const prevAudio = typeof s.audio === "string" && s.audio ? audioFileOf(deckPath, s.audio) : null;
+              if (prevAudio && existsSync(prevAudio)) { reused++; continue; }
+              if (s.audio) { delete s.audio; changed = true; }
+              const spoken = stripPauses(s.text).trim();
+              if (!spoken) continue;
+              const hash = createHash("sha1").update(settingsKey + "\n" + spoken).digest("hex").slice(0, 12);
+              const base = `site-narration-${hash}`;
+              const hitExt = audioExts.find((ext) => existsSync(path.join(assetsDir, base + ext)));
+              if (hitExt) {
+                s.audio = `${stem}.ppt.assets/${base}${hitExt}`;
+                reused++; changed = true; continue;
+              }
+              const r = await synthesizeSpeech(ctx, { text: spoken, ...ttsOpts });
+              if (!r.ok) {
+                failed.push(i + 1);
+                if (r.status === 503 || /not available/i.test(r.error)) {
+                  warnings.push("TTS 服务不可用，站点语音未生成（播放时回退浏览器朗读）");
+                  break;
+                }
+                continue;
+              }
+              const ext = r.ext && AUDIO_MIME[r.ext.toLowerCase()] ? r.ext.toLowerCase() : ".mp3";
+              mkdirSync(assetsDir, { recursive: true });
+              writeFileSync(path.join(assetsDir, base + ext), r.buffer);
+              s.audio = `${stem}.ppt.assets/${base}${ext}`;
+              generated++; changed = true;
+            }
+            if (changed && typeof narMod.writeNarration === "function") {
+              tempDeck = path.join(deckDir, `.${stem}.${randomUUID().slice(0, 8)}.site.ppt.html`);
+              writeFileSync(tempDeck, narMod.writeNarration(rawHtml, siteNarr));
+              runDeck = tempDeck;
+            }
+          } catch (e) {
+            warnings.push("语音生成失败：" + String((e as Error)?.message || e));
+          }
+        }
+        const runArgs = [runDeck, "--out", outDir, "--target", target];
+        if (!withVoice) runArgs.push("--no-voice");
         if (body?.deploy) {
           if (target === "github-pages") {
             let repo = typeof body?.repo === "string" ? body.repo : "";
             if (!repo) {
-              try { repo = execFileSync("git", ["-C", path.dirname(deckPath), "remote", "get-url", "origin"], { encoding: "utf8" }).trim(); } catch { /* no remote */ }
+              try { repo = execFileSync("git", ["-C", deckDir, "remote", "get-url", "origin"], { encoding: "utf8" }).trim(); } catch { /* no remote */ }
             }
             if (!repo) return json({ ok: false, error: "no git remote origin; pass repo explicitly" }, 400);
-            argv.push("--push", "--repo", repo);
-          } else if (target === "edgeone") argv.push("--deploy");
+            runArgs.push("--push", "--repo", repo);
+          } else if (target === "edgeone") runArgs.push("--deploy");
         }
-        const run = await runScript(skill.dir, "publish.mjs", argv, 300_000);
-        if (run.code !== 0) return json({ ok: false, error: (run.stderr || run.stdout).slice(-4000) }, 500);
-        return json({ ok: true, dir: outDir, target, deployed: !!body?.deploy, log: run.stdout.slice(-4000) });
+        try {
+          const run = await runScript(skill.dir, "publish.mjs", runArgs, 300_000);
+          if (run.code !== 0) return json({ ok: false, error: (run.stderr || run.stdout).slice(-4000) }, 500);
+          if (runDeck !== deckPath) {
+            try {
+              const mf = path.join(outDir, "manifest.json");
+              const m = JSON.parse(readFileSync(mf, "utf8"));
+              m.source = deckPath;
+              writeFileSync(mf, JSON.stringify(m, null, 2));
+            } catch { /* best effort */ }
+          }
+          const out = [...warnings];
+          if (failed.length) out.push(`语音生成失败：第 ${failed.join("、")} 页`);
+          return json({
+            ok: true, dir: outDir, target, deployed: !!body?.deploy,
+            ...(withVoice ? { voice: { generated, reused, failed } } : {}),
+            ...(out.length ? { warnings: out } : {}),
+            log: run.stdout.slice(-4000),
+          });
+        } finally {
+          if (tempDeck) { try { rmSync(tempDeck, { force: true }); } catch { /* ignore */ } }
+        }
       }
 
       // ---- workspace / deck library (mirrors Video Studio's workspace list) ----
