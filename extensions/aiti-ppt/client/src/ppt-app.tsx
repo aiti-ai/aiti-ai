@@ -120,9 +120,18 @@ const CSS = `
 .ppt-btn.primary { background: #245bce; border-color: #245bce; color: #fff; }
 .ppt-btn.primary:hover { background: #1d4ed8; }
 .ppt-sel { padding: 5px 8px; border: 1px solid #d8d8d8; border-radius: 7px; background: #ffffff; color: #1a1a1a; font-size: 12.5px; }
-.ppt-pubvoice { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: #1a1a1a; cursor: pointer; white-space: nowrap; }
-.ppt-inline-opts { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.ppt-pathinput { width: 210px; min-width: 120px; }
+.ppt-pubmask { position: fixed; inset: 0; z-index: 2147483500; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
+.ppt-pubbox { width: min(560px, calc(100vw - 24px)); background: #fff; color: #1a1a1a; border-radius: 12px; box-shadow: 0 16px 64px rgba(0,0,0,.3); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.ppt-pubhead { display: flex; align-items: center; gap: 8px; }
+.ppt-pubhead b { font-size: 14px; }
+.ppt-pubhead .ppt-x { margin-left: auto; }
+.ppt-optsrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ppt-optslabel { font-weight: 600; font-size: 12.5px; color: #374151; }
+.ppt-optsdirrow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ppt-optsdirrow .ppt-lib-input { flex: 1; min-width: 180px; }
+.ppt-optssub { color: #6b7280; font-size: 11.5px; line-height: 1.5; }
+.ppt-optssub.warn { color: #d97706; }
+.ppt-optsactions { display: flex; justify-content: flex-end; gap: 8px; }
 .ppt-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: #f1f3f8; border: 1px solid #e0e0e0; font-size: 11.5px; color: #666; }
 .ppt-chip b { color: #1a1a1a; font-weight: 600; }
 .ppt-chip button { border: none; background: none; cursor: pointer; color: inherit; padding: 0 0 0 2px; }
@@ -734,9 +743,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const [exportOpts, setExportOpts] = useState<ExportOptions>(readExportOptions);
   const [exportOptsMsg, setExportOptsMsg] = useState("");
   const [exportPickBusy, setExportPickBusy] = useState(false);
+  const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [pubBusy, setPubBusy] = useState(false);
   const [pubMsg, setPubMsg] = useState("");
-  const [pubConfirm, setPubConfirm] = useState(false);
   const [fixDialog, setFixDialog] = useState<null | { kind: "import" | "export"; sourcePath?: string; sourceBase64?: string; sourceName?: string; outputPath: string; useAi?: boolean }>(null);
   const [workspaces, setWorkspaces] = useState<string[]>([]);
   const [wsDir, setWsDir] = useState("");
@@ -817,7 +826,6 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       return next;
     });
   }
-  const setPubVoice = (v: boolean) => patchExportOptions({ voice: v });
   const slideCount = useMemo(() => (lazy ? lazy.manifest.slideCount : countSlides(html)), [lazy, html]);
   const current = Math.min(slideIndex, Math.max(0, slideCount - 1));
   presentIndexRef.current = current;
@@ -1786,14 +1794,14 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     if (!list.length) return;
     setBatchMsg(`导出 ${list.length} 份…`);
     try {
-      const r = await fetch(apiUrl(API + "/export-batch"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPaths: list, outDir: exportOpts.dir || undefined }) });
+      const r = await fetch(apiUrl(API + "/export-batch"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPaths: list }) });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) {
         const ok = (d && d.results ? d.results.filter((x: any) => x.ok).length : 0);
         setBatchMsg(`批量导出失败（${ok}/${list.length} 成功）`);
         return;
       }
-      setBatchMsg(`批量导出完成：${list.length} 份 → ${exportOpts.dir || "各自目录下的 .pptx"}`);
+      setBatchMsg(`批量导出完成：${list.length} 份 → 各自目录下的 .pptx`);
       await refreshLibrary();
     } catch (e) {
       setBatchMsg("批量导出失败：" + ((e as Error).message || e));
@@ -2471,7 +2479,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     try {
       const target = deckPath || (await persistDeck());
       if (!target) throw new Error("需要工作区来保存项目文件");
-      const r = await fetch(apiUrl(API + "/video"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPath: target, outDir: exportOpts.dir || undefined }) });
+      const r = await fetch(apiUrl(API + "/video"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPath: target }) });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
       setVideoMsg("视频已生成：" + d.video);
@@ -2505,7 +2513,6 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         ? ` · 语音 生成 ${Number(d.voice.generated) || 0} 页 / 复用 ${Number(d.voice.reused) || 0} 页`
         : "";
       setPubMsg((deploy ? "已发布：" : "站点已生成：") + d.dir + warn + vinfo);
-      setPubConfirm(false);
     } catch (e) {
       setPubMsg("发布失败：" + ((e as Error).message || e));
     } finally {
@@ -2527,7 +2534,6 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
           ...(sourceHtml != null ? { html: sourceHtml } : {}),
           mode,
           deckPath: (lz?.path || deckPath) || undefined,
-          outDir: exportOpts.dir || undefined,
           template: template ? { name: template.name, base64: template.base64 } : undefined,
         }),
       });
@@ -2742,29 +2748,13 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
             {exporting ? <><span className="ppt-spin" /> 导出中…</> : "导出 PPTX"}
           </button>
           <button className="ppt-btn" disabled={videoBusy} onClick={exportVideo}>{videoBusy ? "导出视频中…" : "导出视频"}</button>
-          <select className="ppt-sel" value={pubTarget} onChange={(e: any) => { setPubTarget((e.target as HTMLSelectElement).value as "local" | "github-pages" | "edgeone"); setPubConfirm(false); }}>
+          <select className="ppt-sel" value={pubTarget} onChange={(e: any) => setPubTarget((e.target as HTMLSelectElement).value as "local" | "github-pages" | "edgeone")}>
             <option value="local">仅生成站点</option>
             <option value="github-pages">GitHub Pages</option>
             <option value="edgeone">EdgeOne</option>
           </select>
-          <label className="ppt-pubvoice" title={pubVoice ? "生成站点时用当前语音设置合成解说音频并内嵌到站点；播放时仍可静音" : "生成不带音频的静音站点（自动播放只按页停留时间翻页）"}>
-            <input type="checkbox" checked={pubVoice} onChange={(e: any) => setPubVoice((e.target as HTMLInputElement).checked)} />
-            导出音频
-          </label>
-          <span className="ppt-inline-opts">
-            <input
-              className="ppt-sel ppt-pathinput"
-              value={exportOpts.dir}
-              placeholder="导出路径：默认（演示文件同目录）"
-              title={exportOpts.dir ? "导出路径：" + exportOpts.dir : "导出路径：默认（与演示文件同目录），作用于 PPTX / 视频 / 站点 / 批量导出"}
-              onChange={(e: any) => patchExportOptions({ dir: (e.target as HTMLInputElement).value })}
-            />
-            <button className="ppt-btn" disabled={exportPickBusy} title="用文件夹选择器选择导出目录" onClick={chooseExportDir}>{exportPickBusy ? "选择中…" : "选择文件夹…"}</button>
-            {exportOpts.dir ? <button className="ppt-btn" title="恢复默认导出路径（演示文件同目录）" onClick={() => { patchExportOptions({ dir: "" }); setExportOptsMsg(""); }}>恢复默认</button> : null}
-            {exportOptsMsg ? <span className="ppt-muted">{exportOptsMsg}</span> : null}
-          </span>
-          <button className="ppt-btn" disabled={pubBusy} onClick={() => { if (pubTarget === "local" || pubConfirm) publishDeck(pubTarget !== "local"); else setPubConfirm(true); }}>
-            {pubBusy ? "发布中…" : pubTarget === "local" ? "生成站点" : pubConfirm ? "确认部署" : "发布"}
+          <button className="ppt-btn" disabled={pubBusy} onClick={() => { setExportOptsMsg(""); setPublishDialogOpen(true); }}>
+            {pubBusy ? "发布中…" : pubTarget === "local" ? "生成站点" : "发布"}
           </button>
         </div>
 
@@ -2906,6 +2896,50 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         </div>
       </div>
     </div>
+
+    {publishDialogOpen ? (
+      <div className="ppt-pubmask" onClick={() => { if (!pubBusy) setPublishDialogOpen(false); }}>
+        <div
+          className="ppt-pubbox"
+          role="dialog"
+          aria-modal="true"
+          data-modal-dialog="1"
+          tabIndex={-1}
+          onClick={(e: any) => e.stopPropagation()}
+          onKeyDown={(e: any) => { if (e.key === "Escape" && !pubBusy) { e.stopPropagation(); setPublishDialogOpen(false); } }}
+        >
+          <div className="ppt-pubhead">
+            <b>{pubTarget === "local" ? "生成站点" : "发布站点"}</b>
+            <button className="ppt-x" aria-label="关闭" title="关闭" disabled={pubBusy} onClick={() => setPublishDialogOpen(false)}>✕</button>
+          </div>
+          <label className="ppt-optsrow">
+            <span>导出音频</span>
+            <input type="checkbox" checked={exportOpts.voice} onChange={(e: any) => patchExportOptions({ voice: (e.target as HTMLInputElement).checked })} />
+          </label>
+          <div className="ppt-optssub">勾选时用当前语音设置合成解说音频并内嵌到站点；取消则生成静音站点（有音频时播放器仍可手动切换语音）。</div>
+          <div className="ppt-optslabel">导出路径</div>
+          <div className="ppt-optsdirrow">
+            <input
+              className="ppt-lib-input"
+              value={exportOpts.dir}
+              placeholder="默认：与演示文件同目录"
+              onChange={(e: any) => patchExportOptions({ dir: (e.target as HTMLInputElement).value })}
+            />
+            <button className="ppt-btn" disabled={exportPickBusy || pubBusy} onClick={chooseExportDir}>{exportPickBusy ? "选择中…" : "选择文件夹…"}</button>
+            <button className="ppt-btn" disabled={!exportOpts.dir || pubBusy} onClick={() => { patchExportOptions({ dir: "" }); setExportOptsMsg(""); }}>恢复默认</button>
+          </div>
+          <div className="ppt-optssub">留空保持默认：与演示文件同目录，站点输出到其中的 publish-&lt;演示名&gt;/；选中目录后站点输出到 &lt;目录&gt;/publish-&lt;演示名&gt;/。</div>
+          {exportOptsMsg ? <div className="ppt-optssub warn">{exportOptsMsg}</div> : null}
+          {pubTarget !== "local" ? <div className="ppt-optssub warn">将发布到 {pubTarget === "github-pages" ? "GitHub Pages" : "EdgeOne"}，请确认后继续。</div> : null}
+          <div className="ppt-optsactions">
+            <button className="ppt-btn" disabled={pubBusy} onClick={() => setPublishDialogOpen(false)}>取消</button>
+            <button className="ppt-btn primary" disabled={pubBusy} onClick={() => { setPublishDialogOpen(false); void publishDeck(pubTarget !== "local"); }}>
+              {pubBusy ? "发布中…" : pubTarget === "local" ? "生成站点" : "确认发布"}
+            </button>
+          </div>
+        </div>
+      </div>
+    ) : null}
 
     {newOpen ? (
       <div className="ppt-newmask" onClick={() => { if (!newBusy) setNewOpen(false); }}>
