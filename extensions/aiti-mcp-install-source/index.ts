@@ -1,5 +1,5 @@
 /**
- * aiti-mcp-mirror · standalone MCP download-mirror extension.
+ * aiti-mcp-install-source · standalone MCP install-source extension.
  *
  * Picks the faster npm registry (npmmirror in mainland China, npmjs elsewhere),
  * respects explicit user/env registry settings, and injects the chosen mirror
@@ -7,25 +7,25 @@
  * also get PLAYWRIGHT_DOWNLOAD_HOST + download timeout).
  *
  * Consumers:
- *   - capability `mcp.mirror` (declared in `provides`), implemented as service
- *     `<extId>.mcp.mirror` (ctx.services) — { resolve(), apply() }; the host MCP
+ *   - capability `mcp.install-source` (declared in `provides`), implemented as service
+ *     `<extId>.mcp.install-source` (ctx.services) — { resolve(), apply() }; the host MCP
  *     recommendations route resolves the effective provider by capability name.
  *   - HTTP API (authenticated same-origin):
- *       GET  /api/extensions/aiti-mcp-mirror/profile[?refresh=1]
- *       POST /api/extensions/aiti-mcp-mirror/apply  { server, install? }
+ *       GET  /api/extensions/aiti-mcp-install-source/profile[?refresh=1]
+ *       POST /api/extensions/aiti-mcp-install-source/apply  { server, install? }
  *
  * Env controls: AITI_MCP_MIRROR=cn|official|auto, AITI_MCP_NPM_REGISTRY,
  * NPM_CONFIG_REGISTRY/npm_config_registry, AITI_PLAYWRIGHT_DOWNLOAD_HOST /
- * PLAYWRIGHT_DOWNLOAD_HOST (see mirror.ts).
+ * PLAYWRIGHT_DOWNLOAD_HOST (see install-source.ts).
  */
 import {
-  applyMcpMirrorToServer,
-  resetMcpMirrorCacheForTest,
-  resolveMcpMirror,
-  type McpMirrorInstall,
-  type McpMirrorProfile,
-  type McpMirrorResolveOptions,
-} from "./mirror.ts";
+  applyMcpInstallSourceToServer,
+  resetMcpInstallSourceCacheForTest,
+  resolveMcpInstallSource,
+  type McpInstallSourceInstall,
+  type McpInstallSourceProfile,
+  type McpInstallSourceResolveOptions,
+} from "./install-source.ts";
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -33,40 +33,40 @@ const json = (body: unknown, status = 200): Response =>
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
   });
 
-async function resolveProfile(options: { refresh?: boolean } = {}): Promise<McpMirrorProfile> {
-  if (options.refresh) resetMcpMirrorCacheForTest();
-  return resolveMcpMirror({ env: process.env } satisfies McpMirrorResolveOptions);
+async function resolveProfile(options: { refresh?: boolean } = {}): Promise<McpInstallSourceProfile> {
+  if (options.refresh) resetMcpInstallSourceCacheForTest();
+  return resolveMcpInstallSource({ env: process.env } satisfies McpInstallSourceResolveOptions);
 }
 
 async function applyServer(
   server: Record<string, unknown>,
-  install?: McpMirrorInstall,
+  install?: McpInstallSourceInstall,
 ): Promise<Record<string, unknown>> {
   const profile = await resolveProfile();
-  return applyMcpMirrorToServer(server, install, profile);
+  return applyMcpInstallSourceToServer(server, install, profile);
 }
 
 export default {
-  id: "aiti-mcp-mirror",
-  name: "MCP Mirror",
+  id: "aiti-mcp-install-source",
+  name: "MCP 安装源",
   icon: "icons/globe.svg",
-  provides: ["mcp.mirror"],
+  provides: ["mcp.install-source"],
   ui: {
     i18n: {
       en: {
-        "ext.displayName": "MCP Mirror",
+        "ext.displayName": "MCP Install Source",
       },
     },
   },
   server: {
     startup(ctx: any) {
-      // `<extId>.<capability>`: the framework's capabilityService("mcp.mirror")
+      // `<extId>.<capability>`: the framework's capabilityService("mcp.install-source")
       // resolves the effective provider and finds this service.
-      ctx?.services?.provide?.("aiti-mcp-mirror.mcp.mirror", {
+      ctx?.services?.provide?.("aiti-mcp-install-source.mcp.install-source", {
         resolve: resolveProfile,
         apply: applyServer,
       });
-      console.log("[aiti-mcp-mirror] ready");
+      console.log("[aiti-mcp-install-source] ready");
     },
     async api(req: Request, ctx: any) {
       const p: string[] = Array.isArray(ctx?.path) ? ctx.path : [];
@@ -85,13 +85,13 @@ export default {
           return json({ error: "server object required" }, 400);
         }
         const install = body?.install && typeof body.install === "object" && !Array.isArray(body.install)
-          ? (body.install as McpMirrorInstall)
+          ? (body.install as McpInstallSourceInstall)
           : undefined;
         try {
           const profile = await resolveProfile();
           return json({
-            server: applyMcpMirrorToServer(server as Record<string, unknown>, install, profile),
-            mirror: profile,
+            server: applyMcpInstallSourceToServer(server as Record<string, unknown>, install, profile),
+            installSource: profile,
           });
         } catch (error) {
           return json({ error: error instanceof Error ? error.message : String(error) }, 500);

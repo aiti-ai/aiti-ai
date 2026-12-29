@@ -57,7 +57,7 @@ const github = item({
   },
 });
 
-const mirror = {
+const installSource = {
   mode: "cn",
   npmRegistry: "https://registry.npmmirror.com/",
   playwrightDownloadHost: "https://cdn.npmmirror.com/binaries/playwright",
@@ -82,7 +82,7 @@ function view(props = {}) {
       state: "loaded",
       items: [item(), github],
       stale: false,
-      mirror,
+      installSource,
       fetchedAt: "2026-12-29T00:00:00.000Z",
     },
     onSelect() {},
@@ -137,7 +137,7 @@ test("stale catalog and direct-add failure are shown in the pane", () => {
       state: "loaded",
       items: [item(), github],
       stale: true,
-      mirror,
+      installSource,
       fetchedAt: "2026-12-29T00:00:00.000Z",
     },
     recommendedFailure: { id: "playwright", failure: { error: "name taken", reason: "name-taken", timedOut: false } },

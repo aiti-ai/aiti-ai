@@ -6,7 +6,7 @@ const jiti = createJiti(import.meta.url);
 const {
   mcpRecommendedFromResponse,
   mcpRecommendedInstalledServer,
-  mcpRecommendedMirrorSourceKey,
+  mcpRecommendedInstallSourceKey,
   mcpRecommendedPrimaryAction,
 } = await jiti.import("./mcp-recommended-helpers.ts");
 
@@ -26,12 +26,12 @@ test("response becomes a loaded state", () => {
     items: [item],
     fetchedAt: "2026-12-29T00:00:00.000Z",
     stale: true,
-    mirror: { mode: "cn", npmRegistry: "https://registry.npmmirror.com/", source: "probe:mirror" },
+    installSource: { mode: "cn", npmRegistry: "https://registry.npmmirror.com/", source: "probe:mirror" },
   });
   assert.equal(state.state, "loaded");
   assert.equal(state.stale, true);
   assert.equal(state.updatedAt, "2026-12-29");
-  assert.equal(state.mirror.mode, "cn");
+  assert.equal(state.installSource.mode, "cn");
   assert.equal(state.items.length, 1);
 });
 
@@ -44,12 +44,12 @@ test("installed servers match by name across scopes", () => {
   assert.equal(mcpRecommendedInstalledServer({ name: "other" }, servers), undefined);
 });
 
-test("mirror source and primary action reflect the entry", () => {
-  assert.equal(mcpRecommendedMirrorSourceKey(item, { mode: "cn", source: "probe:mirror" }), "mcp.recommended.sourceCn");
-  assert.equal(mcpRecommendedMirrorSourceKey(item, { mode: "official", source: "probe:npmjs" }), "mcp.recommended.sourceOfficial");
-  assert.equal(mcpRecommendedMirrorSourceKey(item, { mode: "official", source: "unavailable" }), "mcp.recommended.sourceUnavailable");
+test("install-source label and primary action reflect the entry", () => {
+  assert.equal(mcpRecommendedInstallSourceKey(item, { mode: "cn", source: "probe:mirror" }), "mcp.recommended.sourceCn");
+  assert.equal(mcpRecommendedInstallSourceKey(item, { mode: "official", source: "probe:npmjs" }), "mcp.recommended.sourceOfficial");
+  assert.equal(mcpRecommendedInstallSourceKey(item, { mode: "official", source: "unavailable" }), "mcp.recommended.sourceUnavailable");
   assert.equal(
-    mcpRecommendedMirrorSourceKey({ install: { kind: "http" } }, { mode: "cn", source: "probe:mirror" }),
+    mcpRecommendedInstallSourceKey({ install: { kind: "http" } }, { mode: "cn", source: "probe:mirror" }),
     "mcp.recommended.sourceHttp",
   );
   assert.equal(mcpRecommendedPrimaryAction(true, false), "show");

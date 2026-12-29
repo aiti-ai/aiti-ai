@@ -34,7 +34,7 @@ const catalog = {
   }],
 };
 
-const CN_MIRROR = {
+const CN_INSTALL_SOURCE = {
   mode: "cn",
   npmRegistry: "https://registry.npmmirror.com/",
   playwrightDownloadHost: "https://cdn.npmmirror.com/binaries/playwright",
@@ -56,16 +56,16 @@ after(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-function withMirrorService() {
+function withInstallSourceService() {
   const calls = [];
   const capabilityRequests = [];
   globalThis.__piWebExt = {
     capabilityService(capability) {
       capabilityRequests.push(capability);
-      if (capability !== "mcp.mirror") return undefined;
+      if (capability !== "mcp.install-source") return undefined;
       return {
         async resolve() {
-          return CN_MIRROR;
+          return CN_INSTALL_SOURCE;
         },
         async apply(server, install) {
           calls.push({ server, install });
@@ -74,8 +74,8 @@ function withMirrorService() {
             ...server,
             env: {
               ...(server.env || {}),
-              npm_config_registry: CN_MIRROR.npmRegistry,
-              ...(install.playwright ? { PLAYWRIGHT_DOWNLOAD_HOST: CN_MIRROR.playwrightDownloadHost } : {}),
+              npm_config_registry: CN_INSTALL_SOURCE.npmRegistry,
+              ...(install.playwright ? { PLAYWRIGHT_DOWNLOAD_HOST: CN_INSTALL_SOURCE.playwrightDownloadHost } : {}),
             },
           };
         },
@@ -85,7 +85,7 @@ function withMirrorService() {
   return { calls, capabilityRequests };
 }
 
-test("without the mirror extension, items stay as published and mirror is unavailable", async () => {
+test("without an install-source provider, items stay as published and source is unavailable", async () => {
   delete globalThis.__piWebExt;
   resetMcpRecommendedStoreForTest();
   globalThis.fetch = async (url) => {
@@ -99,25 +99,25 @@ test("without the mirror extension, items stay as published and mirror is unavai
   assert.equal(body.items.length, 1);
   assert.equal(body.items[0].server.env, undefined);
   assert.equal(body.stale, false);
-  assert.equal(body.mirror.source, "unavailable");
+  assert.equal(body.installSource.source, "unavailable");
 });
 
-test("with the mirror capability provider, the service applies mirror env to npm items", async () => {
-  const { calls, capabilityRequests } = withMirrorService();
+test("with the mcp.install-source provider, the service applies mirror env to npm items", async () => {
+  const { calls, capabilityRequests } = withInstallSourceService();
   // Memory cache holds the catalog; the route still applies the extension per request.
   const response = await GET(new Request("http://localhost/api/mcp/recommended", { headers: { host: "localhost" } }));
   assert.equal(response.status, 200);
   const body = await response.json();
-  assert.equal(body.mirror.mode, "cn");
-  assert.equal(body.items[0].server.env.npm_config_registry, CN_MIRROR.npmRegistry);
-  assert.equal(body.items[0].server.env.PLAYWRIGHT_DOWNLOAD_HOST, CN_MIRROR.playwrightDownloadHost);
+  assert.equal(body.installSource.mode, "cn");
+  assert.equal(body.items[0].server.env.npm_config_registry, CN_INSTALL_SOURCE.npmRegistry);
+  assert.equal(body.items[0].server.env.PLAYWRIGHT_DOWNLOAD_HOST, CN_INSTALL_SOURCE.playwrightDownloadHost);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].install, { kind: "npm", playwright: true });
-  assert.deepEqual([...new Set(capabilityRequests)], ["mcp.mirror"]);
+  assert.deepEqual([...new Set(capabilityRequests)], ["mcp.install-source"]);
 });
 
 test("a failed upstream with a cached copy answers stale data; no cache answers 502", async () => {
-  withMirrorService();
+  withInstallSourceService();
   resetMcpRecommendedStoreForTest();
   globalThis.fetch = async () => { throw new Error("upstream down"); };
   const old = { fetchedAt: "2020-01-01T00:00:00.000Z", catalog };

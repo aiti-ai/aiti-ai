@@ -1,10 +1,10 @@
 /**
  * Pure helpers for Settings › MCP's recommended list: the panel's load state,
- * installed-server matching, mirror source label, and the primary action.
+ * installed-server matching, install-source label, and the primary action.
  */
 
 import type { McpServerInfo } from "@/lib/api-types";
-import type { McpMirrorProfile } from "@/lib/ext/mcp-mirror";
+import type { McpInstallSourceProfile } from "@/lib/ext/mcp-install-source";
 import type { McpRecommendedItem, McpRecommendedResponse } from "@/lib/mcp-recommended";
 import type { MessageKey } from "@/lib/i18n/types";
 
@@ -16,7 +16,7 @@ export type McpRecommendedState =
       state: "loaded";
       items: McpRecommendedItem[];
       stale: boolean;
-      mirror: McpMirrorProfile;
+      installSource: McpInstallSourceProfile;
       updatedAt?: string;
       fetchedAt: string;
     };
@@ -26,7 +26,7 @@ export function mcpRecommendedFromResponse(response: McpRecommendedResponse): Mc
     state: "loaded",
     items: response.items,
     stale: response.stale,
-    mirror: response.mirror,
+    installSource: response.installSource,
     ...(response.updatedAt ? { updatedAt: response.updatedAt } : {}),
     fetchedAt: response.fetchedAt,
   };
@@ -39,13 +39,13 @@ export function mcpRecommendedInstalledServer<T extends Pick<McpServerInfo, "nam
   return servers.find((server) => server.name === item.name);
 }
 
-export function mcpRecommendedMirrorSourceKey(
+export function mcpRecommendedInstallSourceKey(
   item: Pick<McpRecommendedItem, "install">,
-  mirror: Pick<McpMirrorProfile, "mode" | "source">,
+  installSource: Pick<McpInstallSourceProfile, "mode" | "source">,
 ): MessageKey {
   if (item.install.kind !== "npm") return "mcp.recommended.sourceHttp";
-  if (mirror.source === "unavailable") return "mcp.recommended.sourceUnavailable";
-  return mirror.mode === "cn" ? "mcp.recommended.sourceCn" : "mcp.recommended.sourceOfficial";
+  if (installSource.source === "unavailable") return "mcp.recommended.sourceUnavailable";
+  return installSource.mode === "cn" ? "mcp.recommended.sourceCn" : "mcp.recommended.sourceOfficial";
 }
 
 export type McpRecommendedPrimaryAction = "show" | "configure" | "add";

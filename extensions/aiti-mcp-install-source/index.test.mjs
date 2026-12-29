@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import ext from "./index.ts";
-import { resetMcpMirrorCacheForTest } from "./mirror.ts";
+import { resetMcpInstallSourceCacheForTest } from "./install-source.ts";
 
 const previousMode = process.env.AITI_MCP_MIRROR;
 const previousRegistry = process.env.AITI_MCP_NPM_REGISTRY;
@@ -20,7 +20,7 @@ for (const key of [
   "PLAYWRIGHT_DOWNLOAD_HOST",
   "PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST",
 ]) delete process.env[key];
-resetMcpMirrorCacheForTest();
+resetMcpInstallSourceCacheForTest();
 
 test.after(() => {
   for (const [key, value] of [
@@ -35,11 +35,11 @@ test.after(() => {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
-  resetMcpMirrorCacheForTest();
+  resetMcpInstallSourceCacheForTest();
 });
 
-test("manifest declares the mcp.mirror capability and startup provides its implementation service", async () => {
-  assert.deepEqual(ext.provides, ["mcp.mirror"]);
+test("manifest declares the mcp.install-source capability and startup provides its implementation service", async () => {
+  assert.deepEqual(ext.provides, ["mcp.install-source"]);
   let providedKey;
   let service;
   ext.server.startup({
@@ -50,7 +50,7 @@ test("manifest declares the mcp.mirror capability and startup provides its imple
       },
     },
   });
-  assert.equal(providedKey, "aiti-mcp-mirror.mcp.mirror");
+  assert.equal(providedKey, "aiti-mcp-install-source.mcp.install-source");
   const profile = await service.resolve();
   assert.equal(profile.mode, "cn");
   assert.equal(profile.npmRegistry, "https://registry.npmmirror.com/");
@@ -72,7 +72,7 @@ test("HTTP API exposes profile and apply", async () => {
   assert.equal(applyRes.status, 200);
   const body = await applyRes.json();
   assert.equal(body.server.env.npm_config_registry, "https://registry.npmmirror.com/");
-  assert.equal(body.mirror.mode, "cn");
+  assert.equal(body.installSource.mode, "cn");
 
   const bad = await ext.server.api(new Request("http://local/apply", {
     method: "POST",

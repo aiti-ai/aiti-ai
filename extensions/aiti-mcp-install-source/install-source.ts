@@ -3,25 +3,25 @@
  * registry (npmmirror in mainland China, npmjs elsewhere), respect explicit
  * user configuration, and inject the chosen mirror into the server entry's
  * env when it is written to mcp.json. Pure: no Node APIs, so the client can use
- * `applyMcpMirrorToServer()` to build the same config the route will store.
+ * `applyMcpInstallSourceToServer()` to build the same config the route will store.
  */
 
-export type McpMirrorMode = "cn" | "official";
-export type McpMirrorSource = "env" | "user-config" | "probe:mirror" | "probe:npmjs" | "probe:fallback";
+export type McpInstallSourceMode = "cn" | "official";
+export type McpInstallSourceOrigin = "env" | "user-config" | "probe:mirror" | "probe:npmjs" | "probe:fallback";
 
-export interface McpMirrorProfile {
-  mode: McpMirrorMode;
+export interface McpInstallSourceProfile {
+  mode: McpInstallSourceMode;
   npmRegistry: string;
   playwrightDownloadHost?: string;
-  source: McpMirrorSource;
+  source: McpInstallSourceOrigin;
 }
 
-export interface McpMirrorInstall {
+export interface McpInstallSourceInstall {
   kind?: string;
   playwright?: boolean;
 }
 
-export interface McpMirrorResolveOptions {
+export interface McpInstallSourceResolveOptions {
   fetchImpl?: typeof fetch;
   env?: Readonly<Record<string, string | undefined>>;
   timeoutMs?: number;
@@ -35,7 +35,7 @@ export const MCP_PLAYWRIGHT_CN_HOST = "https://cdn.npmmirror.com/binaries/playwr
 export const MCP_PLAYWRIGHT_DOWNLOAD_TIMEOUT_MS = "120000";
 
 const PROBE_TIMEOUT_MS = 2500;
-const MIRROR_CACHE_TTL_MS = 10 * 60_000;
+const INSTALL_SOURCE_CACHE_TTL_MS = 10 * 60_000;
 const ENV_KEYS = [
   "AITI_MCP_MIRROR",
   "AITI_MCP_NPM_REGISTRY",
@@ -46,17 +46,17 @@ const ENV_KEYS = [
   "PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST",
 ] as const;
 
-interface MirrorCacheEntry {
+interface InstallSourceCacheEntry {
   key: string;
   at: number;
-  profile: McpMirrorProfile;
+  profile: McpInstallSourceProfile;
 }
 
-let mirrorCache: MirrorCacheEntry | null = null;
+let installSourceCache: InstallSourceCacheEntry | null = null;
 
 /** Test hook: drop the in-memory probe result. */
-export function resetMcpMirrorCacheForTest(): void {
-  mirrorCache = null;
+export function resetMcpInstallSourceCacheForTest(): void {
+  installSourceCache = null;
 }
 
 function trimEnv(value: string | undefined): string {
@@ -76,14 +76,14 @@ function validRegistry(value: string): string | undefined {
   }
 }
 
-function forcedMode(env: Readonly<Record<string, string | undefined>>): McpMirrorMode | undefined {
+function forcedMode(env: Readonly<Record<string, string | undefined>>): McpInstallSourceMode | undefined {
   const raw = trimEnv(env.AITI_MCP_MIRROR).toLowerCase();
   if (raw === "cn" || raw === "china" || raw === "mirror") return "cn";
   if (raw === "official" || raw === "global" || raw === "npmjs") return "official";
   return undefined;
 }
 
-function isMirrorRegistry(registry: string): boolean {
+function isCnRegistry(registry: string): boolean {
   try {
     const host = new URL(registry).hostname.toLowerCase();
     return host === "npmmirror.com" || host.endsWith(".npmmirror.com") || host.endsWith("taobao.org");
@@ -94,7 +94,7 @@ function isMirrorRegistry(registry: string): boolean {
 
 function playwrightHost(
   env: Readonly<Record<string, string | undefined>>,
-  mode: McpMirrorMode,
+  mode: McpInstallSourceMode,
 ): string | undefined {
   const explicit = trimEnv(
     env.AITI_PLAYWRIGHT_DOWNLOAD_HOST
@@ -114,10 +114,10 @@ function playwrightHost(
 
 function profileFor(
   registry: string,
-  mode: McpMirrorMode,
-  source: McpMirrorSource,
+  mode: McpInstallSourceMode,
+  source: McpInstallSourceOrigin,
   env: Readonly<Record<string, string | undefined>>,
-): McpMirrorProfile {
+): McpInstallSourceProfile {
   const downloadHost = playwrightHost(env, mode);
   return {
     mode,
@@ -155,26 +155,26 @@ async function probeRegistry(
  * Precedence: AITI_MCP_NPM_REGISTRY / user npm registry (respected as-is) →
  * AITI_MCP_MIRROR=cn|official → latency probe of npmmirror vs npmjs.
  */
-export async function resolveMcpMirror(options: McpMirrorResolveOptions = {}): Promise<McpMirrorProfile> {
+export async function resolveMcpInstallSource(options: McpInstallSourceResolveOptions = {}): Promise<McpInstallSourceProfile> {
   const env = options.env ?? {};
   const now = options.now ?? Date.now();
   const key = cacheKey(env);
-  if (mirrorCache && mirrorCache.key === key && now - mirrorCache.at < MIRROR_CACHE_TTL_MS && now >= mirrorCache.at) {
-    return mirrorCache.profile;
+  if (installSourceCache && installSourceCache.key === key && now - installSourceCache.at < INSTALL_SOURCE_CACHE_TTL_MS && now >= installSourceCache.at) {
+    return installSourceCache.profile;
   }
 
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
   const mode = forcedMode(env);
 
-  let profile: McpMirrorProfile;
+  let profile: McpInstallSourceProfile;
   const explicitRegistry = validRegistry(trimEnv(env.AITI_MCP_NPM_REGISTRY));
   const userRegistry = validRegistry(trimEnv(env.NPM_CONFIG_REGISTRY) || trimEnv(env.npm_config_registry));
 
   if (explicitRegistry !== undefined) {
-    profile = profileFor(explicitRegistry, mode ?? (isMirrorRegistry(explicitRegistry) ? "cn" : "official"), "env", env);
+    profile = profileFor(explicitRegistry, mode ?? (isCnRegistry(explicitRegistry) ? "cn" : "official"), "env", env);
   } else if (userRegistry !== undefined) {
-    profile = profileFor(userRegistry, mode ?? (isMirrorRegistry(userRegistry) ? "cn" : "official"), "user-config", env);
+    profile = profileFor(userRegistry, mode ?? (isCnRegistry(userRegistry) ? "cn" : "official"), "user-config", env);
   } else if (mode === "cn") {
     profile = profileFor(MCP_NPMMIRROR_REGISTRY, "cn", "env", env);
   } else if (mode === "official") {
@@ -197,13 +197,13 @@ export async function resolveMcpMirror(options: McpMirrorResolveOptions = {}): P
     }
   }
 
-  mirrorCache = { key, at: now, profile };
+  installSourceCache = { key, at: now, profile };
   return profile;
 }
 
 /** Environment variables injected into an npm-installed recommended MCP server. */
-export function mcpMirrorEnv(
-  profile: McpMirrorProfile,
+export function mcpInstallSourceEnv(
+  profile: McpInstallSourceProfile,
   options: { playwright?: boolean } = {},
 ): Record<string, string> {
   const env: Record<string, string> = {
@@ -218,10 +218,10 @@ export function mcpMirrorEnv(
 }
 
 /** The server config with the mirror env merged in (catalog env wins on conflicts). */
-export function applyMcpMirrorToServer(
+export function applyMcpInstallSourceToServer(
   server: Record<string, unknown>,
-  install: McpMirrorInstall | undefined,
-  profile: McpMirrorProfile | null | undefined,
+  install: McpInstallSourceInstall | undefined,
+  profile: McpInstallSourceProfile | null | undefined,
 ): Record<string, unknown> {
   const cloned: Record<string, unknown> = { ...server };
   if (!profile || install?.kind !== "npm") return cloned;
@@ -232,7 +232,7 @@ export function applyMcpMirrorToServer(
     }
   }
   cloned.env = {
-    ...mcpMirrorEnv(profile, { playwright: install.playwright === true }),
+    ...mcpInstallSourceEnv(profile, { playwright: install.playwright === true }),
     ...existing,
   };
   return cloned;

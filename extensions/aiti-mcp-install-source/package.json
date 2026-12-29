@@ -1,17 +1,17 @@
 {
-  "name": "@aiti-ai/aiti-mcp-mirror",
+  "name": "@aiti-ai/aiti-mcp-install-source",
   "version": "0.1.0",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
   },
   "type": "module",
-  "description": "Download mirror selection for MCP servers — probes npmmirror/npmjs, picks the faster registry, and injects npm and Playwright CDN env into server entries",
+  "description": "Install source selection for MCP servers — probes npmmirror/npmjs, picks the faster registry, and injects npm and Playwright CDN env into server entries",
   "displayNameI18n": {
-    "en": "MCP Mirror"
+    "en": "MCP Install Source"
   },
   "descriptionI18n": {
-    "zh-CN": "MCP 下载镜像——探测 npmmirror/npmjs 并选择更快的源，向 MCP 服务条目注入 npm 与 Playwright CDN 环境变量"
+    "zh-CN": "MCP 安装源——探测 npmmirror/npmjs 并选择更快的源，向 MCP 服务条目注入 npm 与 Playwright CDN 环境变量"
   },
   "soul": "加载慢不是你的错。",
   "soulI18n": {
@@ -21,20 +21,20 @@
     "protocol": "1.0",
     "extensions": [
       {
-        "id": "aiti-mcp-mirror",
+        "id": "aiti-mcp-install-source",
         "entry": "./index.ts"
       }
     ]
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test --test-force-exit mirror.test.mjs index.test.mjs",
+    "test": "node --experimental-strip-types --test --test-force-exit install-source.test.mjs index.test.mjs",
     "deploy": "node tools/deploy.mjs"
   },
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
-    "directory": "extensions/aiti-mcp-mirror"
+    "directory": "extensions/aiti-mcp-install-source"
   },
   "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
   "bugs": {

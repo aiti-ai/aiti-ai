@@ -1,12 +1,12 @@
 /**
  * Recommended MCP catalog stored in aiti-docs (`mcp-recommended.json`): strict
  * parsing/validation, localized text lookup, server-config serialization with
- * mirror env, and the client-side check whether a recommendation needs fields
+ * install-source env, and the client-side check whether a recommendation needs fields
  * on the add pane. Pure, shared by the API route and the settings panel.
  */
 
 import { isValidServerName, parseMcpImport } from "./mcp-import.ts";
-import type { McpMirrorProfile } from "./ext/mcp-mirror.ts";
+import type { McpInstallSourceProfile } from "./ext/mcp-install-source.ts";
 import { isRecord } from "./is-record.ts";
 
 export type McpRecommendedAuth = "none" | "token" | "oauth" | "config";
@@ -37,7 +37,7 @@ export interface McpRecommendedCatalog {
 export interface McpRecommendedResponse extends McpRecommendedCatalog {
   fetchedAt: string;
   stale: boolean;
-  mirror: McpMirrorProfile;
+  installSource: McpInstallSourceProfile;
 }
 
 export const MCP_RECOMMENDED_MAX_ITEMS = 30;
@@ -305,23 +305,23 @@ export function parseMcpRecommendedResponse(value: unknown): McpRecommendedRespo
   if (typeof value.fetchedAt !== "string" || typeof value.stale !== "boolean") return null;
   const parsed = parseMcpRecommendedPayload(value);
   if (!parsed.ok) return null;
-  if (!isRecord(value.mirror)) return null;
-  const mirror = value.mirror;
-  if (mirror.mode !== "cn" && mirror.mode !== "official") return null;
-  if (typeof mirror.npmRegistry !== "string") return null;
-  if (mirror.source !== "env" && mirror.source !== "user-config" && mirror.source !== "probe:mirror" && mirror.source !== "probe:npmjs" && mirror.source !== "probe:fallback" && mirror.source !== "unavailable") return null;
-  if (mirror.playwrightDownloadHost !== undefined && typeof mirror.playwrightDownloadHost !== "string") return null;
+  if (!isRecord(value.installSource)) return null;
+  const installSource = value.installSource;
+  if (installSource.mode !== "cn" && installSource.mode !== "official") return null;
+  if (typeof installSource.npmRegistry !== "string") return null;
+  if (installSource.source !== "env" && installSource.source !== "user-config" && installSource.source !== "probe:mirror" && installSource.source !== "probe:npmjs" && installSource.source !== "probe:fallback" && installSource.source !== "unavailable") return null;
+  if (installSource.playwrightDownloadHost !== undefined && typeof installSource.playwrightDownloadHost !== "string") return null;
   return {
     schemaVersion: parsed.catalog.schemaVersion,
     ...(parsed.catalog.updatedAt ? { updatedAt: parsed.catalog.updatedAt } : {}),
     items: parsed.catalog.items,
     fetchedAt: value.fetchedAt,
     stale: value.stale,
-    mirror: {
-      mode: mirror.mode,
-      npmRegistry: mirror.npmRegistry,
-      ...(mirror.playwrightDownloadHost ? { playwrightDownloadHost: mirror.playwrightDownloadHost } : {}),
-      source: mirror.source,
+    installSource: {
+      mode: installSource.mode,
+      npmRegistry: installSource.npmRegistry,
+      ...(installSource.playwrightDownloadHost ? { playwrightDownloadHost: installSource.playwrightDownloadHost } : {}),
+      source: installSource.source,
     },
   };
 }

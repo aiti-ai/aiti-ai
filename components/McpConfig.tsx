@@ -982,7 +982,7 @@ export function McpConfigView({
   addFailure?: McpActionFailure | null;
   /** What the last Add wrote, for its notice. */
   added?: McpAddedNotice | null;
-  /** The recommended list: its load state, mirror and items. */
+  /** The recommended list: its load state, install source and items. */
   recommended?: McpRecommendedState;
   /** Why the last direct add of one recommendation failed. */
   recommendedFailure?: { id: string; failure: McpActionFailure } | null;
@@ -1268,7 +1268,7 @@ export function McpConfigView({
               <McpRecommendedDetail
                 key={selectedRecommended.id}
                 item={selectedRecommended}
-                mirror={recommended.mirror}
+                installSource={recommended.installSource}
                 servers={servers}
                 busy={busy === `recommended-add:${selectedRecommended.id}`}
                 controlsBusy={controlsBusy}

@@ -7,7 +7,7 @@ import {
   mcpRecommendedText,
   mcpRecommendedTransport,
 } from "@/lib/mcp-recommended";
-import type { McpMirrorProfile } from "@/lib/ext/mcp-mirror";
+import type { McpInstallSourceProfile } from "@/lib/ext/mcp-install-source";
 import { revealHiddenCharacters } from "@/lib/mcp-server-display";
 import { useI18n } from "@/hooks/useI18n";
 import {
@@ -23,7 +23,7 @@ import {
 } from "./SettingsUi.tsx";
 import {
   mcpRecommendedInstalledServer,
-  mcpRecommendedMirrorSourceKey,
+  mcpRecommendedInstallSourceKey,
   mcpRecommendedPrimaryAction,
 } from "./mcp-recommended-helpers.ts";
 import type { McpServerInfo } from "@/lib/api-types";
@@ -36,7 +36,7 @@ import type { McpServerInfo } from "@/lib/api-types";
  */
 export function McpRecommendedDetail({
   item,
-  mirror,
+  installSource,
   servers,
   busy,
   controlsBusy,
@@ -47,7 +47,7 @@ export function McpRecommendedDetail({
   onShowServer,
 }: {
   item: McpRecommendedItem;
-  mirror: McpMirrorProfile;
+  installSource: McpInstallSourceProfile;
   servers: readonly McpServerInfo[];
   /** This item's direct add is on its way. */
   busy: boolean;
@@ -125,7 +125,7 @@ export function McpRecommendedDetail({
           {target}
         </ConfigDetailGridRow>
         <ConfigDetailGridRow label={t("mcp.recommended.source")}>
-          {t(mcpRecommendedMirrorSourceKey(item, mirror))}
+          {t(mcpRecommendedInstallSourceKey(item, installSource))}
         </ConfigDetailGridRow>
         {item.homepage && (
           <ConfigDetailGridRow label={t("mcp.recommended.homepage")} tone="plain">
