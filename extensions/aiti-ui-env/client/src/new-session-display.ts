@@ -43,3 +43,40 @@ export function setPendingDisplay(display: PendingDisplay | null): void {
     // storage is best effort; module state still covers this page lifetime
   }
 }
+
+/** Pre-session browser choice (new-session composer picker). */
+export type PendingBrowser = "default" | "auto" | "msedge" | "chrome" | "chromium" | "firefox" | `custom:${string}`;
+
+const BROWSER_KEY = "pi-web:ui-env:pending-session-browser";
+
+function validBrowser(value: unknown): value is PendingBrowser {
+  if (value === "default" || value === "auto" || value === "msedge" || value === "chrome" || value === "chromium" || value === "firefox") return true;
+  return typeof value === "string" && /^custom:[a-z0-9][a-z0-9_-]{0,31}$/.test(value);
+}
+
+function readBrowser(): PendingBrowser | null {
+  try {
+    const raw = sessionStorage.getItem(BROWSER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { browser?: unknown };
+    return validBrowser(parsed?.browser) ? parsed.browser : null;
+  } catch {
+    return null;
+  }
+}
+
+let pendingBrowser: PendingBrowser | null = readBrowser();
+
+export function getPendingBrowser(): PendingBrowser | null {
+  return pendingBrowser;
+}
+
+export function setPendingBrowser(browser: PendingBrowser | null): void {
+  pendingBrowser = browser;
+  try {
+    if (browser === null) sessionStorage.removeItem(BROWSER_KEY);
+    else sessionStorage.setItem(BROWSER_KEY, JSON.stringify({ browser }));
+  } catch {
+    /* module state still covers this page lifetime */
+  }
+}

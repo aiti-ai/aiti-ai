@@ -4,6 +4,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
+import { ensureBrowserExecutable } from "./browser.mjs";
 
 /**
  * Minimal argv parser.
@@ -40,9 +41,13 @@ export function deckFileUrl(htmlPath, { staticMode = true } = {}) {
   return staticMode ? base + "?static=1" : base;
 }
 
-/** Launch Playwright Chromium (same Playwright/browser cache as Video Studio). */
+/** Launch a Chromium browser (session/global choice, system Edge/Chrome first, Playwright fallback). */
 export async function launchBrowser(options = {}) {
-  return chromium.launch({ headless: true, ...options });
+  const { executablePath } = ensureBrowserExecutable({
+    chromium,
+    log: (m) => { try { process.stderr.write(`[ppt-deck] ${m}\n`); } catch { /* ignore */ } },
+  });
+  return chromium.launch({ headless: true, ...options, executablePath });
 }
 
 /** Launch a headless browser and open a local HTML deck. */

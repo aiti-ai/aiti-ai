@@ -65,7 +65,7 @@
     "pptx-to-html"
   ],
   "dependencies": {
-    "@aiti-ai/ext-shared": "^0.1.53",
+    "@aiti-ai/ext-shared": "^0.1.62",
     "@aiti-ai/ppt-deck": "^0.1.8"
   },
   "devDependencies": {

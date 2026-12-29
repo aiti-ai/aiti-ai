@@ -8,6 +8,7 @@
  */
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { resolveBrowserExecutable } from "../runner/browser.mjs";
 
 const ZONE: Record<string, Record<string, string>> = {
   "bottom-center": { position: "fixed", bottom: "60px", left: "50%", transform: "translateX(-50%)" },
@@ -55,10 +56,11 @@ export async function renderOverlayFrame(args: {
   placement?: string;
   theme?: "dark" | "light" | "auto";
   timeoutMs?: number;
+  executablePath?: string;
 }): Promise<boolean> {
   const content = await overlayContent(args.cue, args.placement);
   if (!content) return false;
-  return renderHtmlFrame({ html: content, width: args.width, height: args.height, outFile: args.outFile, timeoutMs: args.timeoutMs, waitSelector: "#overlay", waitMs: 180 });
+  return renderHtmlFrame({ html: content, width: args.width, height: args.height, outFile: args.outFile, timeoutMs: args.timeoutMs, waitSelector: "#overlay", waitMs: 180, executablePath: args.executablePath });
 }
 
 /** Render an arbitrary transparent HTML document to a PNG (desktop burn-in frames). */
@@ -70,12 +72,14 @@ export async function renderHtmlFrame(args: {
   timeoutMs?: number;
   waitMs?: number;
   waitSelector?: string;
+  executablePath?: string;
 }): Promise<boolean> {
   let playwright: any;
   try { playwright = await import("playwright"); } catch { return false; }
   let browser: any = null;
   try {
-    browser = await playwright.chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+    const executablePath = args.executablePath || resolveBrowserExecutable({ chromium: playwright.chromium, log: (m: string) => console.warn(`[video-studio/overlay-render] ${m}`) }).executablePath;
+    browser = await playwright.chromium.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
     const page = await browser.newPage({ viewport: { width: args.width, height: args.height }, deviceScaleFactor: 1 });
     await page.setContent(args.html, { waitUntil: "domcontentloaded", timeout: args.timeoutMs || 15_000 });
     if (args.waitSelector) await page.locator(args.waitSelector).waitFor({ state: "visible", timeout: args.timeoutMs || 15_000 }).catch(() => {});
@@ -101,6 +105,7 @@ export async function renderOverlayFrames(args: {
   fps?: number;
   placement?: string;
   timeoutMs?: number;
+  executablePath?: string;
 }): Promise<string[]> {
   let playwright: any;
   try { playwright = await import("playwright"); } catch { return []; }
@@ -114,7 +119,8 @@ export async function renderOverlayFrames(args: {
   const files: string[] = [];
   let browser: any = null;
   try {
-    browser = await playwright.chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+    const executablePath = args.executablePath || resolveBrowserExecutable({ chromium: playwright.chromium, log: (m: string) => console.warn(`[video-studio/overlay-render] ${m}`) }).executablePath;
+    browser = await playwright.chromium.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
     for (let n = 0; n < count; n++) {
       const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
       try {

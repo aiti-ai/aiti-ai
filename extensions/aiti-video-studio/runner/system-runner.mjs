@@ -14,6 +14,7 @@ import { createInterface } from "node:readline";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPlaywright, startCaptionServer, openWidgetWindow, openChromeWindow, CAPTION_TITLE, captionUrl } from "./caption-server.mjs";
+import { ensureBrowserExecutable } from "./browser.mjs";
 import { startBrowserScreencast, stitchBrowserSegment } from "./screencast.mjs";
 import { McpStdioClient } from "./mcp-client.mjs";
 import { captureInput, screenshotArgs, supportedNativeActions, systemAudioArgs, listAudioDevices, resolveLoopbackDevice, parseAvfoundationScreenIndex } from "./platform-capture.mjs";
@@ -97,13 +98,14 @@ async function runPreflightVerify(entries) {
   const needsPage = list.some((e) => e?.url || (Array.isArray(e?.asserts) ? e.asserts : []).some((a) => String(a?.kind || "") !== "status"));
   if (!needsPage) { await runVerifyPass(null, list, { emit }); return; }
   const { chromium } = await loadPlaywright();
+  const executablePath = job.browser?.executablePath || ensureBrowserExecutable({ chromium, choice: job.browser?.choice || job.browserChoice, env: process.env, log: (m) => emit({ t: "warn", msg: `browser: ${m}` }) }).executablePath;
   let browser;
   try {
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({ executablePath, headless: true });
   } catch (e) {
     if (!/sandbox|SUID/i.test(String(e?.message || e))) throw e;
     emit({ t: "warn", msg: `verify browser launch failed (${String(e?.message || e).slice(0, 120)}), retrying with --no-sandbox` });
-    browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
+    browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox"] });
   }
   try {
     const vctx = await browser.newContext();
@@ -483,17 +485,18 @@ async function ensureBrowser(step = {}) {
     ...(Array.isArray(scene.browser?.args) ? scene.browser.args.map(String) : []),
   ];
   const { chromium } = await loadPlaywright();
+  const executablePath = job.browser?.executablePath || ensureBrowserExecutable({ chromium, choice: job.browser?.choice || job.browserChoice, env: process.env, log: (m) => emit({ t: "warn", msg: `browser: ${m}` }) }).executablePath;
   if (appMode) {
     const profile = String(scene.browser?.profile || "").trim();
     const userDataDir = profile ? join(job.projectDir, profile) : join(runDir, ".browser-profile");
     // Persistent context is the reliable way to control a Chromium --app window:
     // Playwright exposes the app page directly (verified on Linux/X11).
     browserSession = await chromium.launchPersistentContext(userDataDir, {
-      headless: false, args, viewport: { width: bw, height: bh },
+      executablePath, headless: false, args, viewport: { width: bw, height: bh },
     });
     browserPage = browserSession.pages()[0] || await browserSession.newPage();
   } else {
-    browserSession = await chromium.launch({ headless: false, args });
+    browserSession = await chromium.launch({ executablePath, headless: false, args });
     browserPage = await browserSession.newPage({ viewport: { width: bw, height: bh } });
   }
   if (browserPage.url() !== url) {
@@ -673,7 +676,7 @@ async function discardBrowserSegment() {
 async function osLaunch(step) {
   const app = String(step.app || "");
   if (!/^[A-Za-z0-9._+-]+$/.test(app)) throw new Error(`invalid app ${JSON.stringify(app)}`);
-  const allow = (process.env.AITI_OS_APPS || "xmessage,xterm,xclock,gnome-terminal,firefox,google-chrome,chromium").split(",").map((s) => s.trim()).filter(Boolean);
+  const allow = (process.env.AITI_OS_APPS || "xmessage,xterm,xclock,gnome-terminal,firefox,google-chrome,chromium,microsoft-edge").split(",").map((s) => s.trim()).filter(Boolean);
   if (!allow.includes(app)) throw new Error(`app not in AITI_OS_APPS whitelist: ${app}`);
   const child = spawn(app, Array.isArray(step.args) ? step.args.map(String) : [], { detached: true, stdio: "ignore" });
   // A missing binary emits 'error' asynchronously; without a listener the runner dies
@@ -1109,7 +1112,7 @@ async function startCaptionOverlay() {
       // transparent style (meant for the widget shell) does not become a white box.
       const sharedStyle = { ...captionStyle, background: undefined };
       const cap = await openChromeWindow(await loadPlaywright().then((m) => m.chromium), captionUrl(`http://127.0.0.1:${srv.port}/caption-bar.html`, { style: sharedStyle }), {
-        width: overlayW, height: overlayH, x: ox, y: oy, onTop: true,
+        width: overlayW, height: overlayH, x: ox, y: oy, onTop: true, ...(job.browser?.executablePath ? { bin: job.browser.executablePath } : {}),
       });
       overlay = { kind: "sse", srv, browser: cap.browser };
       srv.broadcast({ kind: "status", text: "字幕条已就绪", mark: "🎬" });

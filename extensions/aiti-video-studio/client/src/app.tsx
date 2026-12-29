@@ -62,6 +62,7 @@ interface WorkspaceRow {
 }
 interface Health {
   ffmpeg?: string | null; ffprobe?: string | null; edgeTts?: string | null; chromium?: string | null;
+  chromiumSource?: string | null; chromiumChoice?: string | null; chromiumAutoInstall?: boolean; chromiumError?: string | null;
   ffmpegSource?: "cache" | "path" | "missing"; ffmpegCacheDir?: string | null;
   running?: Array<{ projectId: string; state: string; mode: string }>;
   queue?: Array<{ projectId: string; mode: string }>;
@@ -1520,7 +1521,11 @@ export function DemoStudioPanel(props?: { face?: VsFace; active?: boolean }): an
                           >{ffmpegInstalling ? translateUiText("ffmpeg 下载中…") : translateUiText("⤓ 下载 ffmpeg")}</button>
                         )}
                         <span style={chip(health.edgeTts ? "#16a34a" : "#d97706")}>tts {health.edgeTts ? "✓" : "–"}</span>
-                        <span style={chip(health.chromium ? "#16a34a" : "#dc2626")}>chromium {health.chromium ? "✓" : "✗"}</span>
+                        {health.chromium ? (
+                          <span style={chip("#16a34a")} title={`${health.chromium}${health.chromiumSource ? ` (${health.chromiumSource})` : ""}`}>chromium ✓</span>
+                        ) : (
+                          <span style={chip("#dc2626")} title={health.chromiumError || "在 会话环境 → 浏览器 中选择或下载浏览器"}>chromium ✗</span>
+                        )}
                       </>
                     )}
                     <button type="button" title="刷新工程/环境/当前运行状态" style={{ ...btn.tiny, marginLeft: "auto" }} onClick={() => { void refreshProjects(); void refreshHealth(); if (projectId) void refreshStatus(projectId); }}>⟳</button>

@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { slideHtmlHash } from "./deck-index.ts";
+import { agentDir } from "@aiti-ai/ext-shared/paths";
 
 const MAX_REVISIONS = 30;
 
@@ -51,7 +52,7 @@ export interface RevisionRecord {
 }
 
 function historyRoot(ctx: any): string {
-  const base = String(ctx?.stateDir || ctx?.configDir || ctx?.cacheDir || path.join(process.env.HOME || ".", ".pi"));
+  const base = String(ctx?.stateDir || ctx?.configDir || ctx?.cacheDir || agentDir());
   return path.join(base, "edit-history");
 }
 

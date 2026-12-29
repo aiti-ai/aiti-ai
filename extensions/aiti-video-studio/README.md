@@ -875,7 +875,13 @@ See [skills/video-authoring/references/export-qa.md](skills/video-authoring/refe
 ## Requirements
 
 - `playwright` (declared dependency; resolved from the shared webRoot node_modules) with a
-  matching chromium browser in `~/.cache/ms-playwright`
+  Chromium browser: panel jobs use the global default, agent-tool jobs honor the per-session
+  override from **Session environment → Browser** (`AITI_BROWSER` token / `AITI_BROWSER_EXECUTABLE`
+  env from bash sessions). Resolution: explicit choice → system Microsoft Edge → Google
+  Chrome/Chromium → Playwright's bundled Chromium. Missing browsers fail with guidance; downloads
+  (Chromium / Firefox) are user-triggered in the `aiti-ui-env` browser dialog with an adaptive
+  official/npmmirror source. Firefox/WebKit choices fall back to auto Chromium with a warning.
+  `AITI_BROWSER=bundled` forces the Playwright build; `PLAYWRIGHT_BROWSERS_PATH` relocates the cache.
 - `ffmpeg` + `ffprobe`: PATH, `~/.local/bin`, or `AITI_FFMPEG_BIN`/`AITI_FFPROBE_BIN`.
   If missing on Linux/Windows, video-studio downloads the portable BtbN suite via **justget**
   (GitHub + China mirrors racing) into `<cacheDir>/video-studio/ffmpeg/`; override with

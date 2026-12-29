@@ -30,6 +30,7 @@ import {
 } from "./project-command-env.ts";
 import { disableConflictingExtensions, dropAitiBridgeConnectorExtension } from "./ext-conflicts.ts";
 import { sessionCommandEnvironment } from "./session-display.ts";
+import { sessionBrowserEnvironment } from "./session-browser.ts";
 import { isBlankUserMessage } from "./message-display.ts";
 import { sessionNotificationTitle } from "./session-fork-name.ts";
 
@@ -1191,7 +1192,10 @@ async function startReservedRpcSession(
     const exactSystemPromptExtension = createExactSystemPromptExtension(() => exactSystemPromptRef.current?.());
     // codemode, tool-search, and mcp, as the pi CLI loads them, and the host that decides
     // which MCP servers the session connects (ADR 0006).
-    const commandEnvironment = () => sessionCommandEnvironment(agentDir, sessionManager.getSessionId());
+    const commandEnvironment = () => ({
+      ...sessionCommandEnvironment(agentDir, sessionManager.getSessionId()),
+      ...sessionBrowserEnvironment(agentDir, sessionManager.getSessionId()),
+    });
     const builtins = subagentResources || chatOnly || sideChatTools
       ? undefined
       : await createPiWebBuiltinExtensions({ agentDir, commandEnvironment });

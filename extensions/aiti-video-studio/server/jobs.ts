@@ -63,6 +63,7 @@ import { readProjectAssetText } from "./assets.ts";
 import { resolveProjectReadPath, resolveSharedRoot } from "./shared-root.ts";
 import { applyResolvedToScene, type ResolvedPlan } from "./plan.ts";
 import { widgetChannel, widgetInteractionEnabled, type WidgetInteractionChannel } from "./widget-interaction-channel.ts";
+import { browserChoiceForSession, resolveChromiumForJob, type JobBrowserInfo } from "./browser-choice.ts";
 
 export const JOBS_TOPIC = "aiti-video-studio:jobs";
 const KILL_TIMER_MS = 25 * 60_000; // hard watchdog for a stuck runner/compose
@@ -186,6 +187,8 @@ export interface JobState {
   captureMode?: string;
   /** Active narration/subtitle language (BCP-47). */
   language?: string;
+  /** Resolved browser choice + executable for this run (global default or session override). */
+  browser?: JobBrowserInfo;
   /** host (default) or aiti-ui-env virtual VNC. */
   display?: DisplayMode;
   /** Resolved ui-env display + env passed to the Playwright child. */
@@ -434,6 +437,10 @@ interface RunOpts {
   checks?: "on" | "off";
   /** check mode only: record record:true include sub-scenes first (CLI --record-includes). */
   recordIncludes?: boolean;
+  /** Session id for per-session browser selection (agent tools); omitted = global default. */
+  sessionId?: string;
+  /** Explicit browser choice override (tests / callers with an already-resolved choice). */
+  browserChoice?: string;
 }
 
 function ttsOptsForDynamic(scene: DemoScene, runDir: string, id: string, voice?: string): TtsOpts {
@@ -612,6 +619,29 @@ async function runPipeline(job: JobState, dir: string, scene: DemoScene, runDir:
   const killTimer = setTimeout(() => { killers.get(job.projectId)?.("watchdog"); }, KILL_TIMER_MS);
   const archive = opts.mode === "record" || (opts.mode === "live" && opts.compose);
   try {
+    // Resolve the browser for this run before any browser is launched. Browser-surface
+    // runs fail fast when no Chromium is available; desktop runs keep a missing-browser
+    // warning so pure os-* recordings still work (shell/timeline choose a browser lazily).
+    try {
+      const choice = (opts.browserChoice || browserChoiceForSession(opts.sessionId)) as JobBrowserInfo["choice"];
+      if (desktop) {
+        try {
+          const r = await resolveChromiumForJob({ choice });
+          job.browser = { choice, executablePath: r.executablePath, source: r.source, ...(r.warning ? { warning: r.warning } : {}) };
+          if (r.warning) job.warnings.push(`browser: ${r.warning}`);
+        } catch (e) {
+          job.browser = { choice, error: String((e as Error).message || e) };
+        }
+      } else {
+        const r = await resolveChromiumForJob({ choice });
+        job.browser = { choice, executablePath: r.executablePath, source: r.source, ...(r.warning ? { warning: r.warning } : {}) };
+        if (r.warning) job.warnings.push(`browser: ${r.warning}`);
+      }
+    } catch (e) {
+      setPhase(job, "error", String((e as Error).message || e));
+      return;
+    }
+
     // ── phase 0: displays (service env usually has no DISPLAY) ──
     // desktop surface: host display for system-runner screen capture.
     if (desktop && job.display === "host" && !job.displayEnv) {
@@ -677,6 +707,7 @@ async function runPipeline(job: JobState, dir: string, scene: DemoScene, runDir:
         storageStateAbs: scene.target.storageState ? (scene.target.storageState.startsWith("/") ? scene.target.storageState : join(dir, scene.target.storageState)) : null,
         userDataDirAbs: (scene.target as { userDataDir?: string }).userDataDir ? ((scene.target as { userDataDir?: string }).userDataDir as string).startsWith("/") ? (scene.target as { userDataDir?: string }).userDataDir : join(dir, (scene.target as { userDataDir?: string }).userDataDir as string) : null,
         projectDir: dir, sharedRoot: resolveSharedRoot(dir), runDir: planDir, shotsDir: join(planDir, "shots"), videoDir: join(planDir, ".video"),
+        browser: job.browser || null, browserChoice: job.browser?.choice || browserChoiceForSession(opts.sessionId),
         narrations: [], until: null, setupCleanup: opts.setupCleanup || null,
       }, null, 2), "utf8");
       const runnerPath = join(CFG!.extDir, "runner", "runner.mjs");
@@ -730,6 +761,8 @@ async function runPipeline(job: JobState, dir: string, scene: DemoScene, runDir:
       sharedRoot: resolveSharedRoot(dir),
       runDir,
       shotsDir: join(runDir, "shots"),
+      browser: job.browser || null,
+      browserChoice: job.browser?.choice || browserChoiceForSession(opts.sessionId),
       videoDir: join(runDir, ".video"),
       narrations,
       until: Number.isInteger(opts.until) ? opts.until : null,
@@ -2090,6 +2123,7 @@ async function composeRunDir(job: JobState, projectDirAbs: string, scene: DemoSc
   // (lower-third/callout/badge/headline-card) post-capture, preserving duration.
   const desktopOverlayProgram = scene.surface === "desktop" ? await buildDesktopOverlayProgram({
     ffmpegBin,
+    browser: job.browser,
     runDir,
     videoFile: composeFile,
     videoDurationMs: composeDuration,
@@ -2245,7 +2279,7 @@ async function composeRunDir(job: JobState, projectDirAbs: string, scene: DemoSc
 }
 
 /** Standalone compose of a finished run (record-only run, or re-compose after scene edits). */
-export function startCompose(projectId: string, runId?: string, opts: { resynth?: boolean; sceneFile?: string } = {}): { ok: boolean; runId?: string; error?: string } {
+export function startCompose(projectId: string, runId?: string, opts: { resynth?: boolean; sceneFile?: string; sessionId?: string } = {}): { ok: boolean; runId?: string; error?: string } {
   if (!CFG) return { ok: false, error: "jobs not initialized" };
   const existing = jobs.get(projectId);
   if (existing && existing.state !== "done" && existing.state !== "error") return { ok: false, error: `project already has a running job (${existing.runId})` };
@@ -2279,6 +2313,31 @@ export function startCompose(projectId: string, runId?: string, opts: { resynth?
   publish(job);
   void (async () => {
     try {
+      try {
+        // Re-compose reuses the browser recorded by the original run when it is still
+        // present; otherwise resolve again (session override for agent tools, else global).
+        let reused: JobBrowserInfo | null = null;
+        try {
+          const prevJobPath = join(runDir, "runner-job.json");
+          if (existsSync(prevJobPath)) {
+            const prev = JSON.parse(readFileSync(prevJobPath, "utf8")) as { browser?: JobBrowserInfo };
+            const b = prev.browser;
+            if (b?.executablePath && b.choice && existsSync(b.executablePath)) {
+              reused = { choice: b.choice, executablePath: b.executablePath, source: b.source || "previous-run", ...(b.warning ? { warning: b.warning } : {}) };
+            }
+          }
+        } catch { /* fall back to resolving again */ }
+        if (reused) {
+          job.browser = reused;
+          if (reused.warning) job.warnings.push(`browser: ${reused.warning}`);
+        } else {
+          const r = await resolveChromiumForJob({ sessionId: opts.sessionId });
+          job.browser = { choice: r.choice, executablePath: r.executablePath, source: r.source, ...(r.warning ? { warning: r.warning } : {}) };
+          if (r.warning) job.warnings.push(`browser: ${r.warning}`);
+        }
+      } catch (e) {
+        job.warnings.push(`browser: ${String((e as Error).message || e)}`);
+      }
       const ffprobeBin = await resolveBin("ffprobe");
       if (!ffprobeBin) throw new Error("ffprobe not found");
       const videoDurationMs = Math.round((await probeDuration(ffprobeBin, join(runDir, videoFile))) * 1000);
@@ -2352,17 +2411,18 @@ export async function clipRun(projectId: string, runId: string | undefined, from
 }
 
 /** Start the record pipeline for every project (Argo `pipeline --all` equivalent). */
-export function startAll(compose: boolean, mode: "record" | "check" = "record", workspaceId?: string): Array<{ projectId: string; ok: boolean; queued?: boolean; runId?: string; error?: string }> {
+export function startAll(compose: boolean, mode: "record" | "check" = "record", workspaceId?: string, sessionId?: string): Array<{ projectId: string; ok: boolean; queued?: boolean; runId?: string; error?: string }> {
   if (!CFG) return [{ projectId: "*", ok: false, error: "jobs not initialized" }];
   const projects = workspaceId ? listProjectsInWorkspace(workspaceId) : listAllProjects();
   const out: Array<{ projectId: string; ok: boolean; queued?: boolean; skipped?: boolean; runId?: string; error?: string }> = [];
   for (const p of projects) {
     if (hasRunningJob(p.id)) { out.push({ projectId: p.id, ok: true, skipped: true }); continue; }
     if (queue.some((q) => q.projectId === p.id)) { out.push({ projectId: p.id, ok: true, queued: true }); continue; }
-    const r = startRecord(p.id, { compose, mode });
+    const opts = { compose, mode, ...(sessionId ? { sessionId } : {}) };
+    const r = startRecord(p.id, opts);
     if (r.ok) out.push({ projectId: p.id, ok: true, runId: r.runId });
     else if (/already has a running job|too many running jobs/.test(r.error)) {
-      queue.push({ projectId: p.id, opts: { compose, mode } });
+      queue.push({ projectId: p.id, opts });
       out.push({ projectId: p.id, ok: true, queued: true });
     } else out.push({ projectId: p.id, ok: false, error: r.error });
   }

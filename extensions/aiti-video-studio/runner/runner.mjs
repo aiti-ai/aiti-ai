@@ -30,6 +30,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { loadPlaywright, startCaptionServer, openCaptionWindow, captionUrl } from "./caption-server.mjs";
+import { ensureBrowserExecutable } from "./browser.mjs";
 import { aiToolAllowed, cdpMethodError, toolNumber as toolNumberImpl, toolString as toolStringImpl, truncateResult } from "./ai-tools.mjs";
 import { runEnvironmentSetup, cleanupEnvironment, runVerifyPass, evalVerifyEntry, formatVerifyFailures } from "./env-setup.mjs";
 import { resolveRunnerScript, runPostCompleteScript } from "./post-complete.mjs";
@@ -2194,6 +2195,17 @@ async function main(job) {
     }
   }
 
+  const { chromium } = await loadPlaywright();
+  const browserExe = job.browser?.executablePath || ensureBrowserExecutable({
+    chromium,
+    choice: job.browser?.choice || job.browserChoice,
+    env: process.env,
+    log: (m) => {
+      try { process.stderr.write(`[browser] ${m}\n`); } catch { /* ignore */ }
+      emit({ t: "warn", msg: `browser: ${m}` });
+    },
+  }).executablePath;
+
   // caption bar (live only): loopback server + independent frameless --app window.
   // The same loopback server serves prepared media assets for live media steps.
   let caption = null, captionBrowser = null, mediaBaseUrl = null;
@@ -2204,14 +2216,12 @@ async function main(job) {
       // Chromium fallback is opaque; keep the default bar when the style asks for a
       // transparent bubble (the widget shell is the transparent path).
       const liveStyle = { ...(scene.system?.caption?.style || {}), background: undefined };
-      const cap = await openCaptionWindow(await loadPlaywright().then((m) => m.chromium), captionUrl(`http://127.0.0.1:${srv.port}/caption-bar.html`, { style: liveStyle }));
+      const cap = await openCaptionWindow(chromium, captionUrl(`http://127.0.0.1:${srv.port}/caption-bar.html`, { style: liveStyle }), { bin: browserExe });
       captionBrowser = cap.browser;
       caption = srv.broadcast;
       caption({ kind: "status", text: "字幕条已就绪", mark: "🎬" });
     }
   }
-
-  const { chromium } = await loadPlaywright();
   // A virtual-VNC run is headed even in check mode (the user asked to see that display).
   const headless = mode === "live" ? false : (mode === "check" ? job.display !== "vnc" : (job.headless !== false));
   const dsf = Math.max(1, Math.min(4, Number(job.viewport?.deviceScaleFactor) || 1));
@@ -2238,8 +2248,8 @@ async function main(job) {
       // Persistent profile: the browser keeps localStorage/service-worker/extension
       // state across runs — required for demos whose SPA behavior depends on
       // first-visit initialization (locale, onboarding wizards, extension client).
-      const { chromium: chromiumNS } = await import("playwright");
-      persistentCtx = await chromiumNS.launchPersistentContext(job.userDataDirAbs, {
+      persistentCtx = await chromium.launchPersistentContext(job.userDataDirAbs, {
+        executablePath: browserExe,
         headless,
         args: launchArgs,
         viewport: viewport || undefined,
@@ -2250,13 +2260,13 @@ async function main(job) {
         close: async () => { /* persistent: closed via ctx at run end */ },
       };
     } else {
-    browser = await chromium.launch({ headless, args: launchArgs });
+    browser = await chromium.launch({ executablePath: browserExe, headless, args: launchArgs });
     }
   } catch (e) {
     // sandbox-less environments (containers): one retry with --no-sandbox
     if (/sandbox|SUID/i.test(String(e?.message || e))) {
       emit({ t: "warn", msg: `launch failed (${String(e?.message || e).slice(0, 120)}), retrying with --no-sandbox` });
-      browser = await chromium.launch({ headless, args: [...launchArgs, "--no-sandbox"] });
+      browser = await chromium.launch({ executablePath: browserExe, headless, args: [...launchArgs, "--no-sandbox"] });
     } else {
       if (envSetup) await cleanupEnvironment(envSetup, { emit, quiet: true });
       throw e;

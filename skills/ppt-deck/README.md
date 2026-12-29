@@ -48,8 +48,14 @@ npm install          # jszip, pptxgenjs, playwright, ...
 
 A Chromium build is required through `playwright` 1.63.0 — the **same Playwright
 package and browser cache (`~/.cache/ms-playwright`) used by Video Studio**, so no
-second browser stack is needed. Run `npx playwright install chromium` if the
-browser build is missing.
+second browser stack is needed. Resolution order: `AITI_BROWSER` choice token
+(`auto|msedge|chrome|chromium|bundled|firefox`) / `AITI_BROWSER_EXECUTABLE` path
+override → system Microsoft Edge → Google Chrome/Chromium → Playwright's bundled
+Chromium. In pi-web, choose or download a browser from **Session environment →
+Browser** (the `aiti-ui-env` dialog, user-triggered, official/npmmirror adaptive
+source). Missing browsers fail with guidance instead of downloading silently; for
+standalone CLI use run `npx playwright install chromium` once. Firefox is not
+supported by ppt-deck (auto Chromium fallback with a warning).
 
 ## Usage
 

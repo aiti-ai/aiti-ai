@@ -32,7 +32,7 @@ const has = (table, key) => Object.prototype.hasOwnProperty.call(table, key);
 const problems = [];
 
 // ── 1) client t("<literal>") coverage ────────────────────────────────────────
-const clientFiles = ["client/src/ui-env-app.tsx", "client/src/entry.tsx", "client/src/session-display-picker.tsx"];
+const clientFiles = ["client/src/ui-env-app.tsx", "client/src/entry.tsx", "client/src/session-display-picker.tsx", "client/src/browser-settings-dialog.tsx"];
 const clientKeys = new Map(); // key → first file:line
 for (const file of clientFiles) {
   read(file).split("\n").forEach((line, i) => {

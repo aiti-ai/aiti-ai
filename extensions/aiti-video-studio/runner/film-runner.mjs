@@ -22,6 +22,7 @@ import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync
 import { createServer } from "node:http";
 import { dirname, extname, resolve, sep } from "node:path";
 import { loadPlaywright } from "./caption-server.mjs";
+import { ensureBrowserExecutable } from "./browser.mjs";
 import { normalizeSharedRoot, resolveRunnerReadPath } from "./shared-path.mjs";
 
 const jobPath = (() => {
@@ -145,12 +146,21 @@ async function main(job) {
   let fatal = null;
   try {
     const { chromium } = await loadPlaywright();
+    const executablePath = job.browser?.executablePath || ensureBrowserExecutable({
+      chromium,
+      choice: job.browser?.choice || job.browserChoice,
+      env: process.env,
+      log: (m) => {
+        try { process.stderr.write(`[browser] ${m}\n`); } catch { /* ignore */ }
+        emit({ t: "warn", msg: `browser: ${m}` });
+      },
+    }).executablePath;
     const launchArgs = [
       "--no-sandbox", "--disable-dev-shm-usage", "--hide-scrollbars", "--force-color-profile=srgb",
       "--autoplay-policy=no-user-gesture-required",
       ...(job.locale ? [`--lang=${String(job.locale)}`] : []),
     ];
-    browser = await chromium.launch({ headless: true, args: launchArgs });
+    browser = await chromium.launch({ executablePath, headless: true, args: launchArgs });
     activeBrowser = browser;
     const context = await browser.newContext({
       viewport: { width, height }, deviceScaleFactor: 1,

@@ -83,7 +83,15 @@ MCP 配置示例（可用 `ui-env mcp-json --name chrome-devtools --display auto
 }
 ```
 
-多虚拟屏仅 Linux/X11；Windows/macOS 的池 API 返回 `supported: false`，会话选择器不渲染。
+多虚拟屏仅 Linux/X11；Windows/macOS 的池 API 返回 `supported: false`，会话选择器的桌面段不渲染（浏览器段所有平台可用）。
+
+## 会话环境：桌面 + 浏览器
+
+- 输入框工具条的「会话环境」按钮把桌面选择与浏览器选择合并：桌面段沿用多虚拟屏选择（Linux），浏览器段在所有平台可用。
+- 浏览器解析优先级：会话级选择 > 全局默认 > 启动环境变量（`AITI_BROWSER` / `AITI_BROWSER_EXECUTABLE`）> 自动检测（系统 Edge → Chrome → Chromium → Playwright 自带 Chromium）。
+- 「自定义 / 下载浏览器」弹窗：设置全局默认；列出系统 Edge/Chrome/Chromium、Playwright 缓存 Chromium/Firefox；用户主动点击下载 Chromium/Firefox（安装到 Playwright 缓存，下载源官方 CDN ↔ npmmirror 自适应，进度经事件总线，可取消）；添加包含名称+绝对路径+内核类型的自定义浏览器；Edge/Chrome 仅检测系统安装并提供官方下载链接。
+- 生效范围：本地 pi 会话的 bash / MCP stdio（`PLAYWRIGHT_MCP_BROWSER` / `PLAYWRIGHT_MCP_EXECUTABLE_PATH`）、外部 agent CLI 的全局默认、`aiti-video-studio`（job 级浏览器）、`aiti-ppt`/`ppt-deck`。已连接的 MCP 与已运行的浏览器不迁移，下个会话/重连后生效。
+- 不做启动期探测/预下载；首次使用时缺浏览器返回引导错误，由用户在弹窗里主动选择/下载。
 
 ## 许可证
 

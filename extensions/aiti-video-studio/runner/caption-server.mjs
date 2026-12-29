@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { spawnBin } from "./spawn-bin.mjs";
+import { resolveSystemBrowser } from "./browser.mjs";
 
 export const CAPTION_TITLE = "aiti-video-studio captions";
 
@@ -515,6 +516,7 @@ export async function openChromeWindow(chromium, url, opts = {}) {
   const title = String(opts.title || CAPTION_TITLE);
   const userDataDir = mkdtempSync(join(tmpdir(), "aiti-caption-"));
   let bin = String(opts.bin || process.env.AITI_CAPTION_CHROME || "").trim();
+  if (!bin) bin = resolveSystemBrowser()?.path || "";
   if (!bin) { try { bin = chromium?.executablePath?.() || ""; } catch { bin = ""; } }
   if (!bin) bin = "google-chrome";
   const args = [

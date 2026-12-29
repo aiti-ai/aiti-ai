@@ -48,7 +48,11 @@ degraded / blocked CSS), `demo/slides.html` (verified 4-slide demo) with `demo/s
 (preview PNGs) and `demo/README.md`, plus the standalone `@aiti-ai/ppt-deck` package.
 
 **Requirements**: Node.js, `npm install` in the skill directory (or use the npm package), and a
-Chromium build via Playwright 1.63.0 — the same Playwright package and `~/.cache/ms-playwright` browser cache used by Video Studio.
+Chromium build via Playwright 1.63.0 — the same Playwright package and `~/.cache/ms-playwright`
+browser cache used by Video Studio. Resolution: `AITI_BROWSER` token / `AITI_BROWSER_EXECUTABLE`
+→ system Microsoft Edge → Google Chrome/Chromium → Playwright's bundled Chromium. In pi-web,
+pick or download a browser from **Session environment → Browser** (`aiti-ui-env` dialog);
+missing browsers report guidance instead of downloading silently.
 
 **Examples**: [`demo/slides.html`](./ppt-deck/demo/README.md) →
 [`demo/screenshots/01-title.png`](./ppt-deck/demo/screenshots/01-title.png).

@@ -21,6 +21,7 @@ import * as env from "./lib/env.js";
 import * as winDisplay from "./lib/win-display.js";
 import * as win from "./lib/win.js";
 import { normalizeLocale, tr, uiI18n } from "./lib/i18n.js";
+import { browserCatalog, startBrowserInstall, cancelBrowserInstall, installStates } from "./lib/browser-manager.js";
 import { promises as fsPromises } from "node:fs";
 import { join as pathJoin, dirname as pathDirname } from "node:path";
 
@@ -1069,6 +1070,34 @@ export default {
       // UI locale for every human-readable string this API returns (\u003f). The panel passes ?locale=;
       // agent tools / CLI fall back to Accept-Language so a Chinese session still gets Chinese text.
       const locale = normalizeLocale(ctx.searchParams.get("locale") || req.headers.get("accept-language"));
+
+      if (action === "browsers" && p.length === 1 && req.method === "GET") {
+        try {
+          return json(await browserCatalog());
+        } catch (error) {
+          return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500);
+        }
+      }
+      if (action === "browsers" && p[1] === "install" && req.method === "POST") {
+        const body = await parseBody(req);
+        const kind = String(body.kind || "");
+        if (kind !== "chromium" && kind !== "firefox") return json({ ok: false, error: "kind must be chromium or firefox" }, 400);
+        try {
+          const state = await startBrowserInstall(kind, (ctx as any)?.services ?? null);
+          return json({ ok: true, started: state.state === "running", install: state }, 202);
+        } catch (error) {
+          return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500);
+        }
+      }
+      if (action === "browsers" && p[1] === "install-cancel" && req.method === "POST") {
+        const body = await parseBody(req);
+        const kind = String(body.kind || "");
+        if (kind !== "chromium" && kind !== "firefox") return json({ ok: false, error: "kind must be chromium or firefox" }, 400);
+        return json({ ok: true, install: cancelBrowserInstall(kind) });
+      }
+      if (action === "browsers" && p[1] === "install-status" && req.method === "GET") {
+        return json({ ok: true, install: installStates() });
+      }
 
       if (action === "status") {
         const refresh = ctx.searchParams.get("refresh") === "1";

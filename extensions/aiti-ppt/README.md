@@ -117,9 +117,11 @@ Video export additionally needs Video Studio, and TTS/ASR use the
 `aiti-ai-speek` / `aiti-ai-input` services when available. Preview, validation,
 PDF/PPTX rendering all use the toolkit's Playwright 1.63.0 Chromium — the same
 Playwright package and `~/.cache/ms-playwright` browser cache as Video Studio
-(no separate Puppeteer/Chrome install). A system Microsoft Edge / Google Chrome is
-used first; if none exists, Playwright Chromium downloads automatically on first use
-(mirror first, official CDN fallback; `AITI_BROWSER_EXECUTABLE` overrides).
+(no separate Puppeteer/Chrome install). The global browser setting from
+**Session environment → Browser** is passed to the export scripts as env tokens
+(system Edge/Chrome first; custom entries and Playwright Chromium supported).
+Missing browsers fail with guidance; downloads are user-triggered from the same
+browser dialog (official/npmmirror adaptive source).
 
 ## Install
 

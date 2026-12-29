@@ -178,7 +178,10 @@ patch。协议为 JSON-in-text（宿主 invokeAI 文本通道 / 导出的 chat-c
 
 ## 依赖
 
-- `ffmpeg` / `ffprobe`（缺省可走扩展内便携下载）、Playwright Chromium、`edge-tts` 或 OpenAI 兼容 TTS
+- `ffmpeg` / `ffprobe`（缺省可走扩展内便携下载）、Chromium 浏览器（面板任务用全局默认，agentTools 任务按会话覆盖；
+  解析顺序：显式选择 → 系统 Microsoft Edge → Google Chrome/Chromium → Playwright 自带 Chromium。缺失时报引导错误，不静默下载；
+  在 `aiti-ui-env` 的浏览器弹窗里用户主动选择/下载 Chromium、Firefox，下载源官方 ↔ npmmirror 自适应；
+  `AITI_BROWSER`/`AITI_BROWSER_EXECUTABLE` 环境变量仍可用，Firefox/WebKit 选择自动回退 auto Chromium + 警告）、`edge-tts` 或 OpenAI 兼容 TTS
 - `@aiti-ai/tts-polyphone`（多音字）、`@aiti-ai/widget-interaction`（user-confirm 桌面卡，可选）
 
 ## 许可证

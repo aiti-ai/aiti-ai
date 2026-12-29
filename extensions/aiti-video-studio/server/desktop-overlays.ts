@@ -31,6 +31,8 @@ export interface DesktopOverlayArgs {
   sceneSteps: Array<Record<string, any>>;
   /** Project root for resolving local image-card assets. */
   projectDir?: string;
+  /** Resolved job browser (executablePath) for HTML overlay frames. */
+  browser?: { executablePath?: string };
   fontName?: string;
   onLog?: (msg: string) => void;
 }
@@ -98,7 +100,7 @@ export async function buildDesktopOverlayProgram(args: DesktopOverlayArgs): Prom
         for (const w of layout.warnings) args.onLog?.(`desktop annotate: ${w}`);
         const html = annotatePageHtml({ layout, style: ann.config.style, width: args.width, height: args.height });
         const frame = join(args.runDir, `desktop-annotate-${cues.length}.png`);
-        const ok = await renderHtmlFrame({ html, width: args.width, height: args.height, outFile: frame, waitMs: 80 });
+        const ok = await renderHtmlFrame({ html, width: args.width, height: args.height, outFile: frame, waitMs: 80, executablePath: args.browser?.executablePath });
         if (ok) {
           const en = Math.max(rowEn, rowSt + (Number(ann.config.ms) || 0) / 1000);
           const fade = Math.max(0, Number(ann.config.style.fadeInMs) || 0);
@@ -144,6 +146,7 @@ export async function buildDesktopOverlayProgram(args: DesktopOverlayArgs): Prom
           prefix: `desktop-overlay-anim-${cues.length}`,
           durationMs: span, fps: Number(cue.animationFps) || 10,
           placement: String(cue.placement || "bottom-center"),
+          executablePath: args.browser?.executablePath,
         });
         if (!frames.length) { unsupported.push(`${type}:animation failed`); continue; }
         cues.push({ st, en, frames, frameSpanMs: span, type, cue, i: cues.length });
@@ -154,6 +157,7 @@ export async function buildDesktopOverlayProgram(args: DesktopOverlayArgs): Prom
         cue, width: args.width, height: args.height, outFile: frame,
         placement: String(cue.placement || "bottom-center"),
         theme: cue.theme === "light" ? "light" : "dark",
+        executablePath: args.browser?.executablePath,
       });
       if (!ok) { unsupported.push(`${type}:render failed`); continue; }
       cues.push({ st, en, frame, type, cue, i: cues.length });

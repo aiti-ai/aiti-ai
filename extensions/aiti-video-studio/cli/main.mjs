@@ -692,7 +692,8 @@ export async function runCli(argv = process.argv.slice(2), options = {}) {
       stills,
     }, null, 2), "utf8");
     const runnerPath = join(EXT_DIR, "runner", "film-runner.mjs");
-    const res = await spawnP(process.execPath, [runnerPath, "--job", jobFile], { timeoutMs: 300000 });
+    // Generous timeout for stills rendering on slow disks/containers.
+    const res = await spawnP(process.execPath, [runnerPath, "--job", jobFile], { timeoutMs: 1_200_000 });
     const events = res.stdout.split("\n").filter((l) => l.trim().startsWith("{")).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
     const fatal = events.find((e) => e.t === "fatal");
     if (res.code !== 0 || fatal) {

@@ -9,8 +9,8 @@ import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { createRequire } from "node:module";
 import { cachedFfmpeg, ensureFfmpeg, ffmpegCacheBin } from "./ffmpeg-bootstrap.ts";
+import { probeBrowserForHealth } from "./browser-choice.ts";
 
 export function execFileP(bin: string, args: string[], timeoutMs: number, opts: { cwd?: string; maxBuffer?: number } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -98,35 +98,32 @@ export interface ProbeReport {
   ffprobe: string | null;
   edgeTts: string | null;
   chromium: string | null;
+  chromiumSource?: string | null;
+  chromiumChoice?: string | null;
+  chromiumAutoInstall?: boolean;
   chromiumError?: string;
 }
 
-/** One-shot environment health report (API /health): resolved binaries + chromium executable path.
- *  extDir = deployed extension dir; its grandparent node_modules is the shared webRoot. */
-export async function probeEnvironment(extDir?: string): Promise<ProbeReport> {
-  const [ffmpeg, ffprobe, edgeTts] = await Promise.all([
+/** One-shot environment health report (API /health): resolved binaries + effective browser. */
+export async function probeEnvironment(_extDir?: string): Promise<ProbeReport> {
+  const [ffmpeg, ffprobe, edgeTts, browser] = await Promise.all([
     resolveBin("ffmpeg", undefined, { bootstrap: false }),
     resolveBin("ffprobe", undefined, { bootstrap: false }),
     resolveBin("edge-tts", undefined, { bootstrap: false }),
+    probeBrowserForHealth(),
   ]);
-  let chromium: string | null = null;
-  const errs: string[] = [];
-  // 1) plain ESM import (works when resolution walk-up reaches the shared root)
-  try {
-    const pw = await import("playwright");
-    chromium = pw.chromium.executablePath() || null;
-    if (chromium && !existsSync(chromium)) { errs.push(`esm: missing ${chromium}`); chromium = null; }
-  } catch (e) { errs.push(`esm: ${String((e as Error).message).split("\n")[0]}`); }
-  // 2) explicit require against the shared webRoot node_modules
-  if (!chromium && extDir) {
-    try {
-      const req = createRequire(join(extDir, "..", "..", "node_modules", "probe-anchor.js"));
-      const pw = req("playwright");
-      chromium = pw.chromium.executablePath() || null;
-      if (chromium && !existsSync(chromium)) { errs.push(`req: missing ${chromium}`); chromium = null; }
-    } catch (e) { errs.push(`req: ${String((e as Error).message).split("\n")[0]}`); }
-  }
-  return { ffmpeg, ffprobe, edgeTts, chromium, ...(errs.length ? { chromiumError: errs.join(" | ") } : {}) };
+  const chromium = browser.resolved?.executablePath || null;
+  const warning = browser.resolved?.warning;
+  return {
+    ffmpeg,
+    ffprobe,
+    edgeTts,
+    chromium,
+    chromiumSource: browser.resolved?.source ?? null,
+    chromiumChoice: browser.choice,
+    chromiumAutoInstall: false,
+    ...(browser.error || warning ? { chromiumError: browser.error || warning } : {}),
+  };
 }
 
 // ── ffprobe duration (seconds, float) ────────────────────────────────────────

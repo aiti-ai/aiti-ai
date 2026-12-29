@@ -32,6 +32,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentDir, dataRoot } from "./paths.ts";
+import { BROWSER_ENV_KEYS, browserEnvForChoice, effectiveBrowserChoice, readBrowserSettings } from "./browser-env.ts";
 
 /** extman feature source (ctx.features, captured at startup; same DI approach as plan P1, with the __piWebExt fallback when absent) */
 type FeaturesLike = { get(extId: string, fid: string): boolean | string | undefined };
@@ -196,6 +197,22 @@ export function spawnCommand(extId: string): string {
 /** Reads extman spawn.argsPrefix (argument prefix list raw text, one argument per line; default "") */
 export function spawnArgsPrefix(extId: string): string {
 	return readStringFeature(extId, "spawn.argsPrefix");
+}
+
+/** Read a session's browser binding (global default when sessionId is absent);
+ *  keys with "" mean "delete from the child env". */
+export function readSessionBrowserEnv(
+	sessionId: string | undefined,
+	processEnv: Record<string, string | undefined> = process.env,
+): Record<string, string> {
+	try {
+		const dir = agentDir(processEnv);
+		const settings = readBrowserSettings(dir);
+		const effective = effectiveBrowserChoice(settings, sessionId);
+		return browserEnvForChoice(effective.choice, settings, { env: processEnv }).env;
+	} catch {
+		return {};
+	}
 }
 
 // ---------------- UI environment session snapshot (aiti-ui-env) ----------------
@@ -375,9 +392,17 @@ export function agentSpawnEnv(opts: {
 		if (sessionDisplay[key] === "") delete out[key];
 		else out[key] = sessionDisplay[key];
 	}
+	// Browser binding (global default or per-session override): bash/MCP env for
+	// external agent CLIs and the Playwright MCP servers they launch.
+	const sessionBrowser = readSessionBrowserEnv(opts.sessionId, processEnv);
+	for (const key of BROWSER_ENV_KEYS) {
+		if (!(key in sessionBrowser)) continue;
+		if (sessionBrowser[key] === "") delete out[key];
+		else out[key] = sessionBrowser[key];
+	}
 	// Explicit pre-spawn choice (new-session picker): after the snapshot and the
 	// persisted binding, so it wins for the very first process of the session.
-	for (const key of SESSION_DISPLAY_KEYS) {
+	for (const key of [...SESSION_DISPLAY_KEYS, ...BROWSER_ENV_KEYS]) {
 		const value = opts.sessionEnv?.[key];
 		if (value === undefined) continue;
 		if (value === "") delete out[key];

@@ -1,0 +1,199 @@
+/**
+ * browser-env tests — settings storage, choice tokens, env mapping and
+ * Chromium-only resolution / fallback rules.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  addCustomBrowser,
+  browserEnvForChoice,
+  detectSystemBrowsers,
+  effectiveBrowserChoice,
+  readBrowserSettings,
+  removeCustomBrowser,
+  resolveChromiumBrowser,
+  setGlobalBrowser,
+  setSessionBrowser,
+  systemBrowserCandidates,
+} from "./browser-env.ts";
+
+function tmpDir() {
+  return mkdtempSync(join(tmpdir(), "browser-env-"));
+}
+
+test("settings: default auto, global default, per-session override + priority", async () => {
+  const dir = tmpDir();
+  try {
+    const fresh = readBrowserSettings(dir);
+    assert.equal(fresh.default, "auto");
+    assert.deepEqual(fresh.sessions, {});
+    await setGlobalBrowser(dir, "msedge");
+    assert.equal(readBrowserSettings(dir).default, "msedge");
+    await setSessionBrowser(dir, "s1", "chrome");
+    let s = readBrowserSettings(dir);
+    assert.deepEqual(effectiveBrowserChoice(s, "s1"), { choice: "chrome", source: "session" });
+    assert.deepEqual(effectiveBrowserChoice(s, "other"), { choice: "msedge", source: "global" });
+    await setSessionBrowser(dir, "s1", "default");
+    s = readBrowserSettings(dir);
+    assert.equal(s.sessions.s1, undefined);
+    assert.deepEqual(effectiveBrowserChoice(s, "s1"), { choice: "msedge", source: "global" });
+    await assert.rejects(() => setGlobalBrowser(dir, "netscape"), /browser must be/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("settings: corrupt file is set aside on write; custom browser add/remove cleans references", async () => {
+  const dir = tmpDir();
+  try {
+    const file = join(dir, "pi-web-browser.json");
+    writeFileSync(file, "{broken");
+    await setGlobalBrowser(dir, "auto");
+    const names = readdirSync(dir);
+    assert.ok(names.some((n) => n.startsWith("pi-web-browser.json.corrupt-")), "corrupt backup expected");
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).default, "auto");
+
+    const exe = join(dir, "my-chrome");
+    writeFileSync(exe, "#!/bin/sh\n");
+    chmodSync(exe, 0o755);
+    const { entry } = await addCustomBrowser(dir, { label: "My Chromium", path: exe, family: "auto" });
+    assert.equal(entry.family, "chromium");
+    const choice = `custom:${entry.id}`;
+    await setGlobalBrowser(dir, choice);
+    await setSessionBrowser(dir, "s2", choice);
+    assert.equal(readBrowserSettings(dir).default, choice);
+    await removeCustomBrowser(dir, entry.id);
+    const after = readBrowserSettings(dir);
+    assert.equal(after.default, "auto", "dangling global custom ref resets to auto");
+    assert.equal(after.sessions.s2, undefined, "dangling session custom ref removed");
+    assert.equal(after.custom.length, 0);
+    await assert.rejects(() => addCustomBrowser(dir, { path: "relative/path/chrome", family: "chromium" }), /absolute/);
+    await assert.rejects(() => addCustomBrowser(dir, { path: join(dir, "missing"), family: "chromium" }), /does not exist/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("system browser detection: Edge before Chrome before Chromium across platforms", () => {
+  const win = systemBrowserCandidates({ platform: "win32", env: { "ProgramFiles(x86)": "C:\\PFX", ProgramFiles: "C:\\PF", LOCALAPPDATA: "C:\\LAD" } });
+  assert.ok(win[0].includes("Microsoft") && win[0].endsWith("msedge.exe"));
+  assert.ok(win.some((p) => p.includes("Google") && p.endsWith("chrome.exe")));
+  const mac = systemBrowserCandidates({ platform: "darwin", env: {}, home: "/Users/u" });
+  assert.ok(mac[0].includes("Microsoft Edge.app"));
+  const linux = systemBrowserCandidates({ platform: "linux", env: { PATH: "/opt/custom/bin" } });
+  assert.ok(linux.includes("/opt/custom/bin/microsoft-edge"));
+  const detected = detectSystemBrowsers({
+    platform: "linux",
+    env: { PATH: "/bin" },
+    exists: (p) => p.endsWith("/usr/bin/microsoft-edge") || p.endsWith("/usr/bin/google-chrome"),
+  });
+  assert.deepEqual(detected.map((b) => b.kind), ["msedge", "chrome"]);
+});
+
+test("browserEnvForChoice: mapping table, auto env overrides, delete semantics", () => {
+  const dir = tmpDir();
+  try {
+    const exe = join(dir, "chrome");
+    writeFileSync(exe, "");
+    const settings = {
+      version: 1,
+      default: "auto",
+      custom: [
+        { id: "c1", label: "My Chromium", path: exe, family: "chromium", addedAt: "2026-01-01T00:00:00.000Z" },
+        { id: "c2", label: "My Firefox", path: exe, family: "firefox", addedAt: "2026-01-01T00:00:00.000Z" },
+      ],
+      sessions: {},
+    };
+    const envOf = (choice, opts = {}) => browserEnvForChoice(choice, settings, { env: {}, platform: "linux", exists: () => false, ...opts }).env;
+
+    assert.deepEqual(envOf("msedge"), {
+      AITI_BROWSER: "msedge", AITI_BROWSER_EXECUTABLE: "",
+      PLAYWRIGHT_MCP_BROWSER: "msedge", PLAYWRIGHT_MCP_EXECUTABLE_PATH: "",
+    });
+    assert.equal(envOf("chrome").PLAYWRIGHT_MCP_BROWSER, "chrome");
+    assert.equal(envOf("chromium").AITI_BROWSER, "chromium");
+    assert.equal(envOf("chromium").PLAYWRIGHT_MCP_BROWSER, "");
+    assert.equal(envOf("firefox").AITI_BROWSER, "firefox");
+    assert.equal(envOf("firefox").PLAYWRIGHT_MCP_BROWSER, "firefox");
+    assert.deepEqual(envOf("custom:c1"), {
+      AITI_BROWSER: "", AITI_BROWSER_EXECUTABLE: exe,
+      PLAYWRIGHT_MCP_BROWSER: "", PLAYWRIGHT_MCP_EXECUTABLE_PATH: exe,
+    });
+    assert.equal(envOf("custom:c2").AITI_BROWSER, "firefox");
+    assert.equal(envOf("custom:c2").PLAYWRIGHT_MCP_BROWSER, "firefox");
+    assert.equal(envOf("custom:c2").PLAYWRIGHT_MCP_EXECUTABLE_PATH, exe);
+    // default session value follows global default
+    assert.equal(envOf("default").AITI_BROWSER, "");
+
+    // auto + startup env override preserved
+    assert.deepEqual(envOf("auto", { env: { AITI_BROWSER_EXECUTABLE: "/opt/chrome" } }), {
+      AITI_BROWSER: "", AITI_BROWSER_EXECUTABLE: "/opt/chrome",
+      PLAYWRIGHT_MCP_BROWSER: "", PLAYWRIGHT_MCP_EXECUTABLE_PATH: "/opt/chrome",
+    });
+    // auto + system Edge detected -> MCP channel msedge
+    const autoEdge = browserEnvForChoice("auto", settings, {
+      env: {}, platform: "linux",
+      exists: (p) => p.endsWith("/usr/bin/microsoft-edge"),
+    });
+    assert.equal(autoEdge.env.PLAYWRIGHT_MCP_BROWSER, "msedge");
+    assert.equal(autoEdge.env.AITI_BROWSER_EXECUTABLE, "");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("resolveChromiumBrowser: auto/system, bundled fallback, Firefox fallback + missing guidance", () => {
+  const dir = tmpDir();
+  try {
+    const bundled = join(dir, "pw-chrome");
+    writeFileSync(bundled, "");
+    const sys = (p) => p.endsWith("/usr/bin/microsoft-edge");
+    const auto = resolveChromiumBrowser({
+      choice: "auto", settings: { version: 1, default: "auto", custom: [], sessions: [] },
+      env: { PATH: "/bin" }, platform: "linux", exists: sys, bundledChromiumPath: bundled,
+    });
+    assert.equal(auto.executablePath, "/usr/bin/microsoft-edge");
+    assert.equal(auto.source, "msedge");
+
+    const ff = resolveChromiumBrowser({
+      choice: "firefox", settings: { version: 1, default: "auto", custom: [], sessions: {} },
+      env: { PATH: "/bin" }, platform: "linux", exists: sys, bundledChromiumPath: bundled,
+    });
+    assert.equal(ff.executablePath, "/usr/bin/microsoft-edge");
+    assert.match(ff.warning || "", /Firefox is not supported/);
+
+    const missingChrome = resolveChromiumBrowser({
+      choice: "chrome", settings: { version: 1, default: "auto", custom: [], sessions: {} },
+      env: { PATH: "/bin" }, platform: "linux", exists: sys, bundledChromiumPath: bundled,
+    });
+    assert.equal(missingChrome.executablePath, "/usr/bin/microsoft-edge");
+    assert.match(missingChrome.warning || "", /chrome browser is not installed/);
+
+    const bundledOnly = resolveChromiumBrowser({
+      choice: "chromium", settings: { version: 1, default: "auto", custom: [], sessions: {} },
+      env: { PATH: "/bin" }, platform: "linux", exists: (p) => p === bundled, bundledChromiumPath: bundled,
+    });
+    assert.equal(bundledOnly.executablePath, bundled);
+    assert.equal(bundledOnly.source, "playwright");
+
+    const noCustom = resolveChromiumBrowser({
+      choice: "custom:gone", settings: { version: 1, default: "auto", custom: [], sessions: {} },
+      env: { PATH: "/bin" }, platform: "linux", exists: (p) => p === bundled, bundledChromiumPath: bundled,
+    });
+    assert.equal(noCustom.executablePath, bundled);
+    assert.match(noCustom.warning || "", /no longer exists/);
+
+    assert.throws(
+      () => resolveChromiumBrowser({
+        choice: "auto", settings: { version: 1, default: "auto", custom: [], sessions: {} },
+        env: { PATH: "/bin" }, platform: "linux", exists: () => false, bundledChromiumPath: null,
+      }),
+      /Open the session environment picker/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

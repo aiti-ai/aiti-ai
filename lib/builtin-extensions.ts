@@ -19,6 +19,7 @@ import { loadPiSdkInternals, type PiSdkInternals, type PiSdkInternalsResult } fr
 import { mayReadProjectConfigNow } from "./project-trust.ts";
 import { PROJECT_SETTINGS_MAX_BYTES, readRegularFileText } from "./regular-file.ts";
 import { errorMessage } from "./errors.ts";
+import { sessionBrowserEnvironment } from "./session-browser.ts";
 
 // The built-in extensions the pi CLI prepends from a module the SDK does not
 // export (ADR 0006, "Loading"). Normal sessions load them under the CLI's
@@ -404,6 +405,7 @@ function createMcpBuiltins(
     mcpHost?: Pick<McpHostOptions, "idleMs" | "promptWaitMs">;
     commandEnvironment?: () => Record<string, string>;
     displayEnvironment?: () => Record<string, string>;
+    browserEnvironment?: () => Record<string, string>;
     gate?: (name: BuiltinExtensionName, factory: ExtensionFactory) => ExtensionFactory;
   },
 ): PiWebBuiltinExtensions {
@@ -429,6 +431,7 @@ function createMcpBuiltins(
                 : options.displayEnvironment
                   ? { displayEnvironment: options.displayEnvironment }
                   : {}),
+              ...(options.browserEnvironment ? { browserEnvironment: options.browserEnvironment } : {}),
             })),
             // The host already waited, and Stop ends its wait. The extension's own wait for
             // servers with `direct` tools, at a session's first prompt, ignores Stop.
@@ -491,6 +494,7 @@ export async function createSubagentMcpExtensions(options: {
   return createMcpBuiltins(await loadMcpRuntime(), {
     agentDir: options.agentDir,
     codemodeAvailable: () => options.codemode,
+    browserEnvironment: () => sessionBrowserEnvironment(options.agentDir),
     ...(options.mcpHost ? { mcpHost: options.mcpHost } : {}),
     gate: (name, factory) => async (pi) => {
       const switches = await readBuiltinExtensionSwitches({

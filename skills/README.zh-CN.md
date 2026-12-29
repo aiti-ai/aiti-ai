@@ -45,6 +45,8 @@ smoke）、`references/design-guide.md` 与 `references/conversion-whitelist.md`
 
 **依赖**：Node.js；在 skill 目录里 `npm install`（或直接用 npm 包）；一个 Chromium 浏览器（通过 Playwright 1.63.0 ——
 与 Video Studio 共用同一份 Playwright 包和 `~/.cache/ms-playwright` 浏览器缓存，无需另装浏览器）。
+解析顺序：`AITI_BROWSER` 选择 token / `AITI_BROWSER_EXECUTABLE` 路径 → 系统 Microsoft Edge → Google Chrome/Chromium → Playwright 自带 Chromium。pi-web 中在「会话环境 → 浏览器」里选择或主动下载（`aiti-ui-env` 弹窗，用户触发，
+官方 CDN / npmmirror 自适应源）；缺失时给出指引，不静默下载。Firefox 不支持 ppt-deck（自动回退 Chromium + 提示）。
 
 **示例**：[`demo/slides.html`](./ppt-deck/demo/README.md) →
 [`demo/screenshots/01-title.png`](./ppt-deck/demo/screenshots/01-title.png)。

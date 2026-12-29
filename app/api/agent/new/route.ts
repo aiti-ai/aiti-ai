@@ -9,6 +9,8 @@ import { startRpcSession } from "@/lib/rpc-manager";
 import { createSessionHandle, getProvider } from "@/lib/session";
 import { setSessionDisplay } from "@/lib/session-display";
 import { resolveSessionDisplaySelection, type SessionDisplaySelection } from "@/lib/session-display-request";
+import { setSessionBrowserValue } from "@/lib/session-browser";
+import { resolveSessionBrowserSelection, type SessionBrowserSelection } from "@/lib/session-browser-request";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 import { isThinkingLevel } from "@/lib/thinking-levels";
 import { errorMessage, httpErrorStatus, refusal } from "@/lib/errors";
@@ -37,11 +39,13 @@ export async function POST(req: Request) {
       profile?: string;
       /** Per-session display for the session this request creates: "default" | "sys" | N. */
       sessionDisplay?: unknown;
+      /** Per-session browser for the session this request creates: "default" | token. */
+      sessionBrowser?: unknown;
       /** Per-session detach preference for non-local backends (undefined = provider default). */
       detach?: boolean;
       [key: string]: unknown;
     };
-    const { cwd, providerType, socketPath, profile, sessionDisplay, ...command } = body;
+    const { cwd, providerType, socketPath, profile, sessionDisplay, sessionBrowser, ...command } = body;
     commandType = typeof command.type === "string" ? command.type : undefined;
 
     if (!cwd || typeof cwd !== "string") {
@@ -70,6 +74,12 @@ export async function POST(req: Request) {
       if (!resolved.ok) return NextResponse.json(resolved.body, { status: resolved.status });
       displaySelection = resolved.selection;
     }
+    let browserSelection: SessionBrowserSelection | undefined;
+    if (sessionBrowser !== undefined) {
+      const resolved = resolveSessionBrowserSelection(sessionBrowser, getAgentDir());
+      if (!resolved.ok) return NextResponse.json(resolved.body, { status: resolved.status });
+      browserSelection = resolved.selection;
+    }
 
     // ── Non-local backend path ──────────────────────────────────────────────
     if (providerType && providerType !== "local") {
@@ -91,10 +101,15 @@ export async function POST(req: Request) {
           ...(typeof body.detach === "boolean" ? { detach: body.detach } : {}),
           // Merged after the display-mode snapshot: the explicit picker choice wins
           // for this session's very first spawn (pi-handle → agentSpawnEnv).
-          ...(displaySelection ? { sessionEnv: displaySelection.env } : {}),
+          ...(displaySelection || browserSelection
+            ? { sessionEnv: { ...(displaySelection?.env ?? {}), ...(browserSelection?.env ?? {}) } }
+            : {}),
         });
         if (displaySelection) {
           await setSessionDisplay(getAgentDir(), handle.id, displaySelection.display, displaySelection.env);
+        }
+        if (browserSelection && browserSelection.browser !== "default") {
+          await setSessionBrowserValue(getAgentDir(), handle.id, browserSelection.browser);
         }
         // ensure_session only provisions; prompt flows through /api/agent/[id]
         // (handle adapter) exactly like local sessions.
@@ -135,6 +150,9 @@ export async function POST(req: Request) {
     // the first command of the new session (no spawn-time copy to race).
     if (displaySelection) {
       await setSessionDisplay(getAgentDir(), realSessionId, displaySelection.display, displaySelection.env);
+    }
+    if (browserSelection && browserSelection.browser !== "default") {
+      await setSessionBrowserValue(getAgentDir(), realSessionId, browserSelection.browser);
     }
 
     // Keep the files-route allowed-roots cache (see app/api/files/[...path]/route.ts)

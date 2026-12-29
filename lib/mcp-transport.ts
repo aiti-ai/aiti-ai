@@ -27,6 +27,8 @@ export interface PiWebMcpTransportOptions {
    *  `displayEnvironment` is the legacy alias, still accepted. */
   commandEnvironment?: () => Record<string, string>;
   displayEnvironment?: () => Record<string, string>;
+  /** Browser env without a session override (subagent MCP hosts / paths with no commandEnvironment). */
+  browserEnvironment?: () => Record<string, string>;
   platform?: NodeJS.Platform;
 }
 
@@ -97,13 +99,16 @@ export function createPiWebMcpTransportFactory(
     if (unexpected !== undefined) {
       throw new Error(`MCP server "${entry.name}": the SDK set environment variable ${unexpected}, which its config does not declare`);
     }
+    let sessionEnv = applyDisplayEnvironment(
+      options.baseEnvironment ?? process.env,
+      (options.commandEnvironment ?? options.displayEnvironment)?.(),
+    );
+    if (options.browserEnvironment) {
+      sessionEnv = applyDisplayEnvironment(sessionEnv, options.browserEnvironment());
+    }
     return new internals.StdioTransport({
       ...stdioOptions,
-      env: serverEnvironment(
-        applyDisplayEnvironment(options.baseEnvironment ?? process.env, (options.commandEnvironment ?? options.displayEnvironment)?.()),
-        configured,
-        platform,
-      ),
+      env: serverEnvironment(sessionEnv, configured, platform),
       inheritEnv: false,
     });
   };
