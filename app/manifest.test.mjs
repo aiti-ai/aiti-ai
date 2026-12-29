@@ -6,6 +6,17 @@ import { createJiti } from "jiti";
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
 const { GET, dynamic } = await jiti.import("./manifest.webmanifest/route.ts");
 
+test("manifest declares PWA file handlers for the html/json candidates", async () => {
+  const manifest = await GET().json();
+  assert.ok(Array.isArray(manifest.file_handlers));
+  const handler = manifest.file_handlers[0];
+  assert.equal(handler.action.endsWith("/"), true);
+  assert.deepEqual(handler.accept["text/html"], [".html"]);
+  assert.deepEqual(handler.accept["application/json"], [".json"]);
+  assert.equal(handler.launch_type, "single-client");
+  assert.ok(handler.icons.length >= 1);
+});
+
 test("manifest route reads the app name at runtime without changing other metadata", async () => {
   const original = process.env.PI_WEB_APP_NAME;
   const getManifest = async () => {

@@ -218,6 +218,7 @@ import { isToolPreset, type ToolPreset } from "@/lib/tool-presets";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
 import { DESKTOP_OPEN_FILE_EVENT, DESKTOP_OPEN_FILE_PENDING_KEY, parseDesktopOpenFileDetail } from "@/lib/desktop-open-file";
+import { handlePwaLaunchFiles, installPwaLaunchQueue, type PwaOpenNotice } from "@/lib/pwa-open-file";
 import { buildAtMentionsText, buildAtMentionText, buildFileLineMentionText } from "@/lib/file-fuzzy";
 import {
   claimExtensionAttentionNotification,
@@ -3225,6 +3226,63 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       if (raw) handle(JSON.parse(raw));
     } catch { /* ignore malformed pending entries / storage failures */ }
     return () => window.removeEventListener(DESKTOP_OPEN_FILE_EVENT, onOpenFile);
+  }, []);
+
+  // PWA File Handling API (installed Chromium desktop app): manifest
+  // `file_handlers` can only offer .html/.json candidates, so the real filter is
+  // *.ppt.html / scene.json here. Received File objects are uploaded into the
+  // active workspace's hidden .pi-attachments inbox and opened via the server
+  // path (handleOpenFile) — a PWA receives bytes, never a local path.
+  const activeCwdRef = useRef<string | null>(activeCwd);
+  activeCwdRef.current = activeCwd;
+  const translateRef = useRef(translate);
+  translateRef.current = translate;
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const resolvePwaCwd = async (): Promise<string | null> => {
+      if (activeCwdRef.current) return activeCwdRef.current;
+      try {
+        const res = await fetch(apiUrl("/api/default-cwd"), { method: "POST" });
+        if (!res.ok) return null;
+        const data = await res.json() as { cwd?: unknown };
+        return typeof data?.cwd === "string" && data.cwd ? data.cwd : null;
+      } catch {
+        return null;
+      }
+    };
+    const notifyPwa = (notice: PwaOpenNotice) => {
+      const tr = translateRef.current;
+      if (notice.key === "pwaFile.unsupported") {
+        piWebToastService.show(tr("pwaFile.unsupported", { name: notice.params.name }), { tone: "error" });
+      } else if (notice.key === "pwaFile.noWorkspace") {
+        piWebToastService.show(tr("pwaFile.noWorkspace"), { tone: "error" });
+      } else if (notice.key === "pwaFile.uploadFailed") {
+        piWebToastService.show(tr("pwaFile.uploadFailed", { name: notice.params.name, error: notice.params.error }), { tone: "error" });
+      } else {
+        piWebToastService.show(tr("pwaFile.sceneNote"), { tone: "info" });
+      }
+    };
+    installPwaLaunchQueue((files) => handlePwaLaunchFiles(files, {
+      getCwd: resolvePwaCwd,
+      uploadFile: async (file, directory, uploadPath) => {
+        try {
+          const form = new FormData();
+          form.append("directory", directory);
+          form.append("files", file, file.name);
+          form.append("paths", uploadPath);
+          const res = await fetch(apiUrl("/api/files/upload?conflict=overwrite&ensure=1"), { method: "POST", body: form });
+          if (!res.ok) {
+            const body = await res.json().catch(() => null) as { error?: unknown } | null;
+            return { ok: false, error: typeof body?.error === "string" ? body.error : `HTTP ${res.status}` };
+          }
+          return { ok: true };
+        } catch (error) {
+          return { ok: false, error: String((error as Error)?.message || error) };
+        }
+      },
+      openServerFile: (serverPath, fileName) => handleOpenFileRef.current(serverPath, fileName),
+      notify: notifyPwa,
+    }));
   }, []);
 
   // The explorer moved, renamed or deleted an entry: open tabs of it (or of
