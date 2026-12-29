@@ -20,10 +20,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
-import { browserEnvForChoice, detectSystemBrowsers, effectiveBrowserChoice, readBrowserSettings } from "@aiti-ai/ext-shared/browser-env";
 import { indexDeckFile, readDeckRange, readDeckRegion, resolveSlideVars, patchDeckNarration, patchDeckSlide, withDeckMarker, withDeckHeader, hasDeckMarker, slideHtmlHash, collectSlideVarsCss } from "./deck-index.ts";
 import { BLANK_SLIDE_HTML, insertDeckSlide, deleteDeckSlide, setDeckSlideHidden, readSlideRaw, narrationAfterInsert, narrationAfterDelete } from "./deck-pages.ts";
-import { recordRevision, findBaseHtml, hasRevisionWithHash, listHistory, getRevision } from "./edit-history.ts";
+import { recordRevision, findBaseHtml, hasRevisionWithHash, listHistory, getRevision, shiftHistoryForPageOp } from "./edit-history.ts";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -70,25 +69,6 @@ function playwrightCacheDir(): string {
   return path.join(os.homedir(), ".cache", "ms-playwright");
 }
 
-/** True when a Chromium can be driven right now: system Edge/Chrome/Chromium, a custom
- *  chromium-family entry, or an installed Playwright cache. */
-async function chromiumReady(skill: SkillLocation | null): Promise<boolean> {
-  try {
-    if (detectSystemBrowsers().length > 0) return true;
-    const settings = readBrowserSettings(agentDir());
-    if (settings.custom.some((c) => c.family === "chromium" && existsSync(c.path))) return true;
-  } catch { /* fall through to cache check */ }
-  if (existsSync(playwrightCacheDir())) return true;
-  try {
-    if (skill) {
-      const mod = await import(pathToFileURL(path.join(skill.dir, "scripts", "browser.mjs")).href) as { resolveSystemBrowser?: () => { path?: string } | null };
-      const sys = typeof mod.resolveSystemBrowser === "function" ? mod.resolveSystemBrowser() : null;
-      if (sys?.path && existsSync(sys.path)) return true;
-    }
-  } catch { /* older ppt-deck without browser.mjs */ }
-  return false;
-}
-
 function depVersion(dir: string, name: string): string | null {
   try {
     const pkg = JSON.parse(readFileSync(path.join(dir, "node_modules", name, "package.json"), "utf8")) as { version?: string };
@@ -106,29 +86,10 @@ function depVersion(dir: string, name: string): string | null {
 
 type ExportRun = { code: number | null; stdout: string; stderr: string };
 
-/** Environment for ppt-deck child scripts: the global browser choice mapped to env
- *  tokens (keys with "" delete inherited values). */
-function pptBrowserProcessEnv(): NodeJS.ProcessEnv {
-  try {
-    const settings = readBrowserSettings(agentDir());
-    const effective = effectiveBrowserChoice(settings, null);
-    const record = browserEnvForChoice(effective.choice, settings, { env: process.env }).env;
-    const env: NodeJS.ProcessEnv = { ...process.env };
-    for (const [key, value] of Object.entries(record)) {
-      if (value === "") delete env[key];
-      else env[key] = value;
-    }
-    return env;
-  } catch {
-    return process.env;
-  }
-}
-
-function runScript(skillDir: string, script: string, args: string[], timeoutMs = 900_000): Promise<ExportRun> {
+function runScript(skillDir: string, script: string, args: string[], timeoutMs = 240_000): Promise<ExportRun> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [path.join(skillDir, "scripts", script), ...args], {
       cwd: skillDir,
-      env: pptBrowserProcessEnv(),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -1179,6 +1140,7 @@ export default {
         if (op === "delete") {
           if (m.slideCount <= 1) return json({ ok: false, error: "at least one slide must remain" }, 400);
           deleteDeckSlide(file, m, idx);
+          shiftHistoryForPageOp(ctx, file, "delete", idx);
           let m2 = await indexDeckFile(file, idxDir);
           if (m.narration && Array.isArray(m.narration.slides)) {
             const nextNarration = narrationAfterDelete(m.narration, idx);
@@ -1195,6 +1157,7 @@ export default {
         // new / duplicate: insert after `idx`
         const slideHtml = op === "duplicate" ? readSlideRaw(file, m, idx) : BLANK_SLIDE_HTML;
         insertDeckSlide(file, m, idx, slideHtml);
+        shiftHistoryForPageOp(ctx, file, "insert", idx);
         let m2 = await indexDeckFile(file, idxDir);
         if (m.narration && Array.isArray(m.narration.slides)) {
           const nextNarration = narrationAfterInsert(m.narration, idx, op === "duplicate");
@@ -1603,7 +1566,7 @@ export default {
         const outPath = outDirPick.dir ? path.join(outDirPick.dir, stem + ".pdf") : deckPath.replace(/\.ppt\.html$/i, ".pdf");
         let run: ExportRun;
         try {
-          run = await runScript(skill.dir, "export-pdf.mjs", [deckPath, "-o", outPath, "--mode", mode, "--json"], 900_000);
+          run = await runScript(skill.dir, "export-pdf.mjs", [deckPath, "-o", outPath, "--mode", mode, "--json"], 300_000);
         } catch (e) {
           return json({ ok: false, error: "failed to start PDF export: " + ((e as Error)?.message || e) }, 500);
         }
@@ -1740,7 +1703,7 @@ export default {
           } else if (target === "edgeone") runArgs.push("--deploy");
         }
         try {
-          const run = await runScript(skill.dir, "publish.mjs", runArgs, 900_000);
+          const run = await runScript(skill.dir, "publish.mjs", runArgs, 300_000);
           if (run.code !== 0) return json({ ok: false, error: (run.stderr || run.stdout).slice(-4000) }, 500);
           if (runDeck !== deckPath) {
             try {
@@ -1832,15 +1795,12 @@ export default {
           }
         } catch { /* not running / not installed / older extension without cli-info */ }
         const skill = resolveSkillDir();
-        // Chromium is ready only when a system/custom/Playwright browser is actually installed;
-        // downloads are user-triggered from the session environment browser dialog.
-        const chrome = await chromiumReady(skill);
         return json({
           ok: true,
           toolkit: !!skill,
           tts: !!ctx.services?.get?.("aiti-ai-speek.tts"),
           asr: !!ctx.services?.get?.("aiti-ai-input.asr"),
-          chrome,
+          chrome: which("google-chrome") || which("chromium") || existsSync(playwrightCacheDir()),
           ffmpeg: which("ffmpeg"),
           videoStudio,
           edgeone: which("edgeone"),
@@ -1862,7 +1822,7 @@ export default {
           if (!existsSync(deckPath)) { results.push({ path: deckPath, ok: false, error: "not found" }); continue; }
           const stem = path.basename(deckPath).replace(/\.ppt\.html$/i, "");
           const outPath = outDirPick.dir ? path.join(outDirPick.dir, stem + ".pptx") : deckPath.replace(/\.ppt\.html$/i, ".pptx");
-          const run = await runScript(skill.dir, "export.mjs", [deckPath, "-o", outPath, "--json"], 900_000);
+          const run = await runScript(skill.dir, "export.mjs", [deckPath, "-o", outPath, "--json"], 240_000);
           results.push({ path: deckPath, ok: run.code === 0, output: outPath, summary: parseSummary(run.stdout), error: run.code === 0 ? undefined : (run.stderr || run.stdout).slice(-800) });
         }
         return json({ ok: results.every((r) => r.ok), results });

@@ -267,6 +267,44 @@ test("publish skips hidden slides and keeps narration aligned", async () => {
   assert.match(html, /第三页/);
 });
 
+test("page insert/delete shift stored history folders to stay aligned with slide indices", async () => {
+  const deck = path.join(WORK, "shift.ppt.html");
+  const mk = (t) => `<section class="slide"><h2>${t}</h2></section>`;
+  writeFileSync(deck, `<!DOCTYPE html><html><head><style>.slide{width:1920px;height:1080px}</style></head><body>\n${mk("版本A")}\n${mk("版本B")}\n${mk("版本C")}\n</body></html>`, "utf8");
+  for (const i of [0, 1, 2]) await api(["deck", "visual"], "deck/visual", "POST", { path: deck, index: i });
+  const rawB = await (await api(["deck", "slide-raw"], "deck/slide-raw", "POST", { path: deck, index: 1 })).json();
+  const b2 = rawB.html.replace("版本B", "版本B2");
+  const saved = await (await api(["deck", "slide"], "deck/slide", "POST", { path: deck, index: 1, html: b2, baseHash: rawB.hash })).json();
+  assert.equal(saved.ok, true);
+  const histOf = async (index) => (await (await api(["deck", "history"], "deck/history", "POST", { path: deck, index })).json()).entries;
+
+  // duplicate slide 0 -> new slide inserted at index 1; old index 1 (B) and 2 (C) shift to 2 and 3
+  const dup = await (await api(["deck", "page", "duplicate"], "deck/page/duplicate", "POST", { path: deck, index: 0 })).json();
+  assert.equal(dup.ok, true);
+  assert.equal(dup.index, 1);
+  assert.equal((await histOf(1)).length, 0);
+  const shiftedB = await histOf(2);
+  assert.ok(shiftedB.some((e) => e.kind === "save" && /版本B2/.test(String(e.preview || ""))));
+  assert.ok((await histOf(3)).some((e) => /版本C/.test(String(e.preview || ""))));
+  // restore B's older base revision at the shifted index works (meta.index was rewritten)
+  const baseB = shiftedB.find((e) => e.kind === "base" && /版本B/.test(String(e.preview || "")) && !/版本B2/.test(String(e.preview || "")));
+  assert.ok(baseB, "base revision of B should exist at shifted index 2");
+  const rest = await api(["deck", "history", "restore"], "deck/history/restore", "POST", { path: deck, index: 2, id: baseB.id, baseHash: saved.hash });
+  const restBody = await rest.json();
+  assert.equal(rest.status, 200);
+  assert.equal(restBody.ok, true);
+  const rawAfterRestore = await (await api(["deck", "slide-raw"], "deck/slide-raw", "POST", { path: deck, index: 2 })).json();
+  assert.match(rawAfterRestore.html, /版本B/);
+
+  // delete slide 0 -> A history dropped, B/C histories shift down again
+  const del = await (await api(["deck", "page", "delete"], "deck/page/delete", "POST", { path: deck, index: 0 })).json();
+  assert.equal(del.ok, true);
+  assert.equal((await histOf(0)).length, 0);
+  const histB1 = await histOf(1);
+  assert.ok(histB1.some((e) => e.kind === "restore" && /版本B/.test(String(e.preview || ""))));
+  assert.ok((await histOf(2)).some((e) => /版本C/.test(String(e.preview || ""))));
+});
+
 test.after(() => {
   try { rmSync(TMP, { recursive: true, force: true }); } catch { /* ignore */ }
 });

@@ -12,7 +12,7 @@
  * resolution and are pruned to the newest MAX_REVISIONS per slide.
  */
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { slideHtmlHash } from "./deck-index.ts";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
@@ -185,6 +185,50 @@ function previewOf(record: RevisionRecord): { preview?: string; size?: number } 
     return { preview: text.slice(0, 90), size: st.size };
   } catch {
     return {};
+  }
+}
+
+/** Keep history folders aligned with slide indices after insert/delete page operations. */
+export function shiftHistoryForPageOp(ctx: any, deckPath: string, op: "insert" | "delete", index: number): void {
+  const deckDir = path.join(historyRoot(ctx), deckHistoryKey(deckPath));
+  let names: string[] = [];
+  try { names = readdirSync(deckDir); } catch { return; }
+  const nums = names.filter((n) => /^\d+$/.test(n)).map(Number).sort((a, b) => a - b);
+  const rewriteIndex = (slideDir: string, nextIndex: number) => {
+    let revs: string[] = [];
+    try { revs = readdirSync(slideDir).filter((n) => !n.startsWith(".")); } catch { return; }
+    for (const rev of revs) {
+      const metaFile = path.join(slideDir, rev, "meta.json");
+      const meta = readMeta(metaFile);
+      if (!meta) continue;
+      meta.index = nextIndex;
+      try { writeFileSync(metaFile, JSON.stringify(meta, null, 2), "utf8"); } catch { /* best-effort */ }
+    }
+  };
+  if (op === "delete") {
+    // Drop the deleted slide's history folder and shift every higher index down by one.
+    try { rmSync(path.join(deckDir, String(index)), { recursive: true, force: true }); } catch { /* ignore */ }
+    for (const n of nums.filter((x) => x > index)) {
+      const from = path.join(deckDir, String(n));
+      const to = path.join(deckDir, String(n - 1));
+      try {
+        if (existsSync(to)) rmSync(to, { recursive: true, force: true });
+        if (!existsSync(from)) continue;
+        renameSync(from, to);
+        rewriteIndex(to, n - 1);
+      } catch { /* best-effort */ }
+    }
+    return;
+  }
+  // insert after `index`: every index >= index + 1 moves up by one (descending avoids collisions)
+  for (const n of nums.filter((x) => x >= index + 1).sort((a, b) => b - a)) {
+    const from = path.join(deckDir, String(n));
+    const to = path.join(deckDir, String(n + 1));
+    try {
+      if (existsSync(to)) rmSync(to, { recursive: true, force: true });
+      renameSync(from, to);
+      rewriteIndex(to, n + 1);
+    } catch { /* best-effort */ }
   }
 }
 
