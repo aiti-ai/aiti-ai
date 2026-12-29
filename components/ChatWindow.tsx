@@ -9,6 +9,7 @@ import type { SessionStatsInfo } from "@/lib/pi-types";
 import { applyTerminalModifiers, terminalExtraKeySequence, type TerminalExtraKey } from "@/lib/terminal-extra-keys";
 import { TerminalExtraKeys, useTerminalExtraKeysVisible, useTerminalModifiers } from "./TerminalExtraKeys.tsx";
 import { TerminalFrame } from "./TerminalFrame.tsx";
+import { useTerminalRows } from "@/hooks/useTerminalColumns.ts";
 import { createLongLivedUiFeed, type LongLivedUiFeed } from "@/lib/long-lived-ui-feed";
 import { createChatToolbarFeed, type ChatToolbarFeed } from "@/lib/chat-toolbar-feed";
 import { PluginUiCard, showsPluginUiCard } from "./PluginUiCard.tsx";
@@ -4530,7 +4531,11 @@ function ExtensionCustomPanel({
   // pi renders a component to its terminal's width; here the panel is the terminal, so a
   // phone gets lines it can show whole instead of 92 columns shrunk to fit.
   const [panelElement, setPanelElement] = useState<HTMLDivElement | null>(null);
+  const [rowsElement, setRowsElement] = useState<HTMLDivElement | null>(null);
   const [columns, setColumns] = useState<number | null>(null);
+  // Fullscreen panels fill the chat area, so the extension also draws as many rows
+  // as the page has room for (reported through extension_ui_resize).
+  const rows = useTerminalRows(fullscreen ? rowsElement : null);
   useLayoutEffect(() => {
     if (!panelElement || card || collapsed) return;
     const measure = document.createElement("canvas").getContext("2d");
@@ -4557,9 +4562,12 @@ function ExtensionCustomPanel({
     // A card draws the request instead of its TUI lines, so there is no panel width to report.
     if (columns === null || card) return;
     // A window dragged narrower reports once it settles, not on every column it passes.
-    const timer = setTimeout(() => onResize(requestId, columns), 120);
+    const timer = setTimeout(
+      () => onResize(requestId, columns, fullscreen && rows !== null ? rows : undefined),
+      120,
+    );
     return () => clearTimeout(timer);
-  }, [columns, card, onResize, requestId]);
+  }, [columns, rows, fullscreen, card, onResize, requestId]);
 
   useEffect(() => {
     if (collapsed || card) return;
@@ -4736,7 +4744,12 @@ function ExtensionCustomPanel({
             />
           </div>
         ) : (
-          <TerminalFrame lines={frameLines} onData={sendTyped} focusRef={termFocusRef} />
+          <div
+            ref={setRowsElement}
+            style={{ minHeight: 0, display: "flex", ...(fullscreen ? { flex: "1 1 0", fontSize: 13, lineHeight: 1.2 } : null) }}
+          >
+            <TerminalFrame lines={frameLines} onData={sendTyped} focusRef={termFocusRef} fill={fullscreen} />
+          </div>
         )}
         {!card && showExtraKeys && <TerminalExtraKeys modifiers={modifiers} onKey={sendExtraKey} onToggleModifier={toggleModifier} />}
       </div>

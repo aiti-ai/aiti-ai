@@ -197,6 +197,7 @@ export function TerminalFrame({
   focusRef,
   minFontSize = MIN_FONT_PX,
   maxFontSize = MAX_FONT_PX,
+  fill = false,
 }: {
   /** The extension's frame, with pi's own cursor markers already dropped. */
   lines: readonly string[];
@@ -209,6 +210,8 @@ export function TerminalFrame({
   minFontSize?: number;
   /** Largest font the frame may grow to (defaults to the frame's own 13px). */
   maxFontSize?: number;
+  /** Fill the panel's remaining height (a fullscreen custom UI) instead of sizing to its lines. */
+  fill?: boolean;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   /** Measure what xterm laid out on the next frame (after it applied font/frame changes). */
@@ -390,9 +393,8 @@ export function TerminalFrame({
       className="extension-terminal-frame"
       style={{
         width: "100%",
-        height: box.height || undefined,
+        ...(fill ? { flex: "1 1 0", height: "auto", maxHeight: "none" } : { height: box.height || undefined, maxHeight: "min(760px, 100%)" }),
         maxWidth: "100%",
-        maxHeight: "min(760px, 100%)",
         minWidth: 0,
         minHeight: 0,
         padding: "10px 12px",
