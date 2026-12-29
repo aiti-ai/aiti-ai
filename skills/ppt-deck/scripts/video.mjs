@@ -28,6 +28,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "./lib.mjs";
+import { JSDOM } from "jsdom";
 import { readNarration, autoNarration, normalizeNarration, pauseMs, stripPauses } from "./narration.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -93,14 +94,24 @@ function probeAudioMs(file) {
 
 // 1) slide PNGs
 const shotDir = mkdtempSync(path.join(os.tmpdir(), "ppt-video-"));
-const shots = await run(process.execPath, [path.join(ROOT, "scripts", "preview.mjs"), deckAbs, "--out", shotDir], { cwd: ROOT });
+const shots = await run(process.execPath, [path.join(ROOT, "scripts", "preview.mjs"), deckAbs, "--out", shotDir, "--skip-hidden"], { cwd: ROOT });
 if (shots.code !== 0) {
   console.error("slide rendering failed:\n" + (shots.stderr || shots.stdout));
   process.exit(1);
 }
 const shotFiles = readdirSync(shotDir).filter((f) => f.endsWith(".png")).sort((a, b) => Number(a.match(/(\d+)\.png$/)?.[1] || 0) - Number(b.match(/(\d+)\.png$/)?.[1] || 0));
 if (!shotFiles.length) {
-  console.error("no slide images rendered");
+  console.error("no visible slide images rendered (all slides may be hidden)");
+  process.exit(1);
+}
+// Hidden slides are skipped; align narration entries with the visible shots.
+const raw = readFileSync(deckAbs, "utf8");
+const dom = new JSDOM(raw);
+const allSlideEls = [...dom.window.document.querySelectorAll(".slide")];
+const visibleIdx = allSlideEls.map((el, i) => (el.getAttribute("data-pptx-hidden") === "1" ? -1 : i)).filter((i) => i >= 0);
+const hiddenSkipped = allSlideEls.length - visibleIdx.length;
+if (visibleIdx.length !== shotFiles.length) {
+  console.error(`slide render count mismatch: ${shotFiles.length} images for ${visibleIdx.length} visible slides`);
   process.exit(1);
 }
 
@@ -130,16 +141,23 @@ const assetsDir = path.join(projectDir, "assets");
 
 // slide images + optional recorded narration audio
 shotFiles.forEach((f, i) => copyFileSync(path.join(shotDir, f), path.join(assetsDir, `slide-${i + 1}.png`)));
-const raw = readFileSync(deckAbs, "utf8");
-let narration = readNarration(raw);
-const hasSpeech = !!(narration && Array.isArray(narration.slides) && narration.slides.some((s) => s && (String(s.text || "").trim() || s.audio)));
+const rawNarration = readNarration(raw);
+const origNarrationSlides = rawNarration && Array.isArray(rawNarration.slides) ? rawNarration.slides : [];
+// Hidden slides are skipped: reuse the narration entries of the visible slides only.
+let narration = { ...(rawNarration || {}), slides: visibleIdx.map((orig) => origNarrationSlides[orig] || {}) };
+const hasSpeech = narration.slides.some((s) => s && (String(s.text || "").trim() || s.audio));
 if (!hasSpeech) {
   // No narration block (or only silent timing data): draft one from each slide's
   // visible text so the video still gets TTS voice + burned subtitles.
   const auto = autoNarration(raw);
-  const prevSlides = narration && Array.isArray(narration.slides) ? narration.slides : [];
-  const merged = (auto.slides || []).map((a, i) => ({ ...(prevSlides[i] || {}), text: a.text }));
+  const autoSlides = Array.isArray(auto.slides) ? auto.slides : [];
+  const merged = visibleIdx.map((orig) => ({
+    ...(origNarrationSlides[orig] || {}),
+    text: autoSlides[orig]?.text ?? autoSlides[visibleIdx.indexOf(orig)]?.text ?? "",
+  }));
   narration = normalizeNarration({ ...(narration || {}), slides: merged }, merged.length);
+} else {
+  narration = normalizeNarration(narration, narration.slides.length);
 }
 const audioFiles = new Map();
 for (let i = 0; i < narration.slides.length; i++) {
@@ -203,10 +221,10 @@ if (rec.code !== 0 || !videoPath || !existsSync(videoPath)) {
   process.exit(1);
 }
 copyFileSync(videoPath, out);
-const summary = { ok: true, deck: deckAbs, project: projectKey, projectDir, video: out, source: videoPath, slides: shotFiles.length, narrationSlides: narration.slides.length, mapping: mapping.map((s, i) => ({ slide: i + 1, mode: s.mode, durationMs: s.durationMs || null, subtitle: !!s.subtitle })) };
+const summary = { ok: true, deck: deckAbs, project: projectKey, projectDir, video: out, source: videoPath, slides: shotFiles.length, hiddenSkipped, narrationSlides: narration.slides.length, mapping: mapping.map((s, i) => ({ slide: i + 1, mode: s.mode, durationMs: s.durationMs || null, subtitle: !!s.subtitle })) };
 if (args.json) console.log(JSON.stringify(summary));
 else {
   console.log(`video exported: ${out}`);
   console.log(`  project ${projectKey} (${projectDir})`);
-  console.log(`  ${shotFiles.length} slide(s), narration ${narration.slides.length} page(s)`);
+  console.log(`  ${shotFiles.length} slide(s)${hiddenSkipped ? ` (${hiddenSkipped} hidden skipped)` : ""}, narration ${narration.slides.length} page(s)`);
 }

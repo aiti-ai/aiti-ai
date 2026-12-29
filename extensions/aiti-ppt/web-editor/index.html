@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>aiti-ppt · 网页编辑</title>
+<link rel="stylesheet" href="./vendor/grapes.min.css">
+<link rel="stylesheet" href="./editor.css">
+<script src="./vendor/grapes.min.js"></script>
+<script src="./vendor/zh-locale.js"></script>
+</head>
+<body>
+<div id="we-app">
+  <div class="we-toolbar">
+    <div class="we-tgroup">
+      <button id="we-undo" class="we-tbtn" title="撤销">↶ 撤销</button>
+      <button id="we-redo" class="we-tbtn" title="重做">↷ 重做</button>
+    </div>
+    <div class="we-tsep"></div>
+    <div class="we-tgroup">
+      <button id="we-zoom-out" class="we-tbtn" title="缩小">−</button>
+      <span id="we-zoom-label" class="we-zoom">100%</span>
+      <button id="we-zoom-in" class="we-tbtn" title="放大">＋</button>
+      <button id="we-fit" class="we-tbtn" title="适应窗口">适应</button>
+      <button id="we-100" class="we-tbtn" title="100%">100%</button>
+    </div>
+    <div class="we-tsep"></div>
+    <div class="we-tgroup we-tableops" id="we-tableops" style="display:none">
+      <span class="we-tlabel">表格</span>
+      <button id="we-taddrow" class="we-tbtn" title="在末尾添加一行">＋行</button>
+      <button id="we-taddcol" class="we-tbtn" title="在末尾添加一列">＋列</button>
+      <button id="we-tdelrow" class="we-tbtn" title="删除最后一行">−行</button>
+      <button id="we-tdelcol" class="we-tbtn" title="删除最后一列">−列</button>
+    </div>
+    <button id="we-imgpick" class="we-tbtn" title="更换图片：本地上传转内嵌 data URL（过大自动压缩）或可在右侧属性面板直接改 src(URL)" style="display:none">更换图片…</button>
+    <input id="we-imgfile" type="file" accept="image/*" style="display:none" />
+    <div class="we-tip">双击文字就地编辑 · 选中元素后拖动或改样式 · 从左侧「元素」添加内容</div>
+  </div>
+  <div class="we-body">
+    <aside class="we-left">
+      <div class="we-side-tabs we-left-tabs">
+        <button class="we-sidetab on" data-left="blocks">元素</button>
+        <button class="we-sidetab" data-left="layers">图层</button>
+      </div>
+      <div id="we-blocks" class="we-blocks"></div>
+      <div id="we-layers" class="we-layers" style="display:none"></div>
+    </aside>
+    <main class="we-canvas-wrap">
+      <div id="gjs"></div>
+      <div id="we-loading" class="we-loading">加载中…</div>
+    </main>
+    <aside class="we-right">
+      <div class="we-side-tabs">
+        <button class="we-sidetab on" data-side="styles">样式</button>
+        <button class="we-sidetab" data-side="traits">属性</button>
+      </div>
+      <div class="we-sidepanel">
+        <div id="we-side-styles" class="we-side-inner">
+          <div id="we-selectors" class="we-selectors"></div>
+          <div id="we-styles"></div>
+        </div>
+        <div id="we-side-traits" class="we-side-inner" style="display:none">
+          <div id="we-traits"></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+<script src="./editor.js"></script>
+</body>
+</html>

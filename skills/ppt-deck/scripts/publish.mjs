@@ -111,24 +111,33 @@ if (!playerSpec) {
 const raw = readFileSync(deckAbs, "utf8");
 const narration = readNarration(raw) || { version: 1, slides: [] };
 const includeVoice = !args["no-voice"];
-const siteNarration = {
-  ...narration,
-  ...(includeVoice ? {} : { siteVoice: false }),
-  slides: (narration.slides || []).map((s) => {
-    const out = { ...s };
-    if (!includeVoice) delete out.audio;
-    return out;
-  }),
-};
 const dom = new JSDOM(raw);
 const doc = dom.window.document;
 const title = String(args.title || doc.title || doc.querySelector("h1")?.textContent || stem).trim();
 const styles = [...doc.querySelectorAll("style:not([data-aiti-player-style])")].map((s) => s.textContent || "").join("\n");
-const slides = [...doc.querySelectorAll(".slide")];
-if (!slides.length) {
+const allSlides = [...doc.querySelectorAll(".slide")];
+if (!allSlides.length) {
   console.error("no .slide elements found in " + deck);
   process.exit(1);
 }
+// Hidden slides (data-pptx-hidden="1") are skipped like in the PPTX/PDF exports.
+const visibleIdx = allSlides.map((s, i) => (s.getAttribute("data-pptx-hidden") === "1" ? -1 : i)).filter((i) => i >= 0);
+const hiddenSkipped = allSlides.length - visibleIdx.length;
+const slides = visibleIdx.map((i) => allSlides[i]);
+if (!slides.length) {
+  console.error("all .slide elements are hidden (data-pptx-hidden=\"1\"); nothing to publish");
+  process.exit(1);
+}
+const origNarrationSlides = Array.isArray(narration.slides) ? narration.slides : [];
+const siteNarration = {
+  ...narration,
+  ...(includeVoice ? {} : { siteVoice: false }),
+  slides: visibleIdx.map((orig) => {
+    const out = { ...(origNarrationSlides[orig] || {}) };
+    if (!includeVoice) delete out.audio;
+    return out;
+  }),
+};
 for (const s of slides) if (!args["keep-scripts"]) for (const sc of s.querySelectorAll("script")) sc.remove();
 const slidesHtml = slides.map((s) => s.outerHTML).join("\n");
 
@@ -141,7 +150,7 @@ for (const ref of collectRefs(slidesHtml + styles, siteNarration, deckDir)) {
   copyFileSync(src, dst);
 }
 
-const totalMs = (narration.slides || []).reduce((n, s) => n + (Number(s.durationMs) || 0), 0);
+const totalMs = (siteNarration.slides || []).reduce((n, s) => n + (Number(s.durationMs) || 0), 0);
 const hasVoice = includeVoice && (siteNarration.slides || []).some((s) => s && (s.audio || String(s.text || "").trim()));
 try {
   player = renderPlayer({
@@ -180,13 +189,13 @@ ${player.customJs ? `<script>${String(player.customJs).replace(/<\/script/gi, "<
 `;
 writeFileSync(path.join(outDir, "index.html"), page);
 writeFileSync(path.join(outDir, "manifest.json"), JSON.stringify({
-  title, source: deckAbs, slides: slides.length, narrationSlides: (narration.slides || []).length,
-  voiceIncluded: includeVoice, totalDurationMs: totalMs, generatedAt: new Date().toISOString(),
+  title, source: deckAbs, slides: slides.length, narrationSlides: (siteNarration.slides || []).length,
+  hiddenSkipped, voiceIncluded: includeVoice, totalDurationMs: totalMs, generatedAt: new Date().toISOString(),
   player: { id: player.id, engine: player.engine, theme: player.theme, accent: player.accent, ...(player.custom ? { custom: true, name: player.name || "" } : {}) },
 }, null, 2));
 
 console.log(`published bundle: ${outDir}`);
-console.log(`  index.html + ${slides.length} slide(s) + narration ${(narration.slides || []).length} page(s) · player ${player.id}`);
+console.log(`  index.html + ${slides.length} slide(s)${hiddenSkipped ? ` (${hiddenSkipped} hidden skipped)` : ""} + narration ${(siteNarration.slides || []).length} page(s) · player ${player.id}`);
 if (totalMs) console.log(`  planned duration: ${(totalMs / 1000).toFixed(1)}s`);
 
 if (target === "github-pages") {

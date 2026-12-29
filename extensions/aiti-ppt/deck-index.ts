@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 
-export interface SlideSpan { start: number; end: number; notes: string; text: string }
+export interface SlideSpan { start: number; end: number; notes: string; text: string; hidden?: boolean }
 export interface VarDef { name: string; offset: number; len: number }
 export interface VarSpan { start: number; end: number }
 
@@ -225,6 +225,7 @@ function scanDeckFile(file: string, varsFile: string): ScanResult {
   let slideDepth = -1;
   let slideTag = "";
   let slideNotes = "";
+  let slideHidden = false;
   let slideText = "";
   let slideTextCapped = false;
   const slides: SlideSpan[] = [];
@@ -257,6 +258,7 @@ function scanDeckFile(file: string, varsFile: string): ScanResult {
     slideDepth = stack.length;
     slideTag = tagName;
     slideNotes = attrs["data-pptx-notes"] || "";
+    slideHidden = attrs["data-pptx-hidden"] === "1";
     slideText = "";
     slideTextCapped = false;
   };
@@ -264,7 +266,7 @@ function scanDeckFile(file: string, varsFile: string): ScanResult {
     if (!inSlide) return;
     if (prefixEnd < 0) prefixEnd = slideStart;
     const decodedText = Buffer.from(slideText, "latin1").toString("utf8");
-    slides.push({ start: slideStart, end: endOffset, notes: slideNotes, text: collapseText(decodedText).slice(0, 600) });
+    slides.push({ start: slideStart, end: endOffset, notes: slideNotes, text: collapseText(decodedText).slice(0, 600), hidden: slideHidden });
     inSlide = false;
     slideDepth = -1;
     slideTag = "";
@@ -538,7 +540,7 @@ export function resolveSlideVars(html: string, manifest: DeckManifest, cache: Ma
         if (n <= 0) break;
         off += n;
       }
-      const val = buf.subarray(0, off).toString("latin1");
+      const val = normalizeVarCssValue(buf.subarray(0, off).toString("latin1"));
       cache.set(name, val);
       return val;
     } catch { return null; }
@@ -548,6 +550,54 @@ export function resolveSlideVars(html: string, manifest: DeckManifest, cache: Ma
   } finally {
     if (varsFd !== null) try { closeSync(varsFd); } catch { /* ignore */ }
   }
+}
+
+/** Normalize a stored image-var value into a valid CSS url(...) token. */
+function normalizeVarCssValue(raw: string): string {
+  const v = String(raw || "").trim();
+  if (!v) return "";
+  if (/^url\(/i.test(v)) return v;
+  if ((v[0] === '"' || v[0] === "'") && v.endsWith(")")) return `url(${v.slice(0, -1)})`;
+  return `url(${v})`;
+}
+
+/** Short content hash used as an optimistic-lock token for one slide's raw HTML. */
+export function slideHtmlHash(html: string): string {
+  return createHash("sha1").update(String(html ?? ""), "utf8").digest("hex").slice(0, 16);
+}
+
+/** Build the :root CSS declarations for image vars referenced by one slide's raw HTML. */
+export function collectSlideVarsCss(html: string, manifest: DeckManifest): string {
+  if (!manifest.varDefs.length || !html.includes("var(")) return "";
+  const refs = new Set<string>();
+  const re = /var\(--([A-Za-z0-9_-]+)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) refs.add(m[1]);
+  if (!refs.size) return "";
+  const defs = new Map(manifest.varDefs.map((d) => [d.name, d]));
+  const decls: string[] = [];
+  let varsFd: number | null = null;
+  try {
+    for (const name of refs) {
+      const def = defs.get(name);
+      if (!def) continue;
+      if (varsFd === null) varsFd = openSync(manifest.varsFile, "r");
+      const buf = Buffer.allocUnsafe(def.len);
+      let off = 0;
+      while (off < def.len) {
+        const n = readSync(varsFd, buf, off, def.len - off, def.offset + off);
+        if (n <= 0) break;
+        off += n;
+      }
+      const value = normalizeVarCssValue(buf.subarray(0, off).toString("latin1"));
+      if (value) decls.push(`--${name}:${value};`);
+    }
+  } catch {
+    /* missing vars sidecar: render without images */
+  } finally {
+    if (varsFd !== null) try { closeSync(varsFd); } catch { /* ignore */ }
+  }
+  return decls.length ? `:root{${decls.join("")}}` : "";
 }
 
 /** Write a narration JSON block back into the deck file (streamed; never loads the whole file). */

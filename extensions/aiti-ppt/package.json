@@ -29,15 +29,22 @@
   },
   "scripts": {
     "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
-    "prepack": "node tools/build-client.mjs",
-    "watch": "vite build --watch --config vite.config.ts"
+    "prepack": "node tools/build-client.mjs && node tools/vendor-grapesjs.mjs",
+    "watch": "vite build --watch --config vite.config.ts",
+    "vendor:grapesjs": "node tools/vendor-grapesjs.mjs"
   },
   "files": [
     "index.ts",
     "icon.svg",
     "skills",
     "dist",
-    "README.md"
+    "README.md",
+    "README.zh-CN.md",
+    "web-editor",
+    "deck-index.ts",
+    "tools/patch-slide.mjs",
+    "deck-pages.ts",
+    "edit-history.ts"
   ],
   "repository": {
     "type": "git",
@@ -62,7 +69,8 @@
     "@aiti-ai/ppt-deck": "^0.1.8"
   },
   "devDependencies": {
-    "vite": "^6.4.3"
+    "vite": "^6.4.3",
+    "grapesjs": "0.23.9"
   },
   "license": "MIT",
   "contentHash": "cea05d6ad155b71a"

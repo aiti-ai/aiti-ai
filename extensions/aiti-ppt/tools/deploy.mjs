@@ -3,9 +3,9 @@
  * aiti-ppt · deploy the extension into the pi-web dev/prod extension trees.
  *
  * Steps:
- *   0) build the JSX client bundle (client/src/*.tsx -> dist/aiti-ppt.mjs)
- *   1) copy server source (index.ts, package.json, icon.svg)
- *   2) copy the client bundle and skills/ (AI helper points)
+ *   0) build the JSX client bundle (client/src/*.tsx -> dist/aiti-ppt.mjs) + vendor GrapesJS
+ *   1) copy server source (index.ts, deck-index.ts, deck-pages.ts, edit-history.ts, package.json, icon.svg)
+ *   2) copy the client bundle, web-editor/ static page, tools/patch-slide.mjs and skills/
  *   3) commit the deployed state in the extension git repo (skipped when unchanged)
  *   4) hot-reload the running instances (never fatal)
  *
@@ -40,10 +40,18 @@ try {
   console.error("[deploy] build failed, aborting:", e.message);
   process.exit(1);
 }
+console.log("[deploy] vendoring GrapesJS assets...");
+try {
+  execSync("node tools/vendor-grapesjs.mjs", { cwd: root, stdio: "inherit" });
+} catch (e) {
+  console.error("[deploy] vendor failed, aborting:", e.message);
+  process.exit(1);
+}
 
 for (const extDir of targets) {
   mkdirSync(extDir, { recursive: true });
-  for (const f of ["package.json", "index.ts", "deck-index.ts", "icon.svg"]) {
+  for (const f of ["package.json", "index.ts", "deck-index.ts", "deck-pages.ts", "edit-history.ts", "icon.svg"]) {
+    if (!existsSync(resolve(root, f))) continue;
     copyFileSync(resolve(root, f), resolve(extDir, f));
     console.log("[deploy] source -> " + resolve(extDir, f));
   }
@@ -51,6 +59,20 @@ for (const extDir of targets) {
   mkdirSync(clientDir, { recursive: true });
   copyFileSync(resolve(root, "dist/aiti-ppt.mjs"), resolve(clientDir, "aiti-ppt.mjs"));
   console.log("[deploy] client -> " + resolve(clientDir, "aiti-ppt.mjs"));
+  const webEditorSrc = resolve(root, "web-editor");
+  if (existsSync(webEditorSrc)) {
+    const webEditorDest = resolve(extDir, "web-editor");
+    cpSync(webEditorSrc, webEditorDest, { recursive: true });
+    console.log("[deploy] web-editor -> " + webEditorDest);
+  }
+  const patchTool = resolve(root, "tools", "patch-slide.mjs");
+  if (existsSync(patchTool)) {
+    const toolsDest = resolve(extDir, "tools");
+    mkdirSync(toolsDest, { recursive: true });
+    copyFileSync(patchTool, resolve(toolsDest, "patch-slide.mjs"));
+    // patch-slide.mjs imports ../deck-index.ts, so the runtime copy needs deck-index.ts next to index.ts (copied above).
+    console.log("[deploy] tool -> " + resolve(toolsDest, "patch-slide.mjs"));
+  }
   const skillSrc = resolve(root, "skills");
   if (existsSync(skillSrc)) {
     const skillDest = resolve(extDir, "skills");

@@ -9,6 +9,9 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl, ensureMaterialized, extSvc, openFile, openFolder, sendChatMessage } from "./host-shim";
+import { WebEditorModal } from "./web-editor";
+import type { WebEditUi, WebEditConflict, WebHistUi } from "./web-editor";
+import { slideSpans, slideHiddenFlags, extractSlideForEdit, replaceSlideHtml, insertSlideHtml, duplicateSlideHtml, deleteSlideHtml, setSlideHidden, blankSlideHtml } from "./web-edit-utils";
 
 const API = "/api/extensions/aiti-ppt";
 
@@ -427,6 +430,56 @@ html.dark .ppt-pubbox { color-scheme: dark; }
   .ppt-present-top { flex-wrap: wrap; }
   .ppt-present-actions { flex-wrap: wrap; }
 }
+/* ---- web editor modal (GrapesJS host chrome) ---- */
+.ppt-framewrap { position: relative; }
+.ppt-hidden-tag { display: inline-flex; align-items: center; font-size: 10.5px; color: #6b7280; background: #eef0f3; border: 1px solid #d9dee7; border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
+.ppt-hidden-badge { position: absolute; top: 22px; right: 22px; background: rgba(15,23,42,.72); color: #fff; font-size: 11px; padding: 2px 9px; border-radius: 999px; pointer-events: none; z-index: 2; }
+.ppt-btn.danger { color: #fff; background: #dc2626; border-color: #dc2626; }
+.ppt-btn.danger:hover { background: #b91c1c; }
+.ppt-wemask { position: fixed; inset: 0; z-index: 2147483500; background: rgba(15,23,42,.45); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+.ppt-webox { position: relative; width: min(1360px, 96vw); height: min(900px, 94vh); background: var(--bg, #fff); color: var(--text, #1a1a1a); border: 1px solid var(--border, #e0e0e0); border-radius: 12px; box-shadow: 0 24px 80px rgba(0,0,0,.35); display: flex; flex-direction: column; overflow: hidden; font-size: 13px; }
+.ppt-wehead { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--border, #e0e0e0); background: var(--bg-panel, #f5f5f5); flex-shrink: 0; flex-wrap: wrap; }
+.ppt-wehead b { font-size: 14px; }
+.ppt-wegroups { display: flex; align-items: center; gap: 4px; padding-right: 8px; border-right: 1px solid var(--border, #e0e0e0); }
+.ppt-wegroups .ppt-btn { padding: 3px 8px; font-size: 12px; }
+.ppt-wecount { white-space: nowrap; }
+.ppt-weheadspace { flex: 1; min-width: 8px; }
+.ppt-westatus { font-size: 11.5px; border-radius: 999px; padding: 1px 9px; white-space: nowrap; border: 1px solid transparent; }
+.ppt-westatus.loading, .ppt-westatus.saving, .ppt-westatus.syncing, .ppt-westatus.ai { color: #b45309; background: #fff7e6; border-color: #f5d9a8; }
+.ppt-westatus.ready, .ppt-westatus.saved { color: #15803d; background: #ecfdf3; border-color: #bbf7d0; }
+.ppt-westatus.conflict, .ppt-westatus.error { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
+.ppt-weconfirm { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #fff7e6; border-bottom: 1px solid #f5d9a8; color: #92400e; font-size: 12px; flex-shrink: 0; }
+.ppt-weconflict { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #fef2f2; border-bottom: 1px solid #fecaca; color: #991b1b; font-size: 12px; flex-shrink: 0; flex-wrap: wrap; }
+.ppt-weconflict-title { font-weight: 700; }
+.ppt-weconflict-files { color: #b45309; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ppt-webody { flex: 1; min-height: 0; display: flex; background: #fff; position: relative; }
+.ppt-weframe { width: 100%; height: 100%; border: none; display: block; }
+.ppt-welock { position: absolute; inset: 0; background: rgba(255,255,255,.72); display: flex; align-items: center; justify-content: center; z-index: 5; }
+.ppt-welockbox { background: #fff; border: 1px solid var(--border, #e0e0e0); border-radius: 10px; padding: 12px 18px; font-size: 13px; box-shadow: 0 8px 32px rgba(0,0,0,.18); color: #374151; max-width: 460px; text-align: center; }
+.ppt-hismask { position: absolute; inset: 0; z-index: 12; background: rgba(15,23,42,.35); display: flex; justify-content: flex-end; }
+.ppt-hisbox { width: min(470px, 94%); height: 100%; background: var(--bg, #fff); border-left: 1px solid var(--border, #e0e0e0); display: flex; flex-direction: column; box-shadow: -12px 0 40px rgba(0,0,0,.18); min-height: 0; }
+.ppt-hishead { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border, #e0e0e0); background: var(--bg-panel, #f5f5f5); flex-shrink: 0; }
+.ppt-hishead b { font-size: 13.5px; }
+.ppt-hishead .ppt-muted { flex: 1; }
+.ppt-hismsg { padding: 7px 12px; background: #ecfdf3; border-bottom: 1px solid #bbf7d0; color: #15803d; font-size: 12px; flex-shrink: 0; }
+.ppt-hislist { flex: 1; min-height: 0; overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.ppt-hisitem { border: 1px solid var(--border, #e5e7eb); border-radius: 8px; padding: 7px 9px; display: flex; flex-direction: column; gap: 5px; background: var(--bg, #fff); }
+.ppt-hisitem.on { border-color: var(--accent, #245bce); box-shadow: 0 0 0 1px var(--accent, #245bce); }
+.ppt-hisrow { display: flex; align-items: center; gap: 6px; }
+.ppt-hiskind { font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border, #e0e0e0); background: #f8f9fb; color: #4b5563; white-space: nowrap; }
+.ppt-hiskind.conflict { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
+.ppt-hiskind.save { color: #15803d; background: #ecfdf3; border-color: #bbf7d0; }
+.ppt-hiskind.restore { color: #1d4ed8; background: #eff6ff; border-color: #bfdbfe; }
+.ppt-hiskind.base { color: #6b7280; }
+.ppt-histime { font-size: 11.5px; color: var(--text-muted, #4b5563); }
+.ppt-hishash { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; color: var(--text-dim, #9ca3af); margin-left: auto; }
+.ppt-hispreview { font-size: 12px; color: var(--text, #374151); line-height: 1.45; word-break: break-word; }
+@media (max-width: 760px) {
+  .ppt-wemask { padding: 0; }
+  .ppt-webox { width: 100vw; height: 100vh; height: 100dvh; border-radius: 0; }
+  .ppt-wehead { padding: 8px 10px; gap: 6px; }
+  .ppt-wehead .ppt-wegroups { border-right: none; padding-right: 0; }
+}
 `;
 
 const PREVIEW_CSS = `
@@ -654,7 +707,7 @@ function readNewLang(): "zh" | "en" {
 type ExportResult = { id: string; name: string; size: number; summary: { slides?: number; textRuns?: number; pictures?: number; tables?: number; mediaBytes?: number; durationMs?: number; mode?: string } | null };
 type PubVoiceSummary = { generated?: number; reused?: number; failed?: number[] };
 type PubResult = { dir: string; siteToken?: string; target: string; deployed: boolean; voice?: PubVoiceSummary | null; warnings?: string[] };
-type DeckManifestLite = { path: string; bytes: number; mtimeMs: number; slideCount: number; notes?: string[]; textBriefs?: string[]; narration?: any };
+type DeckManifestLite = { path: string; bytes: number; mtimeMs: number; slideCount: number; notes?: string[]; textBriefs?: string[]; hidden?: boolean[]; narration?: any };
 type LazyPage = { html: string; notes?: string; assets?: Array<{ hash: string }> };
 type LazyDeckState = { path: string; manifest: DeckManifestLite; prefix: string; suffix: string; shellReady?: boolean; pages: Map<number, LazyPage> };
 
@@ -952,6 +1005,26 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const htmlRef = useRef(html);
+  const deckPathRef = useRef(deckPath);
+  htmlRef.current = html;
+  deckPathRef.current = deckPath;
+  const hiddenFlagsRef = useRef<boolean[]>([]);
+  const [webEdit, setWebEdit] = useState<WebEditUi | null>(null);
+  const webEditRef = useRef<WebEditUi | null>(null);
+  const webEditOpenRef = useRef(false);
+  const webSessionRef = useRef<any>(null);
+  const webEditorIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const webEditorReadyRef = useRef(false);
+  const webExportWaitersRef = useRef<Map<string, (html: string) => void>>(new Map());
+  const webMsgHandlerRef = useRef<((ev: MessageEvent) => void) | null>(null);
+  const webSseHandlerRef = useRef<((d: any) => Promise<void>) | null>(null);
+  const [pageDelConfirm, setPageDelConfirm] = useState(false);
+  const [pageOpBusy, setPageOpBusy] = useState(false);
+  const [webHist, setWebHist] = useState<WebHistUi>({ open: false, loading: false, error: "", entries: [], confirmId: "", busy: false, msg: "" });
+  const webHistRef = useRef<WebHistUi>(webHist);
+  webHistRef.current = webHist;
+  const webOpenHistoryRef = useRef(false);
 
   const slideIndexRef = useRef(0);
   const pubVoice = exportOpts.voice;
@@ -1217,6 +1290,15 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const current = Math.min(slideIndex, Math.max(0, slideCount - 1));
   presentIndexRef.current = current;
   slideIndexRef.current = current;
+  const hiddenFlags = useMemo(() => {
+    if (lazy) {
+      const h = lazy.manifest.hidden;
+      if (Array.isArray(h) && h.length === lazy.manifest.slideCount) return h;
+      return new Array(lazy.manifest.slideCount).fill(false) as boolean[];
+    }
+    return slideHiddenFlags(html);
+  }, [lazy, lazyVer, html]);
+  hiddenFlagsRef.current = hiddenFlags;
   slideSrcRef.current = slideSrc;
   useEffect(() => { slideCountRef.current = slideCount; }, [slideCount]);
 
@@ -1499,6 +1581,17 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
 
   /** Start/stop the presentation overlay. Entering tries to go fullscreen like a PPT show. */
   const startPresent = useCallback(() => {
+    try {
+      const hid = hiddenFlagsRef.current || [];
+      const total = slideCountRef.current;
+      const cur = presentIndexRef.current;
+      if (total > 0 && hid[cur]) {
+        let t = cur + 1;
+        while (t < total && hid[t]) t++;
+        if (t >= total) { t = 0; while (t < cur && hid[t]) t++; }
+        if (t < total && !hid[t]) { presentIndexRef.current = t; setSlideIndex(t); }
+      }
+    } catch { /* ignore */ }
     suppressFsExitRef.current = false;
     pendingFsRef.current = true;
     presentingRef.current = true;
@@ -1886,6 +1979,10 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         try {
           const d = JSON.parse(ev.data);
           if (!d || !d.ok) return;
+          if (webEditOpenRef.current && webSessionRef.current && lazyRef.current && lazyRef.current.path === p) {
+            void webSseHandlerRef.current?.(d);
+            return;
+          }
           // Never clobber unsaved edits or text being typed right now.
           if (document.activeElement === taRef.current || dirtyRef.current || slideSrcRef.current?.dirty) { setStale(true); return; }
           const lz = lazyRef.current;
@@ -2813,8 +2910,15 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
 
   async function autoRun(i: number, token: number, narr: any): Promise<void> {
     if (token !== autoTokenRef.current) return;
-    if (i >= slideCount) {
-      if (presentPlayerRef.current?.config?.loop) { await autoRun(0, token, narr); return; }
+    const totalSlides = slideCountRef.current;
+    const hid = hiddenFlagsRef.current || [];
+    while (i < totalSlides && hid[i]) i++;
+    if (i >= totalSlides) {
+      if (presentPlayerRef.current?.config?.loop) {
+        let next = 0;
+        while (next < totalSlides && hid[next]) next++;
+        if (next < totalSlides && next !== i) { await autoRun(next, token, narr); return; }
+      }
       autoPlayingRef.current = false; setAutoPlay(false); setPresentSubtitle(""); return;
     }
     setSlideIndex(i);
@@ -2846,8 +2950,14 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
    *  continue auto narration from the new slide instead of letting stale audio leak. */
   function presentNavigate(target: number) {
     const max = Math.max(0, slideCountRef.current - 1);
-    const t = Math.max(0, Math.min(max, Math.round(target)));
+    let t = Math.max(0, Math.min(max, Math.round(target)));
     if (t === presentIndexRef.current) return;
+    const hid = hiddenFlagsRef.current || [];
+    if (hid[t]) {
+      const step = t > presentIndexRef.current ? 1 : -1;
+      while (t >= 0 && t <= max && hid[t]) t += step;
+      if (t < 0 || t > max) return;
+    }
     const wasAuto = autoPlayingRef.current;
     stopSpeech();
     presentIndexRef.current = t;
@@ -3074,6 +3184,816 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     }
   }
 
+
+  // ---------- web editor (GrapesJS iframe + auto-save + sync + conflict) ----------
+
+  function fmtClock(d?: Date): string {
+    const t = d || new Date();
+    const pad = (n: number) => (n < 10 ? "0" + n : "" + n);
+    return pad(t.getHours()) + ":" + pad(t.getMinutes()) + ":" + pad(t.getSeconds());
+  }
+
+  function patchWebEdit(patch: Partial<WebEditUi> | ((u: WebEditUi) => WebEditUi)) {
+    setWebEdit((prev) => {
+      if (!prev) return prev;
+      const next = typeof patch === "function" ? patch(prev) : { ...prev, ...patch };
+      webEditRef.current = next;
+      return next;
+    });
+  }
+
+  function postToEditor(msg: Record<string, unknown>): boolean {
+    const w = webEditorIframeRef.current?.contentWindow;
+    if (!w) return false;
+    try {
+      w.postMessage({ source: "aiti-ppt-webedit", ...msg }, window.location.origin);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function requestEditorExport(): Promise<string> {
+    return new Promise((resolve) => {
+      if (!webEditorReadyRef.current || !webEditorIframeRef.current?.contentWindow) { resolve(""); return; }
+      const reqId = "r" + Date.now() + Math.random().toString(36).slice(2, 7);
+      let done = false;
+      const finish = (html: string) => {
+        if (done) return;
+        done = true;
+        webExportWaitersRef.current.delete(reqId);
+        resolve(html || "");
+      };
+      webExportWaitersRef.current.set(reqId, finish);
+      if (!postToEditor({ type: "export", reqId })) finish("");
+      // one-shot safety net so UI actions never hang on a dead iframe
+      setTimeout(() => finish(""), 2000);
+    });
+  }
+
+  async function fetchVisual(index: number): Promise<any | null> {
+    const s = webSessionRef.current;
+    const lz = lazyRef.current;
+    if (!s || !lz) return null;
+    try {
+      const r = await fetch(apiUrl(API + "/deck/visual"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: lz.path, index }) });
+      const d = await r.json().catch(() => null);
+      return d && d.ok ? d : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function applyWebEditReload(v: any, label: string) {
+    const s = webSessionRef.current;
+    if (!s) return;
+    s.index = Number(v.index);
+    s.slideCount = Number(v.slideCount) || s.slideCount;
+    s.baseHash = String(v.hash || "");
+    s.baseHtml = String(v.html || "");
+    s.css = String(v.css || "");
+    s.stagedHtml = String(v.html || "");
+    s.savedHtml = String(v.html || "");
+    s.pending = false;
+    s.conflict = null;
+    s.aiMergePending = false;
+    s.locked = false;
+    s.hiddenFlags = Array.isArray(v.hidden) ? v.hidden : s.hiddenFlags;
+    s.pendingReloadLabel = label;
+    s.lastSavedMtime = Number(v.mtimeMs) || 0;
+    const lz = lazyRef.current;
+    if (lz && lz.path === s.path) {
+      const mf: any = lz.manifest;
+      if (Array.isArray(v.hidden)) mf.hidden = v.hidden;
+      if (Number.isFinite(Number(v.slideCount))) mf.slideCount = Number(v.slideCount);
+      if (Number.isFinite(Number(v.mtimeMs))) mf.mtimeMs = Number(v.mtimeMs);
+      lz.manifest = { ...mf };
+      setLazy({ ...lz, manifest: lz.manifest });
+    }
+    postToEditor({ type: "reload", payload: { html: v.html, css: v.css, varsCss: v.varsCss || "", index: v.index, slideCount: v.slideCount, hash: v.hash || "" } });
+    slideIndexRef.current = s.index;
+    setSlideIndex(s.index);
+    const prevSrc = slideSrcRef.current;
+    if (!prevSrc || !prevSrc.dirty) {
+      const next = { index: s.index, html: String(v.html || ""), dirty: false, msg: "" };
+      slideSrcRef.current = next;
+      setSlideSrc(next);
+    }
+    patchWebEdit({ index: s.index, slideCount: s.slideCount, hidden: !!(v.hidden || [])[s.index], conflict: null, locked: false, statusKind: "syncing", statusText: label });
+  }
+
+  async function loadWebEditPage(index: number, opts?: { label?: string }) {
+    const s = webSessionRef.current;
+    if (!s) return;
+    const lz = lazyRef.current;
+    if (lz) {
+      const v = await fetchVisual(index);
+      if (!v) { patchWebEdit({ statusKind: "error", statusText: "加载页面失败" }); return; }
+      s.index = Number(v.index);
+      s.slideCount = Number(v.slideCount) || s.slideCount;
+      s.baseHash = String(v.hash || "");
+      s.baseHtml = String(v.html || "");
+      s.css = String(v.css || "");
+      s.stagedHtml = String(v.html || "");
+      s.savedHtml = String(v.html || "");
+      s.pending = false;
+      s.conflict = null;
+      s.aiMergePending = false;
+      s.locked = false;
+      s.hiddenFlags = Array.isArray(v.hidden) ? v.hidden : [];
+      s.pendingReloadLabel = opts?.label || "";
+      s.lastSavedMtime = Number(v.mtimeMs) || 0;
+      const mf: any = lz.manifest;
+      if (Number.isFinite(Number(v.slideCount))) mf.slideCount = Number(v.slideCount);
+      if (Array.isArray(v.hidden)) mf.hidden = v.hidden;
+      lz.manifest = { ...mf };
+      setLazy({ ...lz, manifest: lz.manifest });
+      if (webEditorReadyRef.current) postToEditor({ type: "load", payload: { html: v.html, css: v.css, varsCss: v.varsCss || "", index: v.index, slideCount: v.slideCount, hash: v.hash || "" } });
+      slideIndexRef.current = s.index;
+      setSlideIndex(s.index);
+      const src = { index: s.index, html: String(v.html || ""), dirty: false, msg: "" };
+      slideSrcRef.current = src;
+      setSlideSrc(src);
+      patchWebEdit({ index: s.index, slideCount: s.slideCount, hidden: !!(v.hidden || [])[s.index], conflict: null, locked: false, statusKind: "loading", statusText: opts?.label || "加载中…" });
+      return;
+    }
+    const ex = extractSlideForEdit(htmlRef.current, index);
+    if (!ex) { patchWebEdit({ statusKind: "error", statusText: "没有可编辑的 .slide 页面" }); return; }
+    s.index = index;
+    s.slideCount = ex.slideCount;
+    s.baseHash = "";
+    s.baseHtml = ex.html;
+    s.css = ex.css;
+    s.stagedHtml = ex.html;
+    s.savedHtml = ex.html;
+    s.pending = false;
+    s.conflict = null;
+    s.aiMergePending = false;
+    s.locked = false;
+    s.hiddenFlags = ex.hiddenFlags;
+    s.pendingReloadLabel = opts?.label || "";
+    if (webEditorReadyRef.current) postToEditor({ type: "load", payload: { html: ex.html, css: ex.css, varsCss: "", index, slideCount: ex.slideCount, hash: "" } });
+    slideIndexRef.current = index;
+    setSlideIndex(index);
+    patchWebEdit({ index, slideCount: ex.slideCount, hidden: !!ex.hiddenFlags[index], conflict: null, locked: false, statusKind: "loading", statusText: opts?.label || "加载中…" });
+  }
+
+  function enterWebConflict(c: WebEditConflict) {
+    const s = webSessionRef.current;
+    if (!s) return;
+    s.conflict = c;
+    s.locked = true;
+    s.aiMergePending = false;
+    patchWebEdit({ conflict: c, locked: true, statusKind: "conflict", statusText: "保存冲突" });
+  }
+
+  async function saveWebEditLazy(html: string): Promise<boolean> {
+    const s = webSessionRef.current;
+    if (!s) return false;
+    const r = await fetch(apiUrl(API + "/deck/slide"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: s.path, index: s.index, html, baseHash: s.baseHash }) });
+    const d = await r.json().catch(() => null);
+    if (r.status === 409 && d && d.error === "conflict") {
+      enterWebConflict({ conflictId: d.conflictId, currentHash: d.currentHash, baseHash: d.baseHash, files: d.files, dir: d.dir, patchTool: d.patchTool });
+      return false;
+    }
+    if (!d || !d.ok) throw new Error((d && d.error) || ("保存失败 HTTP " + r.status));
+    s.baseHash = String(d.hash || s.baseHash);
+    s.baseHtml = html;
+    s.savedHtml = html;
+    s.lastSavedMtime = Number(d.mtimeMs) || 0;
+    const lz = lazyRef.current;
+    if (lz && lz.path === s.path) {
+      const mf: any = lz.manifest;
+      if (Number.isFinite(Number(d.bytes))) mf.bytes = Number(d.bytes);
+      if (Number.isFinite(Number(d.mtimeMs))) mf.mtimeMs = Number(d.mtimeMs);
+      if (Number.isFinite(Number(d.slideCount))) mf.slideCount = Number(d.slideCount);
+    }
+    const src = slideSrcRef.current;
+    if (src && src.index === s.index && !src.dirty) {
+      const next = { index: s.index, html, dirty: false, msg: "" };
+      slideSrcRef.current = next;
+      setSlideSrc(next);
+    }
+    return true;
+  }
+
+  async function saveWebEditFull(html: string): Promise<boolean> {
+    const s = webSessionRef.current;
+    if (!s) return false;
+    const path = String(s.path || deckPathRef.current || "");
+    const cur = htmlRef.current || "";
+    let nextHtml: string;
+    try {
+      nextHtml = replaceSlideHtml(cur, s.index, html);
+    } catch (e) {
+      patchWebEdit({ statusKind: "error", statusText: "替换失败：" + ((e as Error)?.message || e) });
+      return false;
+    }
+    if (!path) {
+      s.memoryOnly = true;
+      s.baseHtml = html;
+      s.savedHtml = html;
+      htmlRef.current = nextHtml;
+      setHtml(nextHtml);
+      setDirty(true);
+      return true;
+    }
+    s.memoryOnly = false;
+    const body: any = { path, html: nextHtml };
+    if (s.baseMtimeMs) body.baseMtimeMs = s.baseMtimeMs;
+    const r = await fetch(apiUrl(API + "/deck"), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => null);
+    if (r.status === 409) {
+      let remoteSlide = "";
+      let remoteMtime = 0;
+      try {
+        const rr = await fetch(apiUrl(API + "/deck/read"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path }) });
+        const rd = await rr.json().catch(() => null);
+        if (rd && rd.ok) {
+          remoteMtime = Number(rd.mtime) || 0;
+          const ex = extractSlideForEdit(String(rd.html || ""), s.index);
+          remoteSlide = ex ? ex.html : "";
+        }
+      } catch { /* ignore */ }
+      const cd = await fetch(apiUrl(API + "/deck/history/capture"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path, index: s.index, base: s.baseHtml || "", local: html, remote: remoteSlide }),
+      }).then((x) => x.json().catch(() => null)).catch(() => null);
+      s.remoteMtime = remoteMtime;
+      enterWebConflict({ conflictId: cd?.conflictId, files: cd?.files, dir: cd?.dir, patchTool: cd?.patchTool });
+      return false;
+    }
+    if (!d || !d.ok) throw new Error((d && d.error) || ("保存失败 HTTP " + r.status));
+    const mtime = Number(d.mtimeMs ?? d.mtime) || Date.now();
+    s.baseMtimeMs = mtime;
+    s.lastSavedMtime = mtime;
+    s.remoteMtime = 0;
+    s.baseHtml = html;
+    s.savedHtml = html;
+    htmlRef.current = nextHtml;
+    setHtml(nextHtml);
+    setDirty(false);
+    return true;
+  }
+
+  function flushWebEditSave(): Promise<boolean> {
+    const s = webSessionRef.current;
+    if (!s) return Promise.resolve(false);
+    if (s.locked) return Promise.resolve(false);
+    if (s.activeSave) { s.saveAgain = true; return s.activeSave as Promise<boolean>; }
+    s.saving = true;
+    const run = (async (): Promise<boolean> => {
+      let result = true;
+      try {
+        while (true) {
+          s.saveAgain = false;
+          const html = String(s.stagedHtml || "");
+          if (!html) break;
+          patchWebEdit({ statusKind: "saving", statusText: "保存中…" });
+          let ok = false;
+          try {
+            ok = lazyRef.current && lazyRef.current.path === s.path ? await saveWebEditLazy(html) : await saveWebEditFull(html);
+          } catch (e) {
+            patchWebEdit({ statusKind: "error", statusText: "保存失败：" + ((e as Error)?.message || e) });
+            result = false;
+            break;
+          }
+          if (!ok) { result = false; break; }
+          if (String(s.stagedHtml || "") === html) {
+            s.pending = false;
+            break;
+          }
+        }
+      } finally {
+        s.saving = false;
+        s.activeSave = null;
+      }
+      if (result && !s.locked) {
+        const label = s.memoryOnly ? "已应用到页面" : "已自动保存 " + fmtClock();
+        patchWebEdit({ statusKind: "saved", statusText: label });
+      }
+      return result;
+    })();
+    s.activeSave = run;
+    return run;
+  }
+
+  function handleWebEditorChanged(html: string) {
+    const s = webSessionRef.current;
+    if (!s || s.locked) return;
+    s.stagedHtml = html;
+    s.pending = true;
+    if (s.activeSave) { s.saveAgain = true; return; }
+    patchWebEdit({ statusKind: "saving", statusText: "保存中…" });
+    void flushWebEditSave();
+  }
+
+  function handleWebEditorMessage(ev: MessageEvent) {
+    if (ev.origin !== window.location.origin) return;
+    const ifr = webEditorIframeRef.current;
+    if (!ifr || ev.source !== ifr.contentWindow) return;
+    const d: any = ev.data;
+    if (!d || d.source !== "aiti-ppt-webedit") return;
+    const s = webSessionRef.current;
+    if (!s) return;
+    if (d.type === "ready") {
+      webEditorReadyRef.current = true;
+      void loadWebEditPage(s.index);
+      return;
+    }
+    if (d.type === "loaded") {
+      const label = String(s.pendingReloadLabel || "");
+      s.pendingReloadLabel = "";
+      if (label) {
+        const kind = label.startsWith("已同步") || label.startsWith("已载入") || label.startsWith("已恢复") ? "saved" : "ready";
+        patchWebEdit({ statusKind: kind as WebEditUi["statusKind"], statusText: label });
+      } else {
+        patchWebEdit({ statusKind: "ready", statusText: "已就绪" });
+      }
+      if (webOpenHistoryRef.current) {
+        webOpenHistoryRef.current = false;
+        void openWebHistory();
+      }
+      return;
+    }
+    if (d.type === "changed") {
+      if (typeof d.html === "string" && d.html) handleWebEditorChanged(d.html);
+      return;
+    }
+    if (d.type === "exported") {
+      const waiter = webExportWaitersRef.current.get(String(d.reqId || ""));
+      if (waiter) waiter(typeof d.html === "string" ? d.html : "");
+      return;
+    }
+    if (d.type === "error") {
+      patchWebEdit({ statusKind: "error", statusText: "编辑器错误：" + String(d.message || "unknown") });
+    }
+  }
+
+  async function webEditSaveNow() {
+    const s = webSessionRef.current;
+    if (!s || s.locked) return;
+    const fresh = await requestEditorExport();
+    if (fresh && fresh !== s.baseHtml) {
+      s.stagedHtml = fresh;
+      s.pending = true;
+    }
+    if (!s.pending && s.stagedHtml === s.baseHtml && !s.memoryOnly) {
+      patchWebEdit({ statusKind: "saved", statusText: "已是最新" });
+      return;
+    }
+    if (s.activeSave) await s.activeSave.catch(() => false);
+    if (s.pending || (fresh && fresh !== s.baseHtml)) await flushWebEditSave();
+    else patchWebEdit({ statusKind: "saved", statusText: "已是最新" });
+  }
+
+  async function webEditBeforePageChange(): Promise<boolean> {
+    const s = webSessionRef.current;
+    if (!s) return true;
+    if (s.conflict || s.locked) return false;
+    if (s.activeSave) { try { await s.activeSave; } catch { /* ignore */ } }
+    if (s.conflict || s.locked) return false;
+    const fresh = await requestEditorExport();
+    if (fresh && fresh !== s.baseHtml) {
+      s.stagedHtml = fresh;
+      s.pending = true;
+    }
+    if (s.pending || s.saving) {
+      const ok = await flushWebEditSave();
+      if (!ok) return false;
+    }
+    return !(s.conflict || s.locked);
+  }
+
+  async function handleWebEditSse(d: any) {
+    const s = webSessionRef.current;
+    const lz = lazyRef.current;
+    if (!s || !lz) return;
+    const mtime = Number(d.mtimeMs) || 0;
+    if (mtime && s.lastSavedMtime && Math.abs(mtime - s.lastSavedMtime) < 0.5) return;
+    if (s.activeSave) { try { await s.activeSave; } catch { /* ignore */ } }
+    if (webSessionRef.current !== s) return;
+    if (s.lastSavedMtime && mtime && Math.abs(mtime - s.lastSavedMtime) < 0.5) return;
+    const mr = await fetch(apiUrl(API + "/deck/manifest"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: lz.path }) });
+    const md = await mr.json().catch(() => null);
+    const cur = lazyRef.current;
+    if (!md || !md.ok || !cur || cur.path !== lz.path) return;
+    cur.manifest = md;
+    setLazy({ ...cur, manifest: md });
+    setNarration(normalizeNarration(md.narration || lazyAutoNarration(md), md.slideCount));
+    const newCount = Number(md.slideCount) || cur.manifest.slideCount;
+    const hid = Array.isArray(md.hidden) ? md.hidden : [];
+    s.slideCount = newCount;
+    s.hiddenFlags = hid;
+    s.index = Math.max(0, Math.min(newCount - 1, s.index));
+    patchWebEdit({ slideCount: newCount, index: s.index, hidden: !!hid[s.index] });
+    if (s.aiMergePending || (s.locked && s.conflict)) {
+      const wasAi = s.aiMergePending;
+      const v = await fetchVisual(s.index);
+      if (v) {
+        if (!wasAi && s.conflict && s.conflict.currentHash && v.hash === s.conflict.currentHash) {
+          // The external write that caused the conflict arrived over SSE after the 409:
+          // keep the conflict bar open until the user decides or the AI writes a new version.
+          return;
+        }
+        s.conflict = null;
+        s.aiMergePending = false;
+        s.locked = false;
+        applyWebEditReload(v, wasAi ? "已载入 AI 合并结果" : "已同步外部修改 " + fmtClock());
+      }
+      return;
+    }
+    if (s.locked) return;
+    if (s.pending || s.saving) {
+      const fresh = await requestEditorExport();
+      if (fresh) { s.stagedHtml = fresh; s.pending = true; }
+      await flushWebEditSave();
+      return;
+    }
+    const v = await fetchVisual(s.index);
+    if (!v) return;
+    if (v.hash === s.baseHash && v.css === s.css) {
+      patchWebEdit({ index: s.index, slideCount: v.slideCount, hidden: !!v.hidden?.[s.index] });
+      return;
+    }
+    applyWebEditReload(v, "已同步外部修改 " + fmtClock());
+  }
+
+  function patchWebHist(patch: Partial<WebHistUi>) {
+    setWebHist((prev) => {
+      const next = { ...prev, ...patch };
+      webHistRef.current = next;
+      return next;
+    });
+  }
+
+  async function loadWebHistory() {
+    const lz = lazyRef.current;
+    const s = webSessionRef.current;
+    if (!lz || !s) return;
+    try {
+      const r = await fetch(apiUrl(API + "/deck/history"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: lz.path, index: s.index, limit: 40 }) });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || ("HTTP " + r.status));
+      patchWebHist({ loading: false, error: "", entries: Array.isArray(d.entries) ? d.entries : [] });
+    } catch (e) {
+      patchWebHist({ loading: false, error: "加载历史失败：" + ((e as Error)?.message || e) });
+    }
+  }
+
+  async function openWebHistory() {
+    const lz = lazyRef.current;
+    const s = webSessionRef.current;
+    if (!lz || !s) {
+      patchWebHist({ open: true, loading: false, error: "当前模式不支持历史版本（需打开 .ppt.html 项目文件）", entries: [], confirmId: "", busy: false, msg: "" });
+      return;
+    }
+    patchWebHist({ open: true, loading: true, error: "", entries: [], confirmId: "", busy: false, msg: "" });
+    await loadWebHistory();
+  }
+
+  function closeWebHistory() {
+    patchWebHist({ open: false, confirmId: "", msg: "" });
+  }
+
+  function askRestoreHistory(id: string) {
+    patchWebHist({ confirmId: id, msg: "" });
+  }
+
+  function cancelRestoreHistory() {
+    patchWebHist({ confirmId: "", msg: "" });
+  }
+
+  async function confirmRestoreHistory() {
+    const lz = lazyRef.current;
+    const s = webSessionRef.current;
+    const id = webHistRef.current.confirmId;
+    if (!lz || !s || !id) return;
+    patchWebHist({ busy: true, msg: "" });
+    try {
+      const ready = await webEditBeforePageChange();
+      if (!ready) { patchWebHist({ busy: false, confirmId: "", msg: "存在未解决的保存冲突，无法恢复历史版本" }); return; }
+      const cur = webSessionRef.current;
+      const l2 = lazyRef.current;
+      if (!cur || !l2) return;
+      const r = await fetch(apiUrl(API + "/deck/history/restore"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: l2.path, index: cur.index, id, baseHash: cur.baseHash || "" }) });
+      const d = await r.json().catch(() => null);
+      if (r.status === 409 || (d && d.error === "conflict")) {
+        patchWebHist({ busy: false, confirmId: "", msg: "恢复失败：磁盘内容已变化，请刷新后重试" });
+        return;
+      }
+      if (!d || !d.ok) throw new Error((d && d.error) || ("HTTP " + r.status));
+      const v = await fetchVisual(cur.index);
+      if (v) applyWebEditReload(v, "已恢复历史版本 " + fmtClock());
+      patchWebHist({ busy: false, confirmId: "", msg: "已恢复历史版本 " + fmtClock() });
+      await loadWebHistory();
+    } catch (e) {
+      patchWebHist({ busy: false, msg: "恢复失败：" + ((e as Error)?.message || e) });
+    }
+  }
+
+  async function openWebEditor(opts?: { history?: boolean }) {
+    if (!slideCount) return;
+    const idx = slideIndexRef.current;
+    const lz = lazyRef.current;
+    if (lz && slideSrcRef.current?.dirty) {
+      setError("请先保存当前页源码修改再打开网页编辑");
+      return;
+    }
+    webOpenHistoryRef.current = !!opts?.history;
+    patchWebHist({ open: false, loading: false, error: "", entries: [], confirmId: "", busy: false, msg: "" });
+    const hid = (hiddenFlagsRef.current || []).slice();
+    const count = lz ? lz.manifest.slideCount : countSlides(htmlRef.current);
+    webSessionRef.current = {
+      mode: lz ? "lazy" : "full",
+      path: lz ? lz.path : (deckPathRef.current || ""),
+      index: idx, slideCount: count, baseHash: "", baseHtml: "", css: "", stagedHtml: "", savedHtml: "",
+      pending: false, saving: false, activeSave: null, saveAgain: false, locked: false, conflict: null, aiMergePending: false,
+      lastSavedMtime: 0, baseMtimeMs: 0, remoteMtime: 0, memoryOnly: false, hiddenFlags: hid.slice(), pendingReloadLabel: "",
+    };
+    if (!lz && deckPathRef.current) {
+      try {
+        const r = await fetch(apiUrl(API + "/deck/read"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: deckPathRef.current }) });
+        const d = await r.json().catch(() => null);
+        if (d && d.ok) {
+          webSessionRef.current.baseMtimeMs = Number(d.mtime) || 0;
+          if (!dirtyRef.current && typeof d.html === "string" && d.html !== htmlRef.current) {
+            htmlRef.current = d.html;
+            setHtml(d.html);
+          }
+        }
+      } catch { /* ignore */ }
+    }
+    webEditorReadyRef.current = false;
+    webEditOpenRef.current = true;
+    const ui: WebEditUi = { open: true, index: idx, slideCount: count, hidden: !!hid[idx], statusKind: "loading", statusText: "加载中…", conflict: null, locked: false, confirm: null };
+    webEditRef.current = ui;
+    setWebEdit(ui);
+  }
+
+  async function finishCloseWebEditor() {
+    const lz = lazyRef.current;
+    webEditOpenRef.current = false;
+    webSessionRef.current = null;
+    webEditorReadyRef.current = false;
+    webEditRef.current = null;
+    setWebEdit(null);
+    setPageDelConfirm(false);
+    webOpenHistoryRef.current = false;
+    patchWebHist({ open: false, loading: false, error: "", entries: [], confirmId: "", busy: false, msg: "" });
+    if (lz) {
+      const cur = lazyRef.current;
+      if (cur) {
+        try {
+          const mr = await fetch(apiUrl(API + "/deck/manifest"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: cur.path }) });
+          const md = await mr.json().catch(() => null);
+          if (md && md.ok && lazyRef.current === cur) cur.manifest = md;
+        } catch { /* ignore */ }
+        cur.prefix = "";
+        cur.suffix = "";
+        cur.shellReady = false;
+        cur.pages.clear();
+        lazyFetchingRef.current.clear();
+        setLazy({ ...cur, manifest: cur.manifest });
+        setLazyVer((v) => v + 1);
+        setNarration(normalizeNarration(cur.manifest.narration || lazyAutoNarration(cur.manifest), cur.manifest.slideCount));
+        slideSrcRef.current = null;
+        setSlideSrc({ index: slideIndexRef.current, html: "", dirty: false });
+        void ensureSlides(slideIndexRef.current, 3);
+      }
+    }
+  }
+
+  async function webEditCloseRequest() {
+    const s = webSessionRef.current;
+    if (!s) { await finishCloseWebEditor(); return; }
+    if (s.conflict || s.locked) { patchWebEdit({ confirm: "discard-close" }); return; }
+    try {
+      const fresh = await requestEditorExport();
+      if (fresh && fresh !== s.baseHtml) { s.stagedHtml = fresh; s.pending = true; }
+      if (s.activeSave) { try { await s.activeSave; } catch { /* ignore */ } }
+      if (s.pending && !s.conflict && !s.locked) await flushWebEditSave();
+    } catch { /* ignore */ }
+    if (s.conflict || s.locked) { patchWebEdit({ confirm: "discard-close" }); return; }
+    if (s.pending) { patchWebEdit({ confirm: "discard-close" }); return; }
+    await finishCloseWebEditor();
+  }
+
+  async function webEditGoto(delta: number) {
+    const s = webSessionRef.current;
+    if (!s) return;
+    const target = Math.max(0, Math.min(s.slideCount - 1, s.index + delta));
+    if (target === s.index) return;
+    const ok = await webEditBeforePageChange();
+    if (!ok) return;
+    await loadWebEditPage(target);
+    slideSrcRef.current = null;
+    setSlideSrc({ index: target, html: "", dirty: false });
+  }
+
+  async function applyPageOpResultLazy(d: any) {
+    const lz = lazyRef.current;
+    if (!lz) return;
+    const mr = await fetch(apiUrl(API + "/deck/manifest"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: lz.path }) });
+    const md = await mr.json().catch(() => null);
+    const cur = lazyRef.current;
+    if (!cur) return;
+    let count = Number(d.slideCount) || cur.manifest.slideCount;
+    if (md && md.ok) {
+      cur.manifest = md;
+      count = md.slideCount;
+      cur.prefix = "";
+      cur.suffix = "";
+      cur.shellReady = false;
+      cur.pages.clear();
+      lazyFetchingRef.current.clear();
+      setLazy({ ...cur, manifest: md });
+      setNarration(normalizeNarration(md.narration || lazyAutoNarration(md), md.slideCount));
+      setLazyVer((v) => v + 1);
+    } else if (Array.isArray(d.hiddenFlags)) {
+      cur.manifest = { ...cur.manifest, slideCount: count, hidden: d.hiddenFlags };
+      setLazy({ ...cur, manifest: cur.manifest });
+    }
+    const s = webSessionRef.current;
+    const wantIdx = Number.isFinite(Number(d.index)) ? Number(d.index) : (s ? s.index : slideIndexRef.current);
+    const newIndex = Math.max(0, Math.min(Math.max(0, count - 1), wantIdx));
+    slideIndexRef.current = newIndex;
+    setSlideIndex(newIndex);
+    slideSrcRef.current = null;
+    setSlideSrc({ index: newIndex, html: "", dirty: false });
+    setStale(false);
+    void ensureSlides(newIndex, 3);
+    if (webEditOpenRef.current && s) {
+      s.slideCount = count;
+      await loadWebEditPage(newIndex);
+    }
+  }
+
+  async function runPageOp(op: "new" | "duplicate" | "delete" | "visibility", opts?: { hidden?: boolean; index?: number }) {
+    const s = webSessionRef.current;
+    const lz = lazyRef.current;
+    if (lz) {
+      if (webEditOpenRef.current && s) {
+        const ok = await webEditBeforePageChange();
+        if (!ok) return;
+      } else if (slideSrcRef.current?.dirty) {
+        setError("请先保存当前页源码修改");
+        return;
+      }
+      const idx = opts?.index !== undefined ? opts.index : (webEditOpenRef.current && s ? s.index : slideIndexRef.current);
+      if (op === "delete" && lz.manifest.slideCount <= 1) return;
+      if (idx < 0 || idx >= lz.manifest.slideCount) return;
+      setPageOpBusy(true);
+      try {
+        const body: any = { path: lz.path, index: idx };
+        if (op === "visibility") body.hidden = !!opts?.hidden;
+        const r = await fetch(apiUrl(API + "/deck/page/" + op), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        const d = await r.json().catch(() => null);
+        if (!d || !d.ok) throw new Error((d && d.error) || ("HTTP " + r.status));
+        await applyPageOpResultLazy(d);
+      } catch (e) {
+        setError("页面操作失败：" + ((e as Error)?.message || e));
+      } finally {
+        setPageOpBusy(false);
+      }
+      return;
+    }
+    if (webEditOpenRef.current && s) {
+      const ok = await webEditBeforePageChange();
+      if (!ok) return;
+    }
+    const cur = htmlRef.current || "";
+    const idx = opts?.index !== undefined ? opts.index : slideIndexRef.current;
+    let next = cur;
+    let newIndex = idx;
+    try {
+      if (op === "new") { next = insertSlideHtml(cur, idx, blankSlideHtml()); newIndex = idx + 1; }
+      else if (op === "duplicate") { next = duplicateSlideHtml(cur, idx); newIndex = idx + 1; }
+      else if (op === "delete") {
+        if (slideSpans(cur).length <= 1) return;
+        next = deleteSlideHtml(cur, idx);
+        newIndex = Math.min(idx, Math.max(0, slideSpans(next).length - 1));
+      } else if (op === "visibility") {
+        next = setSlideHidden(cur, idx, !!opts?.hidden);
+        newIndex = idx;
+      }
+    } catch (e) {
+      setError("页面操作失败：" + ((e as Error)?.message || e));
+      return;
+    }
+    htmlRef.current = next;
+    setHtml(next);
+    setDirty(true);
+    slideIndexRef.current = newIndex;
+    setSlideIndex(newIndex);
+    if (webEditOpenRef.current && s) await loadWebEditPage(newIndex);
+  }
+
+  async function webEditConflictReload() {
+    const s = webSessionRef.current;
+    if (!s || !s.conflict) return;
+    if (lazyRef.current) {
+      const v = await fetchVisual(s.index);
+      if (!v) return;
+      s.conflict = null;
+      s.locked = false;
+      s.aiMergePending = false;
+      applyWebEditReload(v, "已载入磁盘版本");
+      return;
+    }
+    const path = String(s.path || deckPathRef.current || "");
+    if (!path) {
+      s.conflict = null; s.locked = false; s.aiMergePending = false;
+      patchWebEdit({ conflict: null, locked: false, statusKind: "ready", statusText: "已载入磁盘版本" });
+      return;
+    }
+    const rd = await fetch(apiUrl(API + "/deck/read"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path }) }).then((x) => x.json().catch(() => null)).catch(() => null);
+    if (!rd || !rd.ok) return;
+    const fresh = String(rd.html || "");
+    htmlRef.current = fresh;
+    setHtml(fresh);
+    setDirty(false);
+    s.baseMtimeMs = Number(rd.mtime) || 0;
+    s.lastSavedMtime = s.baseMtimeMs;
+    s.remoteMtime = 0;
+    s.conflict = null;
+    s.locked = false;
+    s.aiMergePending = false;
+    const ex = extractSlideForEdit(fresh, s.index);
+    if (ex) {
+      s.baseHtml = ex.html;
+      s.stagedHtml = ex.html;
+      s.savedHtml = ex.html;
+      s.pending = false;
+      s.slideCount = ex.slideCount;
+      s.hiddenFlags = ex.hiddenFlags;
+      s.pendingReloadLabel = "已载入磁盘版本";
+      postToEditor({ type: "reload", payload: { html: ex.html, css: ex.css, varsCss: "", index: s.index, slideCount: ex.slideCount, hash: "" } });
+      patchWebEdit({ conflict: null, locked: false, statusKind: "syncing", statusText: "已载入磁盘版本", slideCount: ex.slideCount, hidden: !!ex.hiddenFlags[s.index] });
+    } else {
+      patchWebEdit({ conflict: null, locked: false, statusKind: "ready", statusText: "已载入磁盘版本" });
+    }
+  }
+
+  async function webEditConflictOverwrite() {
+    const s = webSessionRef.current;
+    if (!s || !s.conflict) return;
+    const fresh = await requestEditorExport();
+    if (fresh) s.stagedHtml = fresh;
+    if (!s.stagedHtml) return;
+    if (lazyRef.current) s.baseHash = s.conflict.currentHash || s.baseHash;
+    else if (s.remoteMtime) s.baseMtimeMs = s.remoteMtime;
+    s.conflict = null;
+    s.locked = false;
+    s.aiMergePending = false;
+    patchWebEdit({ conflict: null, locked: false, statusKind: "saving", statusText: "保存中…" });
+    s.pending = true;
+    const ok = await flushWebEditSave();
+    if (ok) patchWebEdit({ statusKind: "saved", statusText: s.memoryOnly ? "已应用到页面" : "已覆盖保存 " + fmtClock() });
+  }
+
+  function webEditConflictAi() {
+    const s = webSessionRef.current;
+    if (!s || !s.conflict) return;
+    const c = s.conflict;
+    const files = c.files || {};
+    const path = String(s.path || deckPathRef.current || "");
+    const lines = [
+      "[aiti-ppt] 网页编辑保存冲突：请合并三方版本并写回",
+      "目标文件：" + path,
+      "页码：第 " + (s.index + 1) + " 页（0-based index: " + s.index + "）",
+      files.base ? ("基线版本（上次同步）：" + files.base) : "基线版本（上次同步）：未找到快照，可按本地与磁盘最新版本对比合并",
+      "本地版本（网页编辑器中用户的修改）：" + (files.local || "(缺失)"),
+      "磁盘最新版本（外部/AI 修改）：" + (files.remote || "(缺失)"),
+      "",
+      "要求：以磁盘最新版本为基础，合入本地版本相对基线的改动，保留双方不冲突的修改；同一处改动冲突时优先保留用户（本地）改动并在回复里说明。",
+      "写回方式（二选一）：",
+      c.patchTool
+        ? ('1) 先把合并结果写成临时文件，再运行：node \"' + c.patchTool + '\" --deck \"' + path + '\" --index ' + s.index + " --html <合并结果文件>")
+        : "1) 直接编辑目标文件，只替换这一页的 HTML",
+      "2) 或直接编辑目标文件，只修改第 " + (s.index + 1) + " 页并保存。",
+      "完成后回复 done。",
+    ];
+    const sent = sendChatMessage(lines.join("\n"), "followUp");
+    if (!sent) {
+      patchWebEdit({ statusKind: "conflict", statusText: "无可用的聊天会话，请手动处理冲突" });
+      return;
+    }
+    s.aiMergePending = true;
+    s.locked = true;
+    patchWebEdit({ locked: true, statusKind: "ai", statusText: "AI 合并中…" });
+  }
+
+  // keep long-lived listeners pointed at the latest handlers
+  webMsgHandlerRef.current = handleWebEditorMessage;
+  webSseHandlerRef.current = handleWebEditSse;
+
+  useEffect(() => {
+    const onMsg = (ev: MessageEvent) => { webMsgHandlerRef.current?.(ev); };
+    window.addEventListener("message", onMsg);
+    return () => { window.removeEventListener("message", onMsg); };
+  }, []);
+
   const frameHeight = previewW > 0 ? Math.round(previewW * 9 / 16) : 360;
   void lazyVer; // subscribed for lazy page cache updates
   void lazyPageSize;
@@ -3277,19 +4197,41 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
                     {slideSrc?.saving ? "保存中…" : "保存当前页"}
                   </button>
                   <button className="ppt-btn" onClick={editFullHtml}>加载完整 HTML 源码编辑</button>
+                  <button className="ppt-btn" disabled={!slideCount || !!slideSrc?.dirty} title={slideSrc?.dirty ? "请先保存当前页源码修改" : "可视化网页编辑当前页（GrapesJS）"} onClick={() => { void openWebEditor(); }}>网页编辑</button>
                   {slideSrc?.msg ? <span className="ppt-muted">{slideSrc.msg}</span> : null}
                 </div>
                 <div className="ppt-muted">保存只替换该页字节区间；图片以 CSS 变量引用请勿改写。</div>
               </div>
             ) : (
-              <textarea ref={taRef} className="ppt-ta" spellCheck={false} value={html} onChange={(e: any) => { setHtml((e.target as HTMLTextAreaElement).value); setSlideIndex(0); setDirty(true); }} />
+              <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--border, #e0e0e0)", flexShrink: 0 }}>
+                  <button className="ppt-btn" disabled={!slideCount} title="可视化网页编辑当前页（GrapesJS）" onClick={() => { void openWebEditor(); }}>网页编辑</button>
+                  <span className="ppt-muted">整文模式 · 共 {slideCount} 页</span>
+                  {hiddenFlags[current] ? <span className="ppt-hidden-tag">已隐藏</span> : null}
+                </div>
+                <textarea ref={taRef} className="ppt-ta" spellCheck={false} value={html} onChange={(e: any) => { setHtml((e.target as HTMLTextAreaElement).value); setSlideIndex(0); setDirty(true); }} />
+              </div>
             )}
           </div>
           <div className="ppt-right">
             <div className="ppt-pvhead">
               <button className="ppt-btn" disabled={current <= 0} onClick={() => setSlideIndex(current - 1)}>‹</button>
               <span className="ppt-count">{slideCount ? `${current + 1} / ${slideCount}` : "没有 .slide"}</span>
+              {hiddenFlags[current] ? <span className="ppt-hidden-tag" title="放映/导出时跳过隐藏页">已隐藏</span> : null}
               <button className="ppt-btn" disabled={current >= slideCount - 1} onClick={() => setSlideIndex(current + 1)}>›</button>
+              <button className="ppt-btn" disabled={pageOpBusy || !slideCount} title="在当前页后新建一页" onClick={() => { void runPageOp("new"); }}>＋ 新建页</button>
+              <button className="ppt-btn" disabled={pageOpBusy || !slideCount} title="复制当前页并插到后面" onClick={() => { void runPageOp("duplicate"); }}>⧉ 复制页</button>
+              <button className="ppt-btn" disabled={pageOpBusy || !slideCount} title="隐藏/取消隐藏当前页" onClick={() => { void runPageOp("visibility", { hidden: !hiddenFlags[current] }); }}>{hiddenFlags[current] ? "取消隐藏" : "隐藏页"}</button>
+              {pageDelConfirm ? (
+                <>
+                  <span className="ppt-msg warn">删除第 {current + 1} 页？</span>
+                  <button className="ppt-btn danger" disabled={pageOpBusy} onClick={() => { setPageDelConfirm(false); void runPageOp("delete"); }}>删除</button>
+                  <button className="ppt-btn" onClick={() => setPageDelConfirm(false)}>取消</button>
+                </>
+              ) : (
+                <button className="ppt-btn" disabled={pageOpBusy || slideCount <= 1 || (!!slideSrc && slideSrc.dirty)} title="删除当前页" onClick={() => setPageDelConfirm(true)}>🗑 删除页</button>
+              )}
+              <button className="ppt-btn" disabled={!lazy || pageOpBusy || (!!slideSrc && slideSrc.dirty)} title={lazy ? "查看/恢复当前页历史版本" : "整文模式暂不支持历史版本"} onClick={() => { void openWebEditor({ history: true }); }}>历史</button>
               <select className="ppt-sel" value={presentPlayerDef.id} title="日常播放使用的播放器" aria-label="播放器" onChange={(e: any) => patchPresentPlayer((e.target as HTMLSelectElement).value)}>
                 {presentPlayerOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
               </select>
@@ -3306,6 +4248,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
                   fillLazySlot(iframeRef.current?.contentDocument, current);
                   applyPreview();
                 }} />
+              {hiddenFlags[current] ? <span className="ppt-hidden-badge">本页已隐藏（放映/导出时跳过）</span> : null}
             </div>
           </div>
         </div>
@@ -3896,6 +4839,34 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         </div>
         {showNotes ? <div className="ppt-notes">{presentNotes || "（本页无备注）"}</div> : null}
       </div>
+    ) : null}
+    {webEdit ? (
+      <WebEditorModal
+        ui={webEdit}
+        iframeSrc={apiUrl(API + "/assets/web-editor/index.html")}
+        iframeRef={webEditorIframeRef}
+        onClose={() => { void webEditCloseRequest(); }}
+        onSaveNow={() => { void webEditSaveNow(); }}
+        onPrevPage={() => { void webEditGoto(-1); }}
+        onNextPage={() => { void webEditGoto(1); }}
+        onNewPage={() => { void runPageOp("new", { index: webSessionRef.current?.index }); }}
+        onDuplicatePage={() => { void runPageOp("duplicate", { index: webSessionRef.current?.index }); }}
+        onDeletePage={() => { const s = webSessionRef.current; if (!s || s.slideCount <= 1) return; patchWebEdit({ confirm: "delete" }); }}
+        onToggleHidden={() => { const s = webSessionRef.current; if (!s) return; void runPageOp("visibility", { index: s.index, hidden: !(hiddenFlagsRef.current[s.index]) }); }}
+        onConfirmDelete={() => { const s = webSessionRef.current; patchWebEdit({ confirm: null }); if (s) void runPageOp("delete", { index: s.index }); }}
+        onConfirmDiscardClose={() => { patchWebEdit({ confirm: null }); void finishCloseWebEditor(); }}
+        onCancelConfirm={() => { patchWebEdit({ confirm: null }); }}
+        onConflictAi={() => { webEditConflictAi(); }}
+        onConflictReload={() => { void webEditConflictReload(); }}
+        onConflictOverwrite={() => { void webEditConflictOverwrite(); }}
+        history={webHist}
+        onOpenHistory={() => { void openWebHistory(); }}
+        onCloseHistory={() => { closeWebHistory(); }}
+        onRefreshHistory={() => { void loadWebHistory(); }}
+        onAskRestore={(id: string) => { askRestoreHistory(id); }}
+        onConfirmRestore={() => { void confirmRestoreHistory(); }}
+        onCancelRestore={() => { cancelRestoreHistory(); }}
+      />
     ) : null}
     </>
   );

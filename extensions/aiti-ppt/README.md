@@ -2,6 +2,15 @@
 
 HTML-first presentations inside pi-web: edit, preview, present, and export PDF / PPTX / video.
 
+English · [简体中文](./README.zh-CN.md)
+
+## About aiti
+
+This extension is part of the **aiti** ecosystem — a personal AI development workbench powered by [pi](https://pi.dev): **aiti-agent** (a self-hosted web workbench built on the open-source [pi-web](https://github.com/aiti-ai/aiti-ai)) plus debug injection into mainstream dev tools (aiti-devtools) and a rich extension system.
+
+- Workbench & monorepo: <https://github.com/aiti-ai/aiti-ai>
+- Site: <https://aiti.pw>
+
 **Why HTML-first?** In the AI era, a presentation's first reader is increasingly an AI — and HTML is the format AI reads and writes best, as well as the richest presentation surface: structure, style and content live in one file, with native support for typography, vector graphics, layout, motion, audio, video and interaction, backed by the world's engineering momentum on the web platform. Our goal is to remove PowerPoint from the authoring workflow: HTML is the single source file you maintain; editing, previewing and presenting all happen in the browser, while PDF and PPTX (formatted or image) and video (via Video Studio) are exported on demand — all outputs, not the center of the workflow.
 
 - Preview a `*.ppt.html` deck one slide at a time, or present it full screen
@@ -45,6 +54,54 @@ HTML-first presentations inside pi-web: edit, preview, present, and export PDF /
   right after `<!DOCTYPE html>` pointing to the full spec at
   <https://aiti.pw/guide/ppt-html-spec.html>.
 
+## Web editor (GrapesJS)
+
+- Self-hosted visual HTML editor for the current `.slide` page, opened from the
+  panel's `网页编辑` button in a modal iframe (`web-editor/`). GrapesJS is
+  vendored locally (0.23.9, BSD-3-Clause — see `web-editor/vendor/LICENSE`),
+  no CDN or external service is contacted at runtime.
+- Element blocks (heading/text/list/quote/image/button/card/shape/2-3 columns/
+  divider/table, click or drag to insert), inline text editing, style manager
+  (computed values shown; edits become inline styles on the selected element
+  only, shared deck CSS stays read-only), traits, layers, component toolbar
+  (move/copy/delete), table row/column actions, undo/redo and fit-to-window
+  canvas zoom.
+- Page-level operations in both the panel preview header and the editor modal:
+  new page, duplicate page, delete page (inline confirm, at least one page kept),
+  hide/unhide page (`data-pptx-hidden="1"`; skipped in presentation mode, in
+  publish/video output, in the image PPTX/PDF exports and marked hidden in the
+  editable PPTX export).
+- Images: select an image and click `更换图片…` (or insert the image block) to
+  upload a local file — it is embedded as a `data:` URL (scaled down to 1920px
+  max edge and recompressed when large) so the single-file `.ppt.html` stays
+  self-contained; the traits panel can still edit `src` directly to any
+  `https://` or `data:` URL. Relative local paths are not supported by the
+  preview/editor iframe (same single-file contract as the toolkit skill).
+- History drawer (`历史版本` in the modal header or `历史` in the panel preview
+  header): lists stored revisions for the current page (kind, time, short hash,
+  text preview, size) from `POST /deck/history`; `恢复此版本` asks for confirm
+  and calls `POST /deck/history/restore` (optimistic `baseHash`, records a new
+  `restore` revision, reloads the canvas and the panel preview).
+- Bidirectional binding with the deck file: WYSIWYG edits auto-save to the
+  `.slide` byte span (debounced; optimistic lock via `baseHash`, 409 on conflict);
+  external writes (AI / other tools) are picked up over the existing deck SSE
+  watch and reloaded into the editor when clean (undo/zoom/selection preserved
+  on best effort).
+- Save conflicts keep three-way snapshots under `<stateDir>/edit-history/`
+  (base/local/remote + meta.json, newest 30 revisions per slide) and offer
+  `交给 AI 合并` (locks the canvas, sends the three snapshot paths plus the
+  `tools/patch-slide.mjs --deck <deck> --index <n> --html <merged>` command to
+  the chat agent, then auto-loads the merged result when the file changes),
+  `载入磁盘版本` or `用我的版本覆盖`. A successful save also records a revision;
+  `POST /deck/history` lists stored revisions.
+- Server endpoints added: `POST /deck/visual` (raw slide + deck CSS + referenced
+  image-var CSS + content hash), `POST /deck/slide` (optional `baseHash` ->
+  409 conflict + history snapshots), `POST /deck/page/{new,duplicate,delete,visibility}`,
+  `POST /deck/history`, `POST /deck/history/capture`; `PUT /deck` accepts
+  `baseMtimeMs` for full-html mode. `node tools/patch-slide.mjs --deck <path>
+  --index <n> --html <file>` replaces one slide atomically (used by the AI
+  conflict merge flow).
+
 ## Requirements
 
 This extension is a UI over the `ppt-deck` toolkit, published as
@@ -60,7 +117,9 @@ Video export additionally needs Video Studio, and TTS/ASR use the
 `aiti-ai-speek` / `aiti-ai-input` services when available. Preview, validation,
 PDF/PPTX rendering all use the toolkit's Playwright 1.63.0 Chromium — the same
 Playwright package and `~/.cache/ms-playwright` browser cache as Video Studio
-(no separate Puppeteer/Chrome install).
+(no separate Puppeteer/Chrome install). A system Microsoft Edge / Google Chrome is
+used first; if none exists, Playwright Chromium downloads automatically on first use
+(mirror first, official CDN fallback; `AITI_BROWSER_EXECUTABLE` overrides).
 
 ## Install
 
@@ -69,3 +128,13 @@ The package is published independently of the pi-web bundle:
 ```bash
 npm i -g @aiti-ai/aiti-ppt     # or add it to the pi-web extension layer
 ```
+
+## Documentation
+
+- Documentation (English): <https://aiti.pw/en/extensions/aiti-ppt.html>
+- 文档（中文）: <https://aiti.pw/extensions/aiti-ppt.html>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
+
+## License
+
+MIT
