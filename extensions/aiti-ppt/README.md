@@ -22,6 +22,11 @@ HTML deck ⇄ PowerPoint, inside pi-web.
   pick a template then add an AI instruction. The bilingual template catalog (zh/en HTML, previews, design guides and metadata)
   is served on demand from `https://aiti.pw/ppt-templates/` (aiti-docs) and cached locally;
   AI agents receive the template `design.md` plus the `ppt-deck` skill rules.
+- Publish dialog includes a **player** selector (classic voice player or
+  Bespoke.js midnight/paper/neon themes) plus an optional accent color.
+- **Player library**: browse/copy the built-in player presets and manage your
+  own players (create, view, edit, duplicate, delete, search) with custom
+  engine/theme, accent, autoplay config and custom CSS/JS overrides.
 - Lazy multi-page loading: a streaming index splits `*.ppt.html` into byte-range
   slide chunks (image CSS vars resolved per chunk); preview/presentation fetch
   only the current page window and the raw source editor loads on demand.

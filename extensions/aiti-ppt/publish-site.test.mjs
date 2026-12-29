@@ -215,6 +215,40 @@ test("POST /publish honors a custom outDir and rejects invalid outDirs across ex
   }
 });
 
+test("POST /publish selects a player library entry and accent color", async () => {
+  const deckPath = path.join(WORK, "player-deck.ppt.html");
+  writeFileSync(deckPath, deckHtml("Player Deck", "Choose the Bespoke player."));
+
+  const r = await ext.server.api(post({
+    deckPath, target: "local", voice: false,
+    player: "bespoke-paper", playerAccent: "#b23a2e",
+    playerConfig: { autoplayMs: 4200, showTimer: true },
+  }), apiCtx(undefined));
+  const d = await r.json();
+  assert.equal(r.status, 200);
+  assert.equal(d.ok, true);
+
+  const outDir = path.join(WORK, "publish-player-deck");
+  const html = readFileSync(path.join(outDir, "index.html"), "utf8");
+  assert.match(html, /data-player="bespoke-paper"/);
+  assert.match(html, /data-player-engine="bespoke"/);
+  assert.match(html, /data-player-theme="paper"/);
+  assert.match(html, /--ppt-accent: #b23a2e/);
+  assert.match(html, /Bespoke\.js v1\.0\.0/);
+  assert.match(html, /id="ppt-overview"/);
+  assert.match(html, /id="ppt-help"/);
+  assert.match(html, /"autoplayMs":4200/);
+  const manifest = JSON.parse(readFileSync(path.join(outDir, "manifest.json"), "utf8"));
+  assert.deepEqual(manifest.player, { id: "bespoke-paper", engine: "bespoke", theme: "paper", accent: "#b23a2e" });
+
+  const classic = await ext.server.api(post({ deckPath, target: "local", voice: false }), apiCtx(undefined));
+  assert.equal(classic.status, 200);
+  const classicHtml = readFileSync(path.join(outDir, "index.html"), "utf8");
+  assert.match(classicHtml, /data-player="classic"/);
+  assert.match(classicHtml, /id="ppt-speed"/);
+  assert.match(classicHtml, /id="ppt-voice"/);
+});
+
 test("POST /tts still serves synthesized audio (shared helper)", async () => {
   const { service } = fakeTts();
   const req = new Request("http://127.0.0.1/api/extensions/aiti-ppt/tts", {

@@ -110,6 +110,84 @@ function loadTemplateModule(skillDir: string): Promise<any> {
   return mod;
 }
 
+/** Loaded ppt-deck player library module per skill directory. */
+const playerModules = new Map<string, Promise<any>>();
+
+function loadPlayerModule(skillDir: string): Promise<any> {
+  const file = path.join(skillDir, "scripts", "players", "index.mjs");
+  if (!existsSync(file)) return Promise.reject(new Error("ppt-deck player library not found (need scripts/players/index.mjs)"));
+  const mtime = Math.round(statSync(file).mtimeMs);
+  const key = "players:" + skillDir + ":" + mtime;
+  let mod = playerModules.get(key);
+  if (!mod) {
+    for (const k of playerModules.keys()) {
+      if (k.startsWith("players:" + skillDir + ":") && k !== key) playerModules.delete(k);
+    }
+    mod = import(pathToFileURL(file).href + "?mtime=" + mtime);
+    playerModules.set(key, mod);
+  }
+  return mod;
+}
+
+const CUSTOM_PLAYER_ID_RE = /^[a-z0-9][a-z0-9-]{1,48}$/;
+
+function playerLibraryFile(ctx: any): string {
+  const base = String(ctx?.stateDir || ctx?.configDir || os.tmpdir());
+  return path.join(base, "players.json");
+}
+
+function readCustomPlayers(ctx: any): any[] {
+  try {
+    const raw = JSON.parse(readFileSync(playerLibraryFile(ctx), "utf8"));
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((p) => p && typeof p === "object" && typeof p.id === "string" && CUSTOM_PLAYER_ID_RE.test(p.id));
+  } catch { return []; }
+}
+
+function writeCustomPlayers(ctx: any, list: any[]): void {
+  const file = playerLibraryFile(ctx);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(list.slice(0, 100), null, 2));
+}
+
+function pickPlayerFields(body: any, base: any = {}) {
+  const out: any = { ...base };
+  if (body && typeof body === "object") {
+    for (const key of ["name", "description", "engine", "theme", "accent", "config", "css", "js"]) {
+      if (key in body) out[key] = body[key];
+    }
+  }
+  return out;
+}
+
+async function normalizeCustomPlayer(skillDir: string, candidate: any, existing: any = null) {
+  const mod = await loadPlayerModule(skillDir);
+  const spec = mod.normalizePlayerSpec({
+    id: (existing && existing.id) || candidate.id,
+    name: candidate.name ?? (existing && existing.name) ?? "我的播放器",
+    description: candidate.description ?? (existing && existing.description) ?? "",
+    engine: candidate.engine ?? (existing && existing.engine) ?? "classic",
+    theme: candidate.theme ?? (existing && existing.theme) ?? "default",
+    accent: candidate.accent ?? (existing && existing.accent) ?? "",
+    config: candidate.config ?? (existing && existing.config) ?? {},
+    css: candidate.css ?? (existing && existing.css) ?? "",
+    js: candidate.js ?? (existing && existing.js) ?? "",
+  });
+  return {
+    id: spec.id,
+    name: spec.name,
+    description: spec.description,
+    engine: spec.engine,
+    theme: spec.theme,
+    accent: spec.accent || "",
+    config: spec.config || {},
+    css: spec.css || "",
+    js: spec.js || "",
+    createdAt: existing?.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 /** id -> exported artifact (kept for the current process; pruned after an hour). */
 const artifacts = new Map<string, { file: string; name: string; createdAt: number }>();
 const ARTIFACT_TTL_MS = 60 * 60 * 1000;
@@ -429,6 +507,127 @@ export default {
           node: process.version,
           cwd: process.cwd(),
         });
+      }
+
+      // ---- player library: preset players + user-defined custom players (CRUD / clone) ----
+
+      // GET /players -> { presets, custom }
+      if (p[0] === "players" && p.length === 1 && req.method === "GET") {
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        try {
+          const mod = await loadPlayerModule(skill.dir);
+          const presets = (typeof mod.listPlayers === "function" ? mod.listPlayers() : []).map((x: any) => ({ ...x, builtin: true }));
+          return json({ ok: true, presets, custom: readCustomPlayers(ctx).map((x) => ({ ...x, builtin: false })) });
+        } catch (e) {
+          return json({ ok: false, error: (e as Error)?.message || String(e) }, 502);
+        }
+      }
+
+      // GET /players/:id -> preset metadata or full custom definition
+      if (p[0] === "players" && p.length === 2 && req.method === "GET") {
+        const id = String(p[1] || "");
+        if (!CUSTOM_PLAYER_ID_RE.test(id)) return json({ ok: false, error: "invalid player id" }, 400);
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        try {
+          const mod = await loadPlayerModule(skill.dir);
+          const preset = (typeof mod.listPlayers === "function" ? mod.listPlayers() : []).find((x: any) => x.id === id);
+          if (preset) return json({ ok: true, player: { ...preset, builtin: true } });
+          const custom = readCustomPlayers(ctx).find((x) => x.id === id);
+          if (!custom) return json({ ok: false, error: "player not found" }, 404);
+          return json({ ok: true, player: { ...custom, builtin: false } });
+        } catch (e) {
+          return json({ ok: false, error: (e as Error)?.message || String(e) }, 502);
+        }
+      }
+
+      // POST /players { name?, description?, engine?, theme?, accent?, config?, css?, js?, cloneFrom? }
+      // -> create a custom player, or clone an existing preset/custom player
+      if (p[0] === "players" && p.length === 1 && req.method === "POST") {
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        const body = (await req.json().catch(() => null)) as any;
+        try {
+          const mod = await loadPlayerModule(skill.dir);
+          let base: any = null;
+          if (body && typeof body.cloneFrom === "string" && body.cloneFrom.trim()) {
+            const srcId = body.cloneFrom.trim();
+            const preset = (typeof mod.listPlayers === "function" ? mod.listPlayers() : []).find((x: any) => x.id === srcId);
+            if (preset) {
+              const resolved = mod.resolvePlayer(srcId);
+              base = {
+                name: (preset.nameZh || preset.name || srcId) + " 副本",
+                description: preset.desc || "",
+                engine: preset.engine,
+                theme: preset.theme,
+                accent: resolved.accent || "",
+                config: {},
+                css: "",
+                js: "",
+              };
+            } else {
+              const src = readCustomPlayers(ctx).find((x) => x.id === srcId);
+              if (!src) return json({ ok: false, error: "clone source not found" }, 404);
+              base = { ...src, name: (src.name || "播放器") + " 副本" };
+            }
+          }
+          const id = "custom-" + randomUUID().slice(0, 8);
+          const merged = pickPlayerFields(body, base || { name: body?.name || "我的播放器" });
+          const player = await normalizeCustomPlayer(skill.dir, { ...merged, id }, null);
+          const list = readCustomPlayers(ctx);
+          list.unshift(player);
+          writeCustomPlayers(ctx, list);
+          return json({ ok: true, player });
+        } catch (e) {
+          return json({ ok: false, error: (e as Error)?.message || String(e) }, 400);
+        }
+      }
+
+      // PUT /players/:id -> update a custom player (presets are read-only)
+      if (p[0] === "players" && p.length === 2 && req.method === "PUT") {
+        const id = String(p[1] || "");
+        if (!CUSTOM_PLAYER_ID_RE.test(id)) return json({ ok: false, error: "invalid player id" }, 400);
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        const body = (await req.json().catch(() => null)) as any;
+        try {
+          const mod = await loadPlayerModule(skill.dir);
+          if ((typeof mod.listPlayers === "function" ? mod.listPlayers() : []).some((x: any) => x.id === id)) {
+            return json({ ok: false, error: "preset players are read-only; clone it first" }, 400);
+          }
+          const list = readCustomPlayers(ctx);
+          const idx = list.findIndex((x) => x.id === id);
+          if (idx < 0) return json({ ok: false, error: "player not found" }, 404);
+          const merged = pickPlayerFields(body, list[idx]);
+          const player = await normalizeCustomPlayer(skill.dir, merged, { ...list[idx], id });
+          list[idx] = player;
+          writeCustomPlayers(ctx, list);
+          return json({ ok: true, player });
+        } catch (e) {
+          return json({ ok: false, error: (e as Error)?.message || String(e) }, 400);
+        }
+      }
+
+      // DELETE /players/:id -> delete a custom player (presets are protected)
+      if (p[0] === "players" && p.length === 2 && req.method === "DELETE") {
+        const id = String(p[1] || "");
+        if (!CUSTOM_PLAYER_ID_RE.test(id)) return json({ ok: false, error: "invalid player id" }, 400);
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        try {
+          const mod = await loadPlayerModule(skill.dir);
+          if ((typeof mod.listPlayers === "function" ? mod.listPlayers() : []).some((x: any) => x.id === id)) {
+            return json({ ok: false, error: "preset players cannot be deleted" }, 400);
+          }
+          const list = readCustomPlayers(ctx);
+          const next = list.filter((x) => x.id !== id);
+          if (next.length === list.length) return json({ ok: false, error: "player not found" }, 404);
+          writeCustomPlayers(ctx, next);
+          return json({ ok: true, deleted: id });
+        } catch (e) {
+          return json({ ok: false, error: (e as Error)?.message || String(e) }, 500);
+        }
       }
 
       // ---- template catalog (open-source HTML templates served on demand from aiti-docs) ----
@@ -1092,13 +1291,14 @@ export default {
         }
       }
 
-      // POST /publish { deckPath, target, deploy?, repo?, voice?: boolean, tts?: {...}, outDir?: string }
+      // POST /publish { deckPath, target, deploy?, repo?, voice?: boolean, tts?: {...}, outDir?: string, player?: string, playerAccent?: string, playerTheme?: string }
       // -> static site (+ optional push/deploy). voice=true (default) synthesizes missing
       // narration audio into the deck assets so the published site carries its own speech;
       // voice=false builds a silent site (no audio copied, player speech disabled).
       if (p[0] === "publish" && p.length === 1 && req.method === "POST") {
         const body = (await req.json().catch(() => null)) as null | {
           deckPath?: unknown; target?: unknown; deploy?: unknown; repo?: unknown; voice?: unknown; tts?: unknown; outDir?: unknown;
+          player?: unknown; playerAccent?: unknown; playerTheme?: unknown; playerConfig?: unknown;
         };
         const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
         if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
@@ -1121,6 +1321,7 @@ export default {
         const outDir = path.join(outDirPick.dir || deckDir, `publish-${stem}`);
         let runDeck = deckPath;
         let tempDeck = "";
+        let tempPlayerSpec = "";
         let generated = 0, reused = 0;
         const failed: number[] = [];
         const warnings: string[] = [];
@@ -1192,6 +1393,20 @@ export default {
           }
         }
         const runArgs = [runDeck, "--out", outDir, "--target", target];
+        if (typeof body?.player === "string" && body.player.trim()) {
+          const pid = body.player.trim();
+          const custom = readCustomPlayers(ctx).find((x) => x.id === pid);
+          if (custom) {
+            tempPlayerSpec = path.join(os.tmpdir(), `aiti-ppt-player-${randomUUID()}.json`);
+            writeFileSync(tempPlayerSpec, JSON.stringify({ ...custom, id: pid }));
+            runArgs.push("--player-spec", "@" + tempPlayerSpec);
+          } else {
+            runArgs.push("--player", pid);
+          }
+        }
+        if (typeof body?.playerAccent === "string" && /^#[0-9a-fA-F]{3,8}$/.test(body.playerAccent.trim())) runArgs.push("--player-accent", body.playerAccent.trim());
+        if (typeof body?.playerTheme === "string" && body.playerTheme.trim()) runArgs.push("--player-theme", body.playerTheme.trim());
+        if (body?.playerConfig && typeof body.playerConfig === "object" && !Array.isArray(body.playerConfig)) runArgs.push("--player-config", JSON.stringify(body.playerConfig));
         if (!withVoice) runArgs.push("--no-voice");
         if (body?.deploy) {
           if (target === "github-pages") {
@@ -1227,6 +1442,7 @@ export default {
           });
         } finally {
           if (tempDeck) { try { rmSync(tempDeck, { force: true }); } catch { /* ignore */ } }
+          if (tempPlayerSpec) { try { rmSync(tempPlayerSpec, { force: true }); } catch { /* ignore */ } }
         }
       }
 
