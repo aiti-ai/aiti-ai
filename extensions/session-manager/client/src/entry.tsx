@@ -57,7 +57,7 @@
   } catch { /* noop */ }
 })();
 
-import { __setCtx, t, apiUrl, useState, useEffect, useRef, getExtService } from "./host-shim";
+import { __setCtx, t, apiUrl, useState, useEffect, useRef, getExtService, ensureMaterialized, onExtServiceChange } from "./host-shim";
 import { buildAtText, openNewSession } from "@aiti-ai/ext-shared/new-session-cwd";
 import { initDockCollapseSync } from "@aiti-ai/ext-shared/ext-float-dock";
 import {
@@ -277,6 +277,14 @@ const AcquireIcon = ({ size = 12 }: { size?: number }) => (
 
 function NewSessionUploadButton(props: { cwd: string | null; isMobile: boolean }) {
   const [open, setOpen] = useState(false);
+  // Quickstart is lazy now: ensure it on the welcome composer row and re-render when its
+  // `open` service lands, so the split dropdown (Get a workspace…) appears without a remount.
+  const [, forceAcquire] = useState(0);
+  useEffect(() => {
+    void ensureMaterialized("aiti-quickstart");
+    const off = onExtServiceChange((key) => { if (key === "aiti-quickstart.open") forceAcquire((v) => v + 1); });
+    return off;
+  }, []);
   // split 下拉：aiti-quickstart.open 服务在位才提供「获取工作区…」；菜单开态 + 外点关
   const acquireSvc = getExtService<{ open?: unknown }>("aiti-quickstart.open") as { open?: unknown } | null;
   const hasAcquire = Boolean(acquireSvc && typeof acquireSvc.open === "function");

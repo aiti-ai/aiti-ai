@@ -10,16 +10,9 @@
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { apiUrl, t, extFeatures, onFeatureChange } from "./host-shim";
-import { usePresent, useBlockCollapsed, DockBody, isSidebarDockState, sidebarZoneOf } from "@aiti-ai/ext-shared/ext-float-dock";
+import { useBlockCollapsed } from "@aiti-ai/ext-shared/ext-float-dock";
 import { fmtBytes, fmtRate, fmtUptime, histPush } from "../../core.cjs";
-
-export const SY_KEY = "aiti-sysmon:panel";
-
-/** Complete URL form of the extension-local dock icon (five-form contract, {url}).
- *  Extension assets serve under /api/extensions/<id>/assets/<relpath>. */
-export function gaugeIconUrl(): string {
-  return apiUrl("/api/extensions/aiti-sysmon/assets/icons/gauge.svg");
-}
+import { SY_KEY } from "./sysmon-shared";
 
 const DOCS_URL = "https://aiti.pw/extensions/aiti-sysmon.html";
 
@@ -110,7 +103,7 @@ function MeterBar(props: { pct: number; color?: string }) {
   );
 }
 
-function SnapshotApp() {
+export function SnapshotApp() {
   const collapsed = useBlockCollapsed(SY_KEY)[0];
   const [visible, setVisible] = useState(typeof document === "undefined" || document.visibilityState === "visible");
   const [data, setData] = useState<any>(null);
@@ -293,17 +286,3 @@ function SnapshotApp() {
     </div>
   );
 }
-
-/** Left sidebar dock face: unified DockBody chrome, renders only while docked. */
-export function SysmonDockFace() {
-  const st = usePresent(SY_KEY);
-  const open = isSidebarDockState(st);
-  if (!open) return null;
-  return (
-    <DockBody itemKey={SY_KEY} title={t("系统状态")} icon={{ url: gaugeIconUrl() }} chrome="section" kind="dockable"
-      zones={[sidebarZoneOf(SY_KEY)]} defaultZone={sidebarZoneOf(SY_KEY)}>
-      <SnapshotApp />
-    </DockBody>
-  );
-}
-

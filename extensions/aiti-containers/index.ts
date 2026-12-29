@@ -225,6 +225,7 @@ export default {
   ],
 
   ui: {
+    clientImmediately: false,
     toolbar: [
       { id: "containers-open", label: "i18n:ac.toolbar.label", title: "i18n:ac.toolbar.title", icon: "icon.svg" },
     ],

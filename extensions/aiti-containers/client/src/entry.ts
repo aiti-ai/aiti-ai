@@ -1741,7 +1741,7 @@ export default function register(ctx: Record<string, any>) {
   hostCtx = ctx as Record<string, any>;
   apiUrlFn = (ctx.apiUrl as ((p: string) => string) | undefined) || null;
 
-  ctx.registerItems?.("toolbar", [{ id: "containers-open", render: ToolbarButton, meta: { label: t("ac.toolbar.label") } }]);
+  ctx.registerItems?.("toolbar", [{ id: "containers-open", render: ToolbarButton, meta: { label: t("ac.toolbar.label"), onClick: () => setOpen(true) } }]);
   ctx.registerItems?.("dialogs", [{ id: "containers-dialog", render: DialogsSlot }]);
   try {
     (ctx as any).registerExtService?.("aiti-containers.open", (opts?: Record<string, unknown>) => {

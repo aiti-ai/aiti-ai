@@ -303,7 +303,7 @@ export function registerCustomAgentClient(ctx, config) {
 			title: "i18n:it.panel.title",
 			icon: "icons/bot.svg",
 			onClick: () => {
-				if (!moduleSetOpen) return;
+				if (!moduleSetOpen) { pendingOpen = true; return; }
 				moduleSetOpen((o) => !o);
 				if (moduleSetView) moduleSetView({ mode: "list" });
 			},
@@ -316,6 +316,9 @@ export function registerCustomAgentClient(ctx, config) {
 
 	let moduleSetOpen = null;
 	let moduleSetView = null;
+	// Static-entry click can arrive right after materialization, before the dialog
+	// component mounts and publishes its setters: remember the intent and apply on mount.
+	let pendingOpen = false;
 
 	function emptyForm() {
 		return { label: "", id: "", idTouched: false, driver: "generic", command: "", probe: "",
@@ -369,6 +372,7 @@ export function registerCustomAgentClient(ctx, config) {
 		useEffect(() => {
 			moduleSetOpen = setOpen;
 			moduleSetView = setView;
+			if (pendingOpen) { pendingOpen = false; setOpen(true); }
 			return () => {
 				if (moduleSetOpen === setOpen) moduleSetOpen = null;
 				if (moduleSetView === setView) moduleSetView = null;

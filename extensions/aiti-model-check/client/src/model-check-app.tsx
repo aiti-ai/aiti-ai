@@ -13,7 +13,8 @@ import { useGate, usePresent, DockBody, openFloat, closePanel, isSidebarDockStat
 import { useDockCommands, useDockHeaderState, useDockHeaderStateOf, requestDockCommand, writeBlockCollapsed } from "@aiti-ai/ext-shared/ext-float-dock";
 import type { DockHeaderAction } from "@aiti-ai/ext-shared/ext-float-dock";
 
-export const MC_KEY = "aiti-model-check:panel";
+import { MC_KEY } from "./mc-shared";
+import { askNotifyPermission, fmtRecoverDur } from "./recover-watcher";
 import { fmtUnitPrice } from "./money";
 
 declare global {
@@ -37,54 +38,6 @@ const jsonBody = (o: unknown) => ({ headers: { "content-type": "application/json
 let mcCtx: Record<string, any> | null = null;
 export function setMcCtx(ctx: Record<string, any>) { mcCtx = ctx; }
 
-// ── 限流到期提醒（recover）：mc:recover 订阅 + 浏览器通知（entry 调用 initRecoverWatcher）────
-// 服务端纯时间检查的产物（长期限流模型的预计恢复时间到点）→ 页面常驻监听：
-// 浏览器系统通知（点击打开面板）+ window 事件转发（面板打开时就地刷新待验证列表）。
-export type RecoverAlert = { provider: string; model: string; alertAt: number; limitedSince?: number; limitedMs?: number };
-
-function subscribeRecoverEvents(cb: (frame: any) => void): () => void {
-  // 事件总线 topics 唯一（白名单 mc:recover）；总线未启用 → no-op（面板记录兜底）
-  const topicsSvc = extSvc<((h: (f: any) => void, types: string[]) => { off: () => void }) | undefined>("aiti-event-bus.subscribe-topics");
-  if (!topicsSvc) return () => {};
-  const sub = topicsSvc((frame: any) => { if (frame && frame.type === "mc:recover") { try { cb(frame); } catch { /* noop */ } } }, ["mc:recover"]);
-  return () => { try { sub.off(); } catch { /* noop */ } };
-}
-
-const fmtRecoverDur = (ms: number) => {
-  if (ms == null || ms < 0) return "-";
-  const h = ms / 3600000;
-  if (h < 48) return (Math.round(h * 10) / 10) + t(" 小时");
-  return Math.floor(h / 24) + t(" 天 ") + Math.round(h % 24) + t(" 小时");
-};
-
-/** 浏览器通知（页面开着即收）：每个到点模型一条，tag 去重；点击打开模型检查面板。 */
-function showRecoverNotifications(alerts: RecoverAlert[]) {
-  try {
-    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-    for (const a of alerts || []) {
-      const n = new Notification("⏰ " + a.provider + "/" + a.model + t(" 限流预计已恢复"), {
-        body: t("记录的预计恢复时间 ") + new Date(a.alertAt).toLocaleString("zh-CN", { hour12: false }) + t(" 已到点")
-          + (a.limitedMs ? t("（已持续限流 ") + fmtRecoverDur(a.limitedMs) + ")" : "") + t(" · 打开面板点「测」验证"),
-        tag: "mc-recover-" + a.provider + "/" + a.model,
-      });
-      n.onclick = () => { try { window.focus(); window.__aitiModelCheckOpen?.(); n.close(); } catch { /* noop */ } };
-    }
-  } catch { /* 通知不可用（权限/环境）→ 静默，面板记录兜底 */ }
-}
-
-/** 页面级恢复提醒监听（entry register 调用一次）：mc:recover → 浏览器通知 + window 事件转发。 */
-export function initRecoverWatcher(): () => void {
-  return subscribeRecoverEvents((frame: any) => {
-    const alerts: RecoverAlert[] = Array.isArray(frame.alerts) ? frame.alerts : [];
-    showRecoverNotifications(alerts);
-    try { window.dispatchEvent(new CustomEvent("aiti-model-check:recover", { detail: frame })); } catch { /* noop */ }
-  });
-}
-
-/** 浏览器通知权限（需用户手势里调用；permission 非 default 时无操作）。 */
-export async function askNotifyPermission() {
-  try { if (typeof Notification !== "undefined" && Notification.permission === "default") await Notification.requestPermission(); } catch { /* noop */ }
-}
 // UI feature（extman 管理）：顶部工具条是否单独显示「📡 模型」按钮。默认隐藏（从模型向导「检查」入口进入）。
 // 稳定机制：host 统一拉取（manifest）填共享 store；extman 变更 → host 原地 patch → ctx.onFeatureChange 通知——扩展零请求/零轮询。
 export const featToolbar = () =>

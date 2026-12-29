@@ -34,11 +34,8 @@ export default {
     // the static click forwarder materializes the client on first use. Consumer extensions
     // call ensureMaterialized("service-tunnels") before using its client services.
     clientImmediately: false,
-    // Second, independent trigger: the host materializes prefetchOnIdle extensions at the
-    // first idle window after interaction (never before hydration/LCP). Covers restored
-    // dock tabs / banners that do not come from a click; registry's lazy-flag diagnostic
-    // treats this as a deterministic trigger.
-    prefetchOnIdle: true,
+    // No prefetchOnIdle: restored dock tabs / banners materialize on their first
+    // interaction (accepted trade-off — saves ~840KB of automatic post-interaction load).
     toolbar: [{ id: "ports", label: "i18n:st.ports.label", title: "i18n:st.ports.title", icon: "icons/globe.svg" }],
     // composerTools static placeholder (the composer control row under the chat input, next to
     // the timeline / run-status entries) — lazy zero-bundle entry: the host draws a 32×32 globe

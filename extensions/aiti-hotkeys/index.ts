@@ -22,6 +22,32 @@ export default {
   keywords: ["keyboard", "shortcuts", "hotkeys", "keys", "rebind", "快捷键", "键位", "键盘", "速查", "改键"],
   client: "dist/aiti-hotkeys.mjs",
   ui: {
+    clientImmediately: false,
+    // Static entries so the lazy client keeps its toolbar button and App Center command
+    // cards before materialization (clicks go through the static click forwarder →
+    // registered meta.onClick). Keybinding actions (ext.aiti-hotkeys.*) also materialize
+    // the owner on first press via the host dispatcher's ensureOwner path.
+    toolbar: [{
+      id: "hotkeys-open",
+      label: "i18n:ui.open.label",
+      title: "i18n:ui.open.title",
+      icon: "icons/key-round.svg",
+    }],
+    commands: [
+      {
+        id: "hotkeys-open",
+        label: "i18n:ui.open.label",
+        title: "i18n:ui.open.title",
+        icon: "icons/key-round.svg",
+        keywords: ["hotkeys", "keyboard", "shortcuts"],
+      },
+      {
+        id: "hotkeys-help",
+        label: "i18n:ui.help.label",
+        title: "i18n:ui.help.title",
+        keywords: ["shortcuts", "hotkeys", "help"],
+      },
+    ],
     i18n: {
       en: {
         "kb.openModelSelector": "Select model",

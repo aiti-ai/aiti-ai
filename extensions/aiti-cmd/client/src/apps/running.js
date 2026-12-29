@@ -39,6 +39,11 @@ export function createRunningApp(kit, store, deps) {
     // Full-log window lives in the aiti-cmd-log extension: the row button only exists
     // when its open service is present (hooks must sit above the early return below).
     const FULLLOG_SERVICE = "aiti-cmd-log.openFullLog";
+    // aiti-cmd-log is lazy: materialize it when the running panel opens so the per-row
+    // "full log" button appears (the service-up subscription below re-renders).
+    useEffect(() => {
+      try { kit.ctx?.ensureMaterialized?.("aiti-cmd-log"); } catch { /* older host */ }
+    }, []);
     const [fullSvc, setFullSvc] = useState(() => kit.ctx?.getExtService?.(FULLLOG_SERVICE) || null);
     useEffect(() => {
       const ctx = kit.ctx;

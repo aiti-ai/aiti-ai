@@ -48,12 +48,11 @@ export default {
 
   ui: {
     clientImmediately: false,
-    // Also delivered through the pickWorkItem cross-extension service and the
-    // aiti-folder commit-actions slot (the "Work item" button registers from the
-    // client mount) — materialize in the first idle window so both entry points
-    // are ready without opening a surface first.
+    // Cross-extension consumers (aiti-folder wi-pick, session-manager project
+    // settings) call ensureMaterialized("aiti-codehub") before using client
+    // services; the static toolbar entries materialize on click. No idle prefetch:
+    // the 440KB client stays off the first user interaction.
     clientLazyVia: "service",
-    prefetchOnIdle: true,
     toolbar: [
       { id: "open-workitems", label: "i18n:ch.dock.workitems", title: "i18n:ch.toolbar.title", icon: "icons/workitems.svg" },
       { id: "open-code", label: "i18n:ch.toolbar.code", title: "i18n:ch.toolbar.codeTitle", icon: "icons/repo.svg" },

@@ -141,9 +141,9 @@ export default {
   ui: {
     // Runtime-registered entry (client/src/index.js: the run-status button in the composer row).
     composerTools: [],
-    // Always-on: the composerTools run-status entry must be visible before the first open,
-    // which a lazy client cannot provide (static slot items carry no render). Bundle ~600KB raw
-    // / ~136KB gzip (xterm included) — accepted trade-off, see docs/aiti-cmd-three-apps-split-plan.md §2.4.
+    // Thin eager entry keeps the always-on composerTools run-status button, globals/services,
+    // message recognition providers and lazy slot wrappers. Heavy UI (apps + terminal + xterm)
+    // lives in a split chunk loaded on first interaction (dialog open / terminal tab active).
     clientImmediately: true,
     // 懒加载 v2 M3批②：静态条目与 client 注册 id/icon 对齐
     toolbar: [{ id: "aiti-cmd-open", label: "i18n:cmd.open.label", title: "i18n:cmd.open.title", icon: "icons/terminal.svg" }],

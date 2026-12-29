@@ -52,11 +52,10 @@ test("manifest contract: composerTools is a declarable ui slot", () => {
 
 test("service-tunnels ships a two-stage composer entry", () => {
   // Two-stage entry: the manifest declares a zero-bundle placeholder (same id as the client
-  // registration) and the client takes over rendering once it materializes. The client is now
-  // materialized eagerly (clientImmediately + prefetchOnIdle) because a lazy-only entry left the
-  // panel unreachable on packaged installs — the placeholder contract itself is unchanged.
-  assert.match(serviceTunnelsEntry, /clientImmediately: true/);
-  assert.match(serviceTunnelsEntry, /prefetchOnIdle: true/);
+  // registration) and the client takes over rendering once the static click forwarder
+  // materializes it. The client stays lazy with no idle prefetch (on-demand loading only).
+  assert.match(serviceTunnelsEntry, /clientImmediately: false/);
+  assert.doesNotMatch(serviceTunnelsEntry, /prefetchOnIdle: true/);
   assert.match(
     serviceTunnelsEntry,
     /composerTools: \[\{ id: "ports-entry", label: "i18n:st\.ports\.label", title: "i18n:st\.ports\.title", icon: "icons\/globe\.svg" \}\]/,

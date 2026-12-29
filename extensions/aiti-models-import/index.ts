@@ -96,6 +96,7 @@ export default {
   client: "dist/aiti-models-import.mjs",
 
   ui: {
+    clientImmediately: false,
     toolbar: [
       { id: "aiti-models-import-open", label: "i18n:mi.open.label", title: "i18n:mi.open.title", icon: "icons/import.svg" },
     ],

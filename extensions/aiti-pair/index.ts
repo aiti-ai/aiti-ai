@@ -23,8 +23,9 @@ export default {
 
   // lazy-load v2 static entry declaration: ids aligned with the client registerItems (zero flicker across materialization); right-panel dock = doc-center-style two-face shape
   ui: {
+    clientImmediately: false,
     rightFileDock: [{ id: "pair", label: "i18n:it.pair.label" }],
-    toolbar: [{ id: "pair", label: "i18n:it.pair.label" }],
+    toolbar: [{ id: "pair", label: "i18n:it.pair.label", title: "i18n:it.pair.title", icon: "icon.svg" }],
     // English manifest-text overrides (name/description/feature labels); zh source lives in the manifest.
     i18n: {
       "zh-CN": {

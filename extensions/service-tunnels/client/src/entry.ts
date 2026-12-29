@@ -9,7 +9,7 @@
  * API 走 /api/extensions/service-tunnels/*（宿主 catch-all 分发，DNS-rebinding
  * 门禁由宿主完成）。文件打开经 aiti_open_file postMessage（宿主 AppShell 监听）。
  */
-import { __setCtx, extSvc, openFileInHost, setHostCwd, translate } from "./host-shim";
+import { __setCtx, extSvc, openFileInHost, setHostCwd, translate, ensureMaterialized, onExtSvcChange } from "./host-shim";
 import { useI18n as useI18nShim } from "./host-shim";
 // 库 CATALOG 新域键合并进 I18N（构建期静态；模块副作用——必须先于消费组件求值）
 import "./lib-i18n";
@@ -31,6 +31,8 @@ function setDialog(v: boolean, tab: "ports" | "self" | "users" = initialTab) {
   if (v) openFloat(ST_KEY); else closePanel(ST_KEY);
 }
 function openDialog(tab: "ports" | "self" | "users" = "ports", opts?: { port?: number }) {
+  // aiti-containers may be lazy: materialize before the dialog reads its port-map/open services.
+  void ensureMaterialized("aiti-containers");
   const port = opts && Number.isFinite(Number(opts.port)) ? Math.trunc(Number(opts.port)) : 0;
   if (port > 0) initialPort = port;
   setDialog(true, tab);
@@ -154,7 +156,18 @@ export default function register(ctx: {
   function DialogsSlot() {
     const st = usePresent(ST_KEY);
     const [dismissed, setDismissed] = useState(false);
-    useEffect(() => { if (st === "floating") setDismissed(false); }, [st]);
+    const [, bumpContainers] = useState(0);
+    useEffect(() => {
+      const off = onExtSvcChange((key) => { if (key.startsWith("aiti-containers.")) bumpContainers((v) => v + 1); });
+      return () => { try { off?.(); } catch { /* ignore */ } };
+    }, []);
+    useEffect(() => {
+      if (st === "floating") {
+        setDismissed(false);
+        void ensureMaterialized("aiti-containers");
+      }
+    }, [st]);
+    if (st !== "floating" || dismissed) return null;
     if (st !== "floating" || dismissed) return null;
     return h(ServicesDialog, {
       onClose: () => {
@@ -172,6 +185,12 @@ export default function register(ctx: {
   // 3.5) 右栏停靠 face（rightFileDock item "ports" → 复合 id = ST_KEY）：仅 docked:right-panel 渲染
   function TunnelDockFace() {
     const st = usePresent(ST_KEY);
+    const [, bumpContainersDock] = useState(0);
+    useEffect(() => {
+      const off = onExtSvcChange((key) => { if (key.startsWith("aiti-containers.")) bumpContainersDock((v) => v + 1); });
+      return () => { try { off?.(); } catch { /* ignore */ } };
+    }, []);
+    useEffect(() => { if (st === "docked:right-panel") void ensureMaterialized("aiti-containers"); }, [st]);
     if (st !== "docked:right-panel") return null;
     return h(DockBody, {
       itemKey: ST_KEY, zone: "right-panel", title: "服务端口", chrome: "tab",

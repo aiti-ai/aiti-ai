@@ -114,10 +114,22 @@ function ToolboxHost() {
 export default function register(ctx: Record<string, unknown>) {
   __setCtx(ctx);
   const api = ctx as {
-    registerItems?: (slot: string, items: Array<{ id: string; render: unknown; meta?: Record<string, unknown> }>) => void;
+    registerItems?: (slot: string, items: Array<{ id: string; render: unknown; feature?: string; meta?: Record<string, unknown> }>) => void;
     disposeItems?: (slot: string, ids: string[]) => void;
     getFeatures?: () => Record<string, boolean | string>;
     onFeatureChange?: (cb: () => void) => () => void;
+  };
+
+  // Static-entry click forwarder has no slot props: resolve the current session snapshot
+  // from the host session service (fallback: window cwd) so the panel opens with real data.
+  const openFromStatic = () => {
+    let snapshot: Snapshot = { sessionId: null, cwd: null };
+    try {
+      const sess = (ctx as any).getExtService?.("pi-web.session")?.get?.() as { sessionId?: string | null; cwd?: string | null } | undefined;
+      if (sess) snapshot = { sessionId: sess.sessionId ?? null, cwd: sess.cwd ?? null };
+      if (!snapshot.cwd && typeof window !== "undefined") snapshot.cwd = (window as unknown as { __piWebCwd?: string | null }).__piWebCwd ?? null;
+    } catch { /* older host: open with empty snapshot */ }
+    openToolbox(snapshot);
   };
 
   const apply = () => {
@@ -125,7 +137,7 @@ export default function register(ctx: Record<string, unknown>) {
     const enabled = features["toolbox.show"] !== false;
     api.disposeItems?.("composerTools", ["toolbox"]);
     if (enabled) {
-      api.registerItems?.("composerTools", [{ id: "toolbox", render: ToolboxButton, meta: { label: "i18n:tb.button.label", title: "i18n:tb.button.title" } }]);
+      api.registerItems?.("composerTools", [{ id: "toolbox", render: ToolboxButton, feature: "toolbox.show", meta: { label: "i18n:tb.button.label", title: "i18n:tb.button.title", onClick: openFromStatic } }]);
     }
   };
 

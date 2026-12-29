@@ -35,13 +35,14 @@ export default {
   ],
 
   ui: {
+    clientImmediately: false,
     // composerTools is an always-mounted host slot: the extension only gets
     // materialized for it when the manifest statically declares the slot
     // (declaredSlots drives the on-demand load; an immediate extension is
     // pulled up on the slot's first render and its runtime registration then
     // replaces this declaration — nothing renders from it).
     composerTools: [
-      { id: "toolbox", label: "i18n:tb.button.title", title: "i18n:tb.button.title", icon: "icons/wrench.svg" },
+      { id: "toolbox", label: "i18n:tb.button.title", title: "i18n:tb.button.title", icon: "icons/wrench.svg", feature: "toolbox.show" },
     ],
     i18n: {
       "zh-CN": {

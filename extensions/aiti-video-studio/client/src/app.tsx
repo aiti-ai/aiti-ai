@@ -1090,7 +1090,9 @@ export function DemoStudioPanel(props?: { face?: VsFace; active?: boolean }): an
     setModalMsg("");
   };
 
-  const openAcquireWorkspace = () => {
+  const openAcquireWorkspace = async () => {
+    // Quickstart is lazy: materialize it on demand before probing its open service.
+    try { await Promise.resolve((getHostCtx() as any)?.ensureMaterialized?.("aiti-quickstart")); } catch { /* old host / disabled */ }
     const svc = extSvc<{ open?: () => void }>("aiti-quickstart.open");
     if (!svc || typeof svc.open !== "function") {
       setModalMsg("aiti-quickstart 未启用：请先在扩展管理中启用「快速上手 / Workspace Hub」");

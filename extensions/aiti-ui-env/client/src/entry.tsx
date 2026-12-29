@@ -1,28 +1,56 @@
 /**
- * aiti-ui-env · client 入口（JSX + TypeScript + vite 构建）。
+ * aiti-ui-env · client entry (JSX + TypeScript, vite lib build).
  *
- * register(ctx) 装配：
- *   - toolbar 🖥️ 按钮（模块级 setPanelOpen 开关，toggle 打开/关闭）
- *   - dialogs 面板（显示环境管理：4 模式 / 环境卡 / VNC / RDP / 预览 / 安装状态）
- *
- * 构建：node tools/build-client.mjs   （或 npm run build:client）
- * 部署：node tools/deploy.mjs         （自动先构建再整目录同步）
+ * Thin eager entry: keeps the manifest-static toolbar toggle, the composer display
+ * picker and the newSessionPreparers hook available before paint, while the heavy
+ * environment dialog / VNC / preview panel chunk loads on demand when opened.
  */
-import { __setCtx } from "./host-shim";
+import { __setCtx, useEffect, useState } from "./host-shim";
 import { getPendingDisplay } from "./new-session-display";
-import { togglePanelFromToolbar, UiEnvDialog, UiEnvDockFace, SessionDisplayPicker } from "./ui-env-app";
+import { SessionDisplayPicker } from "./session-display-picker";
+import { usePresent, presentState, openFloat, closePanel } from "@aiti-ai/ext-shared/ext-float-dock";
+
+const UIENV_KEY = "aiti-ui-env:panel";
+
+/** Module-level toggle for the static toolbar click forwarder. */
+function togglePanelFromToolbar() {
+  if (presentState(UIENV_KEY) === "closed") openFloat(UIENV_KEY);
+  else closePanel(UIENV_KEY);
+}
+
+/** Load a component from the heavy app chunk once `when` becomes true. */
+function useLazyComponent(loader: () => Promise<() => any>, when: boolean) {
+  const [Comp, setComp] = useState<null | (() => any)>(null);
+  useEffect(() => {
+    if (!when || Comp) return;
+    let alive = true;
+    loader().then((c) => { if (alive) setComp(() => c); }).catch(() => { /* chunk load failed */ });
+    return () => { alive = false; };
+  }, [when, Comp]);
+  return Comp;
+}
+
+function LazyUiEnvDialog() {
+  const st = usePresent(UIENV_KEY);
+  const Comp = useLazyComponent(async () => (await import("./ui-env-app")).UiEnvDialog, st !== "closed");
+  if (st === "closed" || !Comp) return null;
+  return <Comp />;
+}
+
+function LazyUiEnvDockFace() {
+  const st = usePresent(UIENV_KEY);
+  const Comp = useLazyComponent(async () => (await import("./ui-env-app")).UiEnvDockFace, st !== "closed");
+  return Comp ? <Comp /> : null;
+}
 
 export default function register(ctx: Record<string, unknown>) {
-  // 重要：必须在任何 JSX 组件渲染前调用（host-shim 模块级持 ctx）
   __setCtx(ctx);
 
   const registerItems = ctx.registerItems as ((slot: string, items: unknown[]) => void) | undefined;
-  registerItems?.("dialogs", [{ id: "ui-env-dialog", render: UiEnvDialog }]);
-  // Linux-only per-session display picker; the component renders null on Windows/macOS.
+  registerItems?.("dialogs", [{ id: "ui-env-dialog", render: LazyUiEnvDialog }]);
+  // Linux-only session display picker (renders null on unsupported platforms).
   registerItems?.("composerTools", [{ id: "session-display", render: SessionDisplayPicker, meta: { label: "i18n:会话显示环境" } }]);
-  // Pre-session display choice: the picker stages it before a session id exists;
-  // this preparer ships it with the creation request so the host applies it to the
-  // very first spawned process (see new-session-display.ts).
+  // Pre-session display choice: stage it before a session id exists and ship it with creation.
   registerItems?.("newSessionPreparers", [{
     id: "ui-env-session-display",
     meta: {
@@ -32,9 +60,7 @@ export default function register(ctx: Record<string, unknown>) {
       },
     },
   }]);
-  // aiti-float dock v3（P3 批）：右栏可选（保守无 default，open 默认仍浮窗）
-  registerItems?.("rightFileDock", [{ id: "panel", render: UiEnvDockFace, meta: { title: "i18n:uiEnv.open" } }]);
-  // 懒加载 v2 两段式：声明式条目（无 render）
+  registerItems?.("rightFileDock", [{ id: "panel", render: LazyUiEnvDockFace, meta: { title: "i18n:uiEnv.open" } }]);
   registerItems?.("toolbar", [{
     id: "ui-env-toolbar",
     meta: {
@@ -44,5 +70,5 @@ export default function register(ctx: Record<string, unknown>) {
       onClick: () => togglePanelFromToolbar(),
     },
   }]);
-  try { console.log("[aiti-ui-env] client 已挂载（toolbar 触发 → dialogs 渲染）"); } catch {}
+  try { console.log("[aiti-ui-env] client mounted (thin entry; heavy panel chunk lazy)"); } catch {}
 }

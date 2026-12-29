@@ -8,13 +8,87 @@
  *
  * Build: node tools/build-client.mjs   Deploy: node tools/deploy.mjs
  */
-import { __setCtx } from "./host-shim";
+import { __setCtx, useEffect, useState, t } from "./host-shim";
 import {
   present, presentState, onPresentChange, sidebarZoneOf, seedDockDefault, seedBlockCollapsedDefault,
   declareDockZones, readBlockDismissed, FLOAT_INSTALLED_EVENT,
+  usePresent, useBlockCollapsed, DockBody, isSidebarDockState, useDockHeaderStateOf, type DockHeaderAction,
 } from "@aiti-ai/ext-shared/ext-float-dock";
-import { ProcTreeDockFace, ProcTreePage, PT_KEY, ptIconUrl } from "./app";
+import { PT_KEY, ptIconUrl } from "./proc-tree-shared";
 import { PID_FILTER_EVENT, type OpenPidService } from "./proc-focus";
+
+/** Sidebar dock face: thin DockBody shell; the tree implementation (heavy app chunk)
+ *  loads on demand only while the block is expanded, so the collapsed default costs
+ *  nothing beyond this wrapper. */
+function ProcTreeDockFace() {
+  const st = usePresent(PT_KEY);
+  const open = isSidebarDockState(st);
+  const collapsed = useBlockCollapsed(PT_KEY)[0];
+  const headerState = useDockHeaderStateOf(PT_KEY);
+  const total = typeof headerState.total === "number" ? headerState.total : undefined;
+  const actions: DockHeaderAction[] = [
+    { id: "open-float", title: t("打开完整面板"), icon: <OpenFloatIcon />, visibility: "always", onClick: () => { try { present(PT_KEY, "float"); } catch { /* ignore */ } } },
+  ];
+  if (!open) return null;
+  return (
+    <DockBody itemKey={PT_KEY} title={t("子进程管理")} icon={{ url: ptIconUrl() }} chrome="section" kind="dockable"
+      count={total}
+      zones={[sidebarZoneOf(PT_KEY)]} defaultZone={sidebarZoneOf(PT_KEY)}
+      headerActions={actions}>
+      <LazyDockSummary enabled={!collapsed} onOpenFloat={() => { try { present(PT_KEY, "float"); } catch { /* ignore */ } }} />
+    </DockBody>
+  );
+}
+
+function LazyDockSummary(props: { enabled: boolean; onOpenFloat: () => void }) {
+  const [Comp, setComp] = useState<null | ((p: { enabled: boolean; onOpenFloat: () => void }) => any)>(null);
+  useEffect(() => {
+    if (!props.enabled || Comp) return;
+    let alive = true;
+    import("./app").then((m) => { if (alive) setComp(() => m.DockSummary); }).catch(() => { /* chunk load failed */ });
+    return () => { alive = false; };
+  }, [props.enabled, Comp]);
+  if (!props.enabled || !Comp) return null;
+  return <Comp {...props} />;
+}
+
+function OpenFloatIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M15 3h6v6" /><path d="M10 14 21 3" /><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+    </svg>
+  );
+}
+
+/** Floating panel shell: data-ext-float contract stays in the eager entry so aiti-float
+ *  sees the element immediately on present(); the heavy body loads on demand. */
+function ProcTreePage() {
+  const st = usePresent(PT_KEY);
+  const [Comp, setComp] = useState<null | (() => any)>(null);
+  useEffect(() => {
+    if (st !== "floating" || Comp) return;
+    let alive = true;
+    import("./app").then((m) => { if (alive) setComp(() => m.ProcTreePageInner); }).catch(() => { /* chunk load failed */ });
+    return () => { alive = false; };
+  }, [st, Comp]);
+  if (st !== "floating") return null;
+  return (
+    <div
+      data-ext-float="1"
+      data-ext-float-key={PT_KEY}
+      data-ext-float-w={980}
+      data-ext-float-h={640}
+      data-ext-float-min-w={340}
+      data-ext-float-min-h={300}
+      data-ext-float-full="1"
+      data-ext-float-dock={`${sidebarZoneOf(PT_KEY)} right-panel`}
+      data-ext-float-dock-default={sidebarZoneOf(PT_KEY)}
+      style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%", minWidth: 0, background: "var(--bg,elevated)", border: "1px solid var(--border,#333)", borderRadius: 10, overflow: "hidden", boxShadow: "0 18px 50px rgba(0,0,0,0.45)" }}
+    >
+      {Comp ? <Comp /> : null}
+    </div>
+  );
+}
 
 const DOCK_STACK_SERVICE = "aiti-float.dockstack";
 

@@ -227,6 +227,7 @@ export default {
   // first click materializes the client (staticClickForwarder) and forwards the
   // onClick — the dock face then registers into the sidebar slot on demand.
   ui: {
+    clientImmediately: false,
     // Toolbar toggle = open/close the dock panel; also makes the extension a
     // bar-capable entry in the app-center pin grid (with icon).
     toolbar: [{ id: "aiti-cmd-log-open", label: "i18n:cl.toolbar.label", title: "i18n:cl.toolbar.title", icon: "icons/log.svg" }],
@@ -234,9 +235,11 @@ export default {
     // The dock face registers this slot from the client (lazy v2: nothing to
     // paint at boot) — the declaration tells the host the slot set up front.
     sidebarExplorerDock: [],
-    // Chat tool-call action row (the estimate action next to Log). Declared so
-    // the lazy client is allowed to register it on first card expansion.
-    toolCallActions: [],
+    // Chat tool-call action row (Log / download / estimate). Must stay NON-EMPTY in
+    // the manifest: the server only exposes non-empty slot arrays, and the interactive
+    // toolCallActions slot uses this declaration to materialize the client on the
+    // first expanded tool card (the static item itself is never rendered).
+    toolCallActions: [{ id: "bash-log-actions", label: "i18n:cl.log.button" }],
     // Follow view docked in the right panel (registered by the client when docked).
     rightFileDock: [],
     i18n: {

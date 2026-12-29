@@ -75,6 +75,38 @@ const APP_CENTER_SERVICE = "aiti-app-center.api";
  *  软依赖同 app-center——缺席/禁用/用户 ✕ 关闭（renderQuickstart 返回 null）→ 回退现状。 */
 const QUICKSTART_SERVICE = "aiti-quickstart.api";
 
+/** DockStack all-collapsed filler (app center + quickstart). Materializes the two lazy
+ *  extensions only when this filler actually renders (all blocks collapsed) — mounting
+ *  the sidebar no longer pulls their ~218KB on every page load. */
+function SidebarDockFiller(props: {
+  appCenterApi?: { renderAppCenter: (opts?: { header?: unknown }) => any };
+  quickstartApi?: { renderQuickstart: () => any };
+}) {
+  const { appCenterApi, quickstartApi } = props;
+  useEffect(() => {
+    if (appCenterApi && quickstartApi) return;
+    // Defer two frames so restoration effects settle first (e.g. the volatile
+    // projects block expanding from a stale persisted collapse record): a filler
+    // rendered only for that first frame must not materialize lazy clients.
+    let cancelled = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = requestAnimationFrame(() => {
+      if (cancelled) return;
+      raf2 = requestAnimationFrame(() => {
+        if (cancelled) return;
+        if (!appCenterApi) void ensureMaterialized("aiti-app-center");
+        if (!quickstartApi) void ensureMaterialized("aiti-quickstart");
+      });
+    });
+    return () => { cancelled = true; cancelAnimationFrame(raf1); cancelAnimationFrame(raf2); };
+  }, [appCenterApi, quickstartApi]);
+  if (!appCenterApi) {
+    return quickstartApi ? <div style={{ padding: "0 12px" }}>{quickstartApi.renderQuickstart()}</div> : null;
+  }
+  return appCenterApi.renderAppCenter({ header: quickstartApi ? quickstartApi.renderQuickstart() : null });
+}
+
 /** aiti-ai-schedule 面板 itemKey（schedule-app SCHED_KEY 同源契约）。本地常量而非跨扩展
  *  import：只为一个字符串内联整个 schedule-app 模块图不值得（DirectoryBrowser 先例是
  *  有意复用组件才内联）。 */
@@ -451,10 +483,6 @@ export function SidebarContentDock(props: Record<string, any>) {
 
   /* ── 文件夹/任务区块 provider 物化（懒扩展跳板）+ 文件夹多实例（v2：faces 在 aiti-folder）── */
   useEffect(() => { void ensureMaterialized("aiti-folder"); }, []);
-  // 应用中心（懒扩展）：挂载即物化——DockStack 全折叠空白需要它随时可渲染（bundle 纯 UI 无重依赖）
-  useEffect(() => { void ensureMaterialized("aiti-app-center"); }, []);
-  // 快速上手（懒扩展）：同上——引导卡随时可渲染（缺席/关闭态 renderQuickstart 返回 null，filler 自然回退）
-  useEffect(() => { void ensureMaterialized("aiti-quickstart"); }, []);
   // [开页方案 §1 F4，2026-09-12] 子代理舰队 / 定时任务区块不再在此处物化：
   // 二者的 sidebarExplorerDock 声明已由宿主登记为 manifest 静态条目，DockStack 会渲染
   // 「静态壳」（标题+折叠态），用户展开/点击时才 ctx.ensureMaterialized —— 开页零拉取
@@ -790,14 +818,7 @@ export function SidebarContentDock(props: Record<string, any>) {
           blocks={blocks}
           dockSlot="sidebarExplorerDock"
           staticShell={StaticDockShell}
-          filler={(appCenterApi || quickstartApi)
-            ? () => {
-                // Standalone guide (no app center): the DockStack spacer has no padding,
-                // so restore the 12px side gutter the filler no longer carries itself.
-                if (!appCenterApi) return quickstartApi ? <div style={{ padding: "0 12px" }}>{quickstartApi.renderQuickstart()}</div> : null;
-                return appCenterApi.renderAppCenter({ header: quickstartApi ? quickstartApi.renderQuickstart() : null });
-              }
-            : undefined}
+          filler={() => <SidebarDockFiller appCenterApi={appCenterApi} quickstartApi={quickstartApi} />}
           slotExtra={{
             cwd: cwdState,
             // fileName/folderName 兜底（2026-09-15 修复）：文件夹树回调只给路径（aiti-folder

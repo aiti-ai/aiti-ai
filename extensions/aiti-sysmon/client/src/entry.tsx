@@ -12,13 +12,38 @@
  *
  * Build: node tools/build-client.mjs   Deploy: node tools/deploy.mjs
  */
-import { __setCtx } from "./host-shim";
+import { __setCtx, useEffect, useState, t } from "./host-shim";
 import {
   declareDockZones, sidebarZoneOf, seedDockDefault, seedBlockCollapsedDefault,
   present, readBlockDismissed, FLOAT_INSTALLED_EVENT,
+  usePresent, DockBody, isSidebarDockState,
 } from "@aiti-ai/ext-shared/ext-float-dock";
-import { SysmonDockFace, SY_KEY, gaugeIconUrl } from "./sysmon-app";
+import { SY_KEY, gaugeIconUrl } from "./sysmon-shared";
 import { TopChips, sysmonTooltipLine } from "./topchips";
+
+/** Thin dock face: outer DockBody chrome renders eagerly; the sampling app (heavy chunk)
+ *  loads on demand only while the block body is mounted (expanded). */
+function SysmonDockFace() {
+  const st = usePresent(SY_KEY);
+  const open = isSidebarDockState(st);
+  if (!open) return null;
+  return (
+    <DockBody itemKey={SY_KEY} title={t("系统状态")} icon={{ url: gaugeIconUrl() }} chrome="section" kind="dockable"
+      zones={[sidebarZoneOf(SY_KEY)]} defaultZone={sidebarZoneOf(SY_KEY)}>
+      <LazySnapshotApp />
+    </DockBody>
+  );
+}
+
+function LazySnapshotApp() {
+  const [Comp, setComp] = useState<null | (() => any)>(null);
+  useEffect(() => {
+    let alive = true;
+    import("./sysmon-app").then((m) => { if (alive) setComp(() => m.SnapshotApp); }).catch(() => { /* chunk load failed */ });
+    return () => { alive = false; };
+  }, []);
+  return Comp ? <Comp /> : null;
+}
 
 const DOCK_STACK_SERVICE = "aiti-float.dockstack";
 

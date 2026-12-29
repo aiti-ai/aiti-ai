@@ -83,7 +83,7 @@ export default function register(ctx: Record<string, any>) {
     id: "aiti-ppt-open",
     render: ToolbarButton,
     feature: "behavior.showToolbar",
-    meta: { label: "i18n:ppt.open.label" },
+    meta: { label: "i18n:ppt.open.label", onClick: () => setPanelOpen(true) },
   }]);
   // A *.ppt.html file IS a PPT project (Video Studio: marker-file project):
   // opening it in the file panel goes straight to the PPT preview/editor.

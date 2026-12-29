@@ -368,6 +368,15 @@ export default {
 	client: "dist/custom-agent-client.mjs",
 
 	ui: {
+		clientImmediately: false,
+		// Static toolbar entry (id matches the client registration) so the lazy client keeps
+		// its toolbar button and App Center action card before materialization.
+		toolbar: [{
+			id: "aiti-custom-agent-panel",
+			label: "i18n:it.panel.label",
+			title: "i18n:it.panel.title",
+			icon: "icons/bot.svg",
+		}],
 		// English manifest-text overrides (name/description/feature labels); zh source lives in the manifest.
 		i18n: {
 			"zh-CN": {

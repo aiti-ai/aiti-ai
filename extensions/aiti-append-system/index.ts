@@ -74,8 +74,9 @@ export default {
   },
 
   ui: {
+    clientImmediately: false,
     toolbar: [
-      { id: "aiti-append-system-open", label: "i18n:ap.open.label", title: "i18n:ap.open.title", icon: "icons/pen-line.svg" },
+      { id: "aiti-append-system-open", label: "i18n:ap.open.label", title: "i18n:ap.open.title", icon: "icons/pen-line.svg", feature: "behavior.showToolbar" },
     ],
     i18n: {
       "zh-CN": {

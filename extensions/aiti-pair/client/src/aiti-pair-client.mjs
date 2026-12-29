@@ -454,7 +454,7 @@ function pairWindowSize() {
       }));
   }
 
-  ctx.registerItems?.("toolbar", [{ id: "pair", render: PairToolbarButton, meta: { label: "i18n:it.pair.label" } }]);
+  ctx.registerItems?.("toolbar", [{ id: "pair", render: PairToolbarButton, meta: { label: "i18n:it.pair.label", onClick: () => { try { presentPair("open"); } catch { /* ignore */ } } } }]);
   ctx.registerItems?.("dialogs", [{ id: "pair", render: PairDialog, meta: { label: "i18n:it.pair.label.2" } }]);
   ctx.registerItems?.("rightFileDock", [{ id: "pair", render: DockPair, meta: { label: "i18n:it.pair.label", title: "i18n:it.pair.title" } }]);
 }

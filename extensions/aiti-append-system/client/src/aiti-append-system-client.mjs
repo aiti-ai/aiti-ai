@@ -274,14 +274,14 @@ export default function register(c) {
     id: "aiti-append-system-open",
     render: ToolbarButton,
     feature: "behavior.showToolbar",
-    meta: { label: "i18n:it.open.label" },
+    meta: { label: "i18n:it.open.label", onClick: () => { try { aasSetOpen(true); } catch (e) { /* ignore */ } } },
   }]);
   // pages 面板：常驻注册（不带 feature）→ 扩展管理器随时可「打开」
   ctx.registerItems("pages", [{
     id: "aiti-append-system-panel",
     render: PanelDialog,
     meta: {
-      open: () => { try { window.__aitiAppendSystemOpen && window.__aitiAppendSystemOpen(); } catch (e) {} },
+      open: () => { try { aasSetOpen(true); } catch (e) {} },
     },
   }]);
   // aiti-float dock v3（P3 批）：右栏「提示词」tab（face 参数防双实例同渲；id 拼后 = AAS_KEY）

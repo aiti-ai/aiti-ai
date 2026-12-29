@@ -8,7 +8,7 @@ import {
   ghStatus, ghRefresh, type ConfigPayload, type ProviderInfo, type GhStatusResult,
 } from "./api";
 import { Btn, ErrBox, friendlyError, Ic, ICONS, Input, Select, Section, S, Spinner, tf, toast, useLocaleTick, useNarrow } from "./ui";
-import { extSvc, subscribeBus } from "./host-shim";
+import { extSvc, subscribeBus, ensureMaterialized } from "./host-shim";
 import { InstanceTree, instanceStatusText } from "./instance-picker";
 import { SETTINGS_PROVIDER_KEY } from "./keys";
 import { applyConfig, emitChanged, instanceTitle, loadConfig } from "./store";
@@ -17,6 +17,14 @@ import { currentSession } from "./session-binding";
 
 export function SettingsPanel(p: { compact?: boolean }) {
   useLocaleTick();
+  // Quickstart is lazy: materialize once when the settings panel opens, then re-render
+  // so the integration check row reflects its `open` service.
+  const [, forceQuickstart] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    void ensureMaterialized("aiti-quickstart").then(() => { if (alive) forceQuickstart((v) => v + 1); });
+    return () => { alive = false; };
+  }, []);
   /* Narrow screens cannot hold the master/detail split (220px list + form):
    * the list and the account form become two full-width views with a back link. */
   const narrow = useNarrow();

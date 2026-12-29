@@ -54,8 +54,14 @@ for (const extDir of targets) {
   }
   const clientDir = resolve(extDir, "dist");
   mkdirSync(clientDir, { recursive: true });
-  copyFileSync(resolve(root, "dist/aiti-sysmon-client.mjs"), resolve(clientDir, "aiti-sysmon-client.mjs"));
-  console.log("[deploy] client → " + resolve(clientDir, "aiti-sysmon-client.mjs"));
+  // Copy every build artifact (thin entry + split chunks); drop stale chunks.
+  const { readdirSync, rmSync } = await import("node:fs");
+  const built = readdirSync(resolve(root, "dist")).filter((f) => /\.(mjs|js)$/.test(f));
+  for (const f of built) copyFileSync(resolve(root, "dist", f), resolve(clientDir, f));
+  for (const f of readdirSync(clientDir)) {
+    if (/\.(mjs|js)$/.test(f) && !built.includes(f)) rmSync(resolve(clientDir, f), { force: true });
+  }
+  console.log("[deploy] client → " + resolve(clientDir) + " (" + built.length + " files)");
 }
 console.log("[deploy] done. Activate: POST /api/extensions/reload (or restart pi-web); client refreshes on page reload");
 

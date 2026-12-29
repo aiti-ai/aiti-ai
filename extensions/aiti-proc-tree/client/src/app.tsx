@@ -16,11 +16,7 @@ import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
 import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
 import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 
-export const PT_KEY = "aiti-proc-tree:panel";
-
-export function ptIconUrl(): string {
-  return apiUrl("/api/extensions/aiti-proc-tree/assets/icons/process-tree.svg");
-}
+import { PT_KEY, ptIconUrl } from "./proc-tree-shared";
 
 // ---------------------------------------------------------------- types
 
@@ -1011,7 +1007,7 @@ function DockRow(props: { node: ProcNode; depth: number; expanded: Set<number>; 
  *  toolbar and per-row actions). Reports the process total to the dock header
  *  (count badge). Sampling runs only while mounted, so collapsing the block
  *  stops the loop (no commands registered → collapse unmounts the content). */
-function DockSummary(props: { enabled: boolean; onOpenFloat: () => void }) {
+export function DockSummary(props: { enabled: boolean; onOpenFloat: () => void }) {
   const features = extFeatures();
   const intervalSec = num(features.interval, 2, 1, 30);
   const limit = num(features.limit, 200, 0, 2000);
@@ -1144,35 +1140,7 @@ export function ProcTreeDockFace() {
   );
 }
 
-/** Floating panel (pages slot, data-ext-float contract). No inline min-width: a
- *  fixed 420px floor used to override the float's full-screen width:100%
- *  !important on a 390px phone, clipping the close button and action column off
- *  the right edge. The resize floor lives in data-ext-float-min-w instead. */
-export function ProcTreePage() {
-  const st = usePresent(PT_KEY);
-  if (st !== "floating") return null;
-  return (
-    <div
-      data-ext-float="1"
-      data-ext-float-key={PT_KEY}
-      data-ext-float-w={980}
-      data-ext-float-h={640}
-      data-ext-float-min-w={340}
-      data-ext-float-min-h={300}
-      data-ext-float-full="1"
-      data-ext-float-dock={`${sidebarZoneOf(PT_KEY)} right-panel`}
-      data-ext-float-dock-default={sidebarZoneOf(PT_KEY)}
-      style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%", minWidth: 0, background: "var(--bg,elevated)", border: "1px solid var(--border,#333)", borderRadius: 10, overflow: "hidden", boxShadow: "0 18px 50px rgba(0,0,0,0.45)" }}
-    >
-      <ProcTreeApp />
-    </div>
-  );
-}
-
-/** Register dock zones/defaults + auto-dock once (entry calls this). */
-export function initProcTreeDock(): void {
-  const zone = sidebarZoneOf(PT_KEY);
-  declareDockZones(PT_KEY, [zone], zone);
-  seedDockDefault(PT_KEY, zone);
-  seedBlockCollapsedDefault(PT_KEY, true);
+/** Floating panel body (the outer data-ext-float shell lives in the thin entry). */
+export function ProcTreePageInner() {
+  return <ProcTreeApp />;
 }

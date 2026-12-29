@@ -67,7 +67,7 @@ export default function register(ctx: Record<string, any>) {
   declareDockZones(FL_KEY, [FL_ZONE], FL_ZONE);
   seedDockDefault(FL_KEY, FL_ZONE);
   ctx.registerItems?.("rightFileDock", [{ id: "fulllog", render: FullLogDockFace, meta: { title: tr("cl.win.title", "Full log") } }]);
-  ctx.registerItems?.("composerTools", [{ id: "aiti-cmd-log-entry", render: ComposerEntry, meta: { label: tr("cl.toolbar.label", "Command log"), title: tr("cl.toolbar.title", "Command log") } }]);
+  ctx.registerItems?.("composerTools", [{ id: "aiti-cmd-log-entry", render: ComposerEntry, meta: { label: tr("cl.toolbar.label", "Command log"), title: tr("cl.toolbar.title", "Command log"), onClick: () => toggleDock() } }]);
   // Chat tool-call action row: Log / download / estimate (this extension's own
   // client renders them; the host only opens the generic slot).
   ctx.registerItems?.("toolCallActions", [{ id: "bash-log-actions", render: BashLogActions }]);

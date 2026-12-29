@@ -44,8 +44,14 @@ for (const extDir of targets) {
   console.log("[deploy] shared/effective-models.cjs → " + resolve(extDir, "effective-models.cjs"));
   const clientDir = resolve(extDir, "dist");
   mkdirSync(clientDir, { recursive: true });
-  copyFileSync(resolve(root, "dist/aiti-model-check-client.mjs"), resolve(clientDir, "aiti-model-check-client.mjs"));
-  console.log("[deploy] client → " + resolve(clientDir, "aiti-model-check-client.mjs"));
+  // Copy every build artifact (thin entry + split chunks); drop stale chunks.
+  const { readdirSync, rmSync } = await import("node:fs");
+  const built = readdirSync(resolve(root, "dist")).filter((f) => /\.(mjs|js)$/.test(f));
+  for (const f of built) copyFileSync(resolve(root, "dist", f), resolve(clientDir, f));
+  for (const f of readdirSync(clientDir)) {
+    if (/\.(mjs|js)$/.test(f) && !built.includes(f)) rmSync(resolve(clientDir, f), { force: true });
+  }
+  console.log("[deploy] client → " + resolve(clientDir) + " (" + built.length + " files)");
   // skills/ 递归拷贝（ai-helper 聚合帮助点；漏了会扫不到）
   const skillSrc = resolve(root, "skills");
   if (existsSync(skillSrc)) {

@@ -247,6 +247,7 @@ export default {
   },
 
   ui: {
+    clientImmediately: false,
     toolbar: [
       { id: "aiti-ppt-open", label: "i18n:ppt.open.label", title: "i18n:ppt.open.title", icon: "icons/monitor.svg", feature: "behavior.showToolbar" },
     ],

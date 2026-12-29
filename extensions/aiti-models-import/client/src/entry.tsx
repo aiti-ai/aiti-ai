@@ -31,7 +31,7 @@ export default function register(ctx: Record<string, unknown>) {
 
   const registerItems = ctx.registerItems as ((slot: string, items: unknown[]) => void) | undefined;
   const registerExtService = ctx.registerExtService as ((key: string, impl: unknown) => void) | undefined;
-  registerItems?.("toolbar", [{ id: "aiti-models-import-open", render: ImportButton, meta: { label: "i18n:mi.open.label", icon: "icons/import.svg" } }]);
+  registerItems?.("toolbar", [{ id: "aiti-models-import-open", render: ImportButton, meta: { label: "i18n:mi.open.label", icon: "icons/import.svg", onClick: () => setDialogOpen(true) } }]);
   registerItems?.("dialogs", [{ id: "aiti-models-import-dialog", render: ImportDialogSlot, meta: { label: "i18n:it.import.label" } }]);
 
   // Cross-extension open service (consumed by the quickstart card's "Import from an agent…"; the

@@ -21,7 +21,7 @@
  * extra is read-only data (slot-extra red line): widgets receive { cwd, isMobile, area };
  * every action goes through a service.
  */
-import { useState, useEffect, t, extSvc, apiUrl, onExtServiceChange } from "./host-shim";
+import { useState, useEffect, t, extSvc, apiUrl, onExtServiceChange, ensureMaterialized } from "./host-shim";
 import { buildShortcutRows, type ShortcutRow } from "./quickstart-logic";
 import { MenuActionRow } from "@aiti-ai/ext-shared/menu-row";
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
@@ -645,6 +645,9 @@ function modelsImportService(): { open: () => void } | null {
 function useImportServiceReady(): boolean {
   const [, force] = useState(0);
   useEffect(() => {
+    // aiti-models-import is lazy: materialize it when the welcome card needs its CTA,
+    // otherwise the service probe would stay null and the entry never appears.
+    if (!modelsImportService()) void ensureMaterialized("aiti-models-import");
     const off = onExtServiceChange((k) => { if (k === "aiti-models-import.open") force((v) => v + 1); });
     return () => { try { off?.(); } catch { /* ignore */ } };
   }, []);

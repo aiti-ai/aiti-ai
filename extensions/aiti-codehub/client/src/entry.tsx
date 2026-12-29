@@ -5,7 +5,7 @@
  * floating dialogs, the shared settings dialog, the workspace-hub clone source and
  * cross-extension services.
  */
-import { __setCtx, extSvc, regSvc, t } from "./host-shim";
+import { __setCtx, extSvc, regSvc, t, ensureMaterialized } from "./host-shim";
 import { closePanel, createDockFaces, openFloat, present, presentState, sidebarZoneOf, useGate } from "../../../_shared/ext-float-dock";
 import { WorkItemsPanel } from "./workitems";
 import { CodePanel } from "./code";
@@ -48,7 +48,9 @@ function openWork(): void {
   else openFloat(WORKITEMS_KEY);
 }
 
-function openHub(): void {
+async function openHub(): Promise<void> {
+  // Quickstart is lazy; materialize it on demand before probing its open service.
+  try { await ensureMaterialized("aiti-quickstart"); } catch { /* old host / disabled */ }
   const svc = extSvc<{ open?: () => void }>("aiti-quickstart.open");
   if (svc?.open) {
     svc.open();

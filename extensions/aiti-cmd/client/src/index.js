@@ -1,60 +1,38 @@
 /**
- * aiti-cmd client bundle — entry point (three dialog apps + entry points + bridges).
+ * aiti-cmd client · thin eager entry.
  *
- * Layout of this bundle:
- *   kit.js                    ctx-bound runtime (t/h/api/icons/terminal tables/alive keepalive)
- *   state.js                  app store (which window is open, which session is shown)
- *   window.js                 shared floating-window chrome + app switcher
- *   apps/favorites.js         ★ 命令收藏 (aiti-cmd-favorites)
- *   apps/running.js           ▶ 运行中   (aiti-cmd-running)
- *   apps/terminal.js          🖥 终端     (aiti-cmd-terminal)
- *   views/terminal-view.js    xterm PTY view (also used by the workspace tab)
- *   views/pi-command-view.js  agent bash live output
- *   views/session-info.js     session metadata card (id → name/cwd/model/usage; opens the session)
- *   views/command-detail.js   message-recognition command card (aiti-cmd-detail)
- *   views/workspace-terminal.js  terminalDock takeover + tab/dialog ownership state machine
- *   entry.js                  composerTools run-status entry
- *   sinks.js                  share-sink provider (commands as a favourite share target)
+ * Eager surface (small): composer run-status entry, cross-extension globals/services,
+ * window event / postMessage bridges, message-recognition topic providers, share sink,
+ * and lazy dialog/terminal slot registrations.
  *
- * Cross-extension surface kept unchanged: window.__aitiCmd (openCommand/openShell/openSession),
- * client services aiti-cmd.open-session / aiti-cmd.open-shell (+ new aiti-cmd.open-app),
- * the aiti-cmd:open-shell window event and the postMessage bridge for detached viewers.
+ * Heavy UI (window chrome, three dialog apps, terminal views + xterm) lives in heavy.js
+ * and is loaded on first real interaction: dialog opened, command detail requested,
+ * or a workspace terminal tab becomes active.
  */
 import { createKit } from "./kit.js";
 import { createStore, createUseStore } from "./state.js";
-import { createWindow } from "./window.js";
-import { createTerminalView } from "./views/terminal-view.js";
-import { createPiCommandView } from "./views/pi-command-view.js";
-import { createSessionInfoView } from "./views/session-info.js";
-import { createCommandDetail } from "./views/command-detail.js";
-import { createTabs } from "./views/workspace-terminal.js";
-import { createFavoritesApp } from "./apps/favorites.js";
-import { createRunningApp } from "./apps/running.js";
-import { createTerminalApp } from "./apps/terminal.js";
 import { createRunningEntry } from "./entry.js";
 import { registerShareSink } from "./sinks.js";
 
 export default function register(ctx) {
   const kit = createKit(ctx);
-  const { t, h, Ic, ICONS, api } = kit;
+  const { t, h, api } = kit;
   const store = createStore();
   const useStore = createUseStore(kit, store);
-  const { CmdWindow } = createWindow(kit, store);
 
-  const TerminalView = createTerminalView(kit);
-  const PiCommandView = createPiCommandView(kit);
-  const SessionInfoView = createSessionInfoView(kit);
-  const tabs = createTabs(kit, store, { TerminalView });
-  const CommandDetailPanel = createCommandDetail(kit, store, { useStore });
+  let heavy = null;
+  let heavyPromise = null;
+  const loadHeavy = () => {
+    if (!heavyPromise) {
+      heavyPromise = import("./heavy.js").then((m) => {
+        heavy = m.createHeavy(kit, store);
+        return heavy;
+      }).catch((e) => { heavyPromise = null; throw e; });
+    }
+    return heavyPromise;
+  };
 
-  const FavoritesApp = createFavoritesApp(kit, store, { CmdWindow, useStore, SANDBOX: kit.SANDBOX });
-  const RunningApp = createRunningApp(kit, store, { CmdWindow, PiCommandView, SessionInfoView, tabs, useStore, SOURCE_LABEL: kit.SOURCE_LABEL });
-  const TerminalApp = createTerminalApp(kit, store, { CmdWindow, TerminalView, tabs, useStore });
-  const RunningEntry = createRunningEntry(kit, store);
-
-  // ---------- 打开交互 shell（§3.3 前端「打开终端」下沉后端）----------
-  // POST /shell creates the session server-side (the command text never leaves the backend);
-  // the front end only renders the sid. → terminal app; resolves { ok, sessionId?, error? }
+  // ---------- shell helpers (backend creates sessions; front end only renders sid) ----------
   const createShell = (cwd, name) => {
     return fetch(api("/shell"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd: cwd || undefined, name: name || t("cmd.k325") }) })
       .then((x) => x.json()).catch(() => ({ ok: false, error: t("cmd.k336") }))
@@ -64,7 +42,6 @@ export default function register(ctx) {
         return { ok: true, sessionId: r.sessionId };
       });
   };
-  // render an existing session (the sid was created by the backend — ai-input suggest ⚡ / codebuddy …)
   const openSession = (sessionId, title) => {
     if (!sessionId) return;
     store.openApp("terminal", { sessionId: String(sessionId), title: title || (t("cmd.k82") + String(sessionId)) });
@@ -74,12 +51,9 @@ export default function register(ctx) {
   // ---------- global bridge (kept for backward compatibility) ----------
   if (typeof window !== "undefined" && !window.__aitiCmd) {
     window.__aitiCmd = { openCommand, openShell: createShell, openSession };
-    // cross-extension client services (new consumers use ctx.getExtService, never the global)
     try { ctx?.registerExtService?.("aiti-cmd.open-session", openSession); } catch { /* old core */ }
     try { ctx?.registerExtService?.("aiti-cmd.open-shell", createShell); } catch { /* old core */ }
-    // single cross-app entry: open-app("favorites"|"running"|"terminal", payload)
     try { ctx?.registerExtService?.("aiti-cmd.open-app", (app, payload) => store.openApp(String(app), payload || {})); } catch { /* old core */ }
-    // detached viewers (/viewer for aiti-folder / aiti-editor) ask the main window to open a shell
     window.addEventListener("message", (ev) => {
       if (ev.origin !== location.origin) return;
       const m = ev.data;
@@ -88,7 +62,6 @@ export default function register(ctx) {
         try { if (ev.source) ev.source.postMessage({ source: "aiti-cmd", type: "open-shell-result", reqId: m.reqId, ...result }, location.origin); } catch (e) { /* noop */ }
       });
     });
-    // host main-window event channel (AppShell sidebar terminal button / TerminalPanelBridge)
     window.addEventListener("aiti-cmd:open-shell", (ev) => {
       const cwd = ev.detail && typeof ev.detail.cwd === "string" ? ev.detail.cwd : undefined;
       if (cwd === undefined) return;
@@ -105,12 +78,11 @@ export default function register(ctx) {
           .then((r) => (r.ok ? r.json() : null)).catch(() => null);
         if (!j || !Array.isArray(j.commands) || !j.commands.length) return [];
         return j.commands.map((c) => {
-          // cd xxx && … → workdir becomes the run cwd, action is the command body (more accurate)
           const wd = c.workdir ? `${t("cmd.k195")}${c.workdir}\n` : "";
           return {
             type: "command",
             id: c.cmd,
-            match: c.cmd, // exact source text (hover highlighting in aiti-msg-smart)
+            match: c.cmd,
             label: c.cmd.length > 40 ? c.cmd.slice(0, 40) + "…" : c.cmd,
             danger: !!(c.danger && c.danger.length),
             unavailable: c.exists === false,
@@ -123,7 +95,6 @@ export default function register(ctx) {
       },
     });
 
-    // ---------- inline code recognition (inline-code-action) ----------
     ctx.registerTopicItem("inline-code-action", {
       id: "aiti-cmd-inline",
       recognize: async (text) => {
@@ -150,11 +121,45 @@ export default function register(ctx) {
   // ---------- share center: commands as a fixed favourite sink ----------
   registerShareSink(ctx, kit, store);
 
+  // ---------- lazy slot components ----------
+  // Generic dialog wrapper: mounts nothing until the store says it is open, then loads heavy.
+  function makeLazyDialog(appId, propName) {
+    return function LazyCmdDialog() {
+      const st = useStore();
+      const open = appId === "detail" ? !!st.detail : !!st.open[appId];
+      const [Comp, setComp] = kit.useState(null);
+      kit.useEffect(() => {
+        if (!open || Comp) return;
+        let alive = true;
+        loadHeavy().then((hv) => { if (alive) setComp(() => hv[propName]); }).catch(() => { /* chunk load failed */ });
+        return () => { alive = false; };
+      }, [open, Comp]);
+      if (!open || !Comp) return null;
+      return h(Comp);
+    };
+  }
+
+  const LazyFavorites = makeLazyDialog("favorites", "FavoritesApp");
+  const LazyRunning = makeLazyDialog("running", "RunningApp");
+  const LazyTerminal = makeLazyDialog("terminal", "TerminalApp");
+  const LazyDetail = makeLazyDialog("detail", "CommandDetailPanel");
+
+  // Workspace terminal tab takeover: load heavy only while the tab is actually active.
+  function LazyWorkspaceTerminalHost(props) {
+    const active = !!(props && props.active);
+    const [Comp, setComp] = kit.useState(null);
+    kit.useEffect(() => {
+      if (!active || Comp) return;
+      let alive = true;
+      loadHeavy().then((hv) => { if (alive) setComp(() => hv.WorkspaceTerminalHost); }).catch(() => { /* chunk load failed */ });
+      return () => { alive = false; };
+    }, [active, Comp]);
+    if (!active || !Comp) return null;
+    return h(Comp, props);
+  }
+
   // ---------- slots ----------
-  // toolbar ⚡ always opens the running app (D2). The label must say "Running": the app
-  // center renders this slot item as a card, so a stale "Saved commands" label made that
-  // card open the running window (and, under the en locale, collide with the favorites
-  // card in the app center's same-label dedupe).
+  // toolbar ⚡ always opens the running app (D2).
   ctx.registerItems("toolbar", [{
     id: "aiti-cmd-open",
     meta: {
@@ -170,17 +175,17 @@ export default function register(ctx) {
     { id: "aiti-cmd-app-running", render: () => null, meta: { label: t("cmd.app.running"), title: t("cmd.app.running.title"), icon: { svg: '<path d="m6 3 14 9-14 9V3z"/>' }, onClick: () => store.openApp("running") } },
     { id: "aiti-cmd-app-terminal", render: () => null, meta: { label: t("cmd.app.terminal"), title: t("cmd.app.terminal.title"), icon: { svg: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>' }, onClick: () => store.openApp("terminal") } },
   ]);
-  // dialogs: three app windows + the message-recognition card
+  // dialogs: three app windows + the message-recognition card (lazy heavy wrappers)
   ctx.registerItems("dialogs", [
-    { id: "aiti-cmd-favorites", render: FavoritesApp },
-    { id: "aiti-cmd-running", render: RunningApp },
-    { id: "aiti-cmd-terminal", render: TerminalApp },
-    { id: "aiti-cmd-detail", render: CommandDetailPanel },
+    { id: "aiti-cmd-favorites", render: LazyFavorites },
+    { id: "aiti-cmd-running", render: LazyRunning },
+    { id: "aiti-cmd-terminal", render: LazyTerminal },
+    { id: "aiti-cmd-detail", render: LazyDetail },
   ]);
-  // workspace terminal tab takeover (terminalDock): renders the terminal inline; single instance
-  // with the terminal window via the ownership state machine (views/workspace-terminal.js)
-  ctx.registerItems("terminalDock", [{ id: "workspace-terminal", render: tabs.WorkspaceTerminalHost }]);
+  // workspace terminal tab takeover (terminalDock)
+  ctx.registerItems("terminalDock", [{ id: "workspace-terminal", render: LazyWorkspaceTerminalHost }]);
   // composerTools: always-visible run-status entry (desktop icon row / mobile ＋ sheet bottom)
+  const RunningEntry = createRunningEntry(kit, store);
   try {
     ctx.registerItems("composerTools", [{ id: "aiti-cmd-running-entry", render: RunningEntry, meta: { label: t("cmd.app.entry.label"), title: t("cmd.app.entry.title") } }]);
   } catch (e) { /* old host without the slot */ }

@@ -614,7 +614,9 @@ export default {
   },
 
   ui: {
-    clientImmediately: true, // 限流到期提醒（recover）需页面常驻监听 mc:recover→浏览器通知（113KB bundle；懒加载 v2 的 M1 懒化对本功能让步）
+    // Thin eager entry keeps the page-level mc:recover notification watcher; the ~90KB panel app
+    // loads on demand via a dynamic chunk (first open / wizard embed).
+    clientImmediately: true,
     toolbar: [
       { id: "aiti-model-check-open", label: "i18n:mc.open.label", title: "i18n:mc.open.title", icon: "icons/radio.svg", feature: "behavior.showToolbar" },
     ],
