@@ -120,18 +120,25 @@ const CSS = `
 .ppt-btn.primary { background: #245bce; border-color: #245bce; color: #fff; }
 .ppt-btn.primary:hover { background: #1d4ed8; }
 .ppt-sel { padding: 5px 8px; border: 1px solid #d8d8d8; border-radius: 7px; background: #ffffff; color: #1a1a1a; font-size: 12.5px; }
-.ppt-pubmask { position: fixed; inset: 0; z-index: 2147483500; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
-.ppt-pubbox { width: min(560px, calc(100vw - 24px)); background: #fff; color: #1a1a1a; border-radius: 12px; box-shadow: 0 16px 64px rgba(0,0,0,.3); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.ppt-pubmask { position: fixed; inset: 0; z-index: 2147482900; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
+.ppt-pubbox { width: min(560px, calc(100vw - 24px)); background: var(--bg-panel, #fff); color: var(--text, #1a1a1a); border: 1px solid var(--border, #e0e0e0); border-radius: 12px; box-shadow: 0 16px 64px rgba(0,0,0,.35); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+html.dark .ppt-pubbox { color-scheme: dark; }
 .ppt-pubhead { display: flex; align-items: center; gap: 8px; }
 .ppt-pubhead b { font-size: 14px; }
-.ppt-pubhead .ppt-x { margin-left: auto; }
+.ppt-pubhead .ppt-x { margin-left: auto; color: var(--text-muted, #666); }
+.ppt-pubhead .ppt-x:hover { background: var(--bg-hover, #eee); color: var(--text, #1a1a1a); }
 .ppt-optsrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.ppt-optslabel { font-weight: 600; font-size: 12.5px; color: #374151; }
+.ppt-pubbox input[type="checkbox"] { accent-color: var(--accent, #245bce); }
+.ppt-optslabel { font-weight: 600; font-size: 12.5px; color: var(--text, #374151); }
 .ppt-optsdirrow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.ppt-optsdirrow .ppt-lib-input { flex: 1; min-width: 180px; }
-.ppt-optssub { color: #6b7280; font-size: 11.5px; line-height: 1.5; }
-.ppt-optssub.warn { color: #d97706; }
+.ppt-optsdirrow .ppt-lib-input { flex: 1; min-width: 180px; background: var(--bg, #fff); color: var(--text, #1a1a1a); border: 1px solid var(--border, #d8d8d8); border-radius: 7px; padding: 5px 8px; font-size: 12.5px; }
+.ppt-optssub { color: var(--text-muted, #6b7280); font-size: 11.5px; line-height: 1.5; }
+.ppt-optssub.warn { color: var(--warn, #d97706); }
 .ppt-optsactions { display: flex; justify-content: flex-end; gap: 8px; }
+.ppt-pubbox .ppt-btn { background: var(--bg, #fff); color: var(--text, #1a1a1a); border: 1px solid var(--border, #d8d8d8); }
+.ppt-pubbox .ppt-btn:hover { background: var(--bg-hover, #f0f0f0); }
+.ppt-pubbox .ppt-btn.primary { background: var(--accent, #245bce); border-color: var(--accent, #245bce); color: var(--accent-contrast, #fff); }
+.ppt-pubbox .ppt-btn.primary:hover { background: var(--accent-hover, #1d4ed8); }
 .ppt-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: #f1f3f8; border: 1px solid #e0e0e0; font-size: 11.5px; color: #666; }
 .ppt-chip b { color: #1a1a1a; font-weight: 600; }
 .ppt-chip button { border: none; background: none; cursor: pointer; color: inherit; padding: 0 0 0 2px; }
@@ -2471,6 +2478,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     }
     setExportPickBusy(true);
     setExportOptsMsg("");
+    // The host directory picker portals to document.body at a lower z-index than
+    // this dialog, so hide the site dialog while picking and reopen it afterwards.
+    setPublishDialogOpen(false);
     try {
       const picked = await svc.directory({ initialPath: exportOpts.dir || dirnameOfPath(deckPath) || wsDir || cwd || undefined });
       if (picked) {
@@ -2478,7 +2488,10 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         setExportOptsMsg("已选择：" + picked);
       }
     } catch { /* cancelled or service error */ }
-    finally { setExportPickBusy(false); }
+    finally {
+      setExportPickBusy(false);
+      setPublishDialogOpen(true);
+    }
   }
 
   function openFolderInApp(dir: string) {
