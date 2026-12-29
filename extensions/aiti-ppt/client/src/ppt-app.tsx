@@ -1117,7 +1117,14 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const presentThemeKey = presentPlayerDef.engine === "bespoke" ? (PRESENT_PLAYER_THEMES[presentPlayerDef.theme || ""] ? String(presentPlayerDef.theme) : "midnight") : "default";
   const presentPalette = PRESENT_PLAYER_THEMES[presentThemeKey] || PRESENT_PLAYER_THEMES.default;
   const presentAccent = /^#[0-9a-fA-F]{3,8}$/.test(String(presentPlayerDef.accent || "")) ? String(presentPlayerDef.accent) : presentPalette.accent;
-  const presentStyle = { "--ppt-p-bg": presentPalette.bg, "--ppt-p-fg": presentPalette.fg, "--ppt-p-muted": presentPalette.muted, "--ppt-p-panel": presentPalette.panel, "--ppt-p-border": presentPalette.border, "--ppt-p-accent": presentAccent } as any;
+  const presentStyle = {
+    "--ppt-p-bg": `var(--ppt-bg, ${presentPalette.bg})`,
+    "--ppt-p-fg": `var(--ppt-fg, ${presentPalette.fg})`,
+    "--ppt-p-muted": `var(--ppt-muted, ${presentPalette.muted})`,
+    "--ppt-p-panel": `var(--ppt-panel, ${presentPalette.panel})`,
+    "--ppt-p-border": `var(--ppt-border, ${presentPalette.border})`,
+    "--ppt-p-accent": `var(--ppt-accent, ${presentAccent})`,
+  } as any;
   const showPresentTimer = presentPlayerDef.engine === "bespoke" ? presentPlayerDef.config?.showTimer !== false : presentPlayerDef.config?.showTimer === true;
   const presentHudAutoHide = presentPlayerDef.engine === "bespoke" && presentPlayerDef.config?.hudAutoHide !== false;
   const presentPlayerOptions = presentPlayerChoices.length
