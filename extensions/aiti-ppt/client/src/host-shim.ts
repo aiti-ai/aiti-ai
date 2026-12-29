@@ -84,6 +84,17 @@ export function t(key: string, params?: Record<string, unknown>): string {
   return typeof fn === "function" ? fn(key, params) : key;
 }
 
+// ---------- Cross-extension client services ----------
+/** Read a cross-extension client service (ctx.getExtService); undefined when the provider is absent or lazy. */
+export function extSvc<T = unknown>(key: string): T | undefined {
+  return (_ctx as any)?.getExtService?.(key) as T | undefined;
+}
+/** Materialize a lazy extension's client on demand (ctx.ensureMaterialized); null when the host lacks the capability. */
+export function ensureMaterialized(id: string): Promise<unknown> | null {
+  const fn = (_ctx as any)?.ensureMaterialized as ((extId: string) => unknown) | undefined;
+  return typeof fn === "function" ? Promise.resolve(fn(id)) : null;
+}
+
 // ---------- Chat bridge (same outlet as the user's own input) ----------
 /** sendChatMessage(text, mode?): send text to the active chat composer; false when no chat input is mounted. */
 export function sendChatMessage(text: string, mode: "steer" | "followUp" = "followUp"): boolean {

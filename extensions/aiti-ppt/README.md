@@ -14,7 +14,9 @@ HTML deck ⇄ PowerPoint, inside pi-web.
   publishing (GitHub Pages / EdgeOne) with an optional "generate voice" choice:
   missing narration audio is synthesized with TTS into the site, or publish a
   silent site. The published player has a voice on/off toggle, six speeds
-  (0.5x-2x), and readable default pacing.
+  (0.5x-2x), and readable default pacing. The 导出选项 dialog centralizes the
+  export-audio switch and an optional export folder chosen with the folder
+  chooser (default: next to the deck; PPTX, video, site and batch exports use it).
 - New deck flow: start from a curated open-source template, from an AI prompt, or
   pick a template then add an AI instruction. The bilingual template catalog (zh/en HTML, previews, design guides and metadata)
   is served on demand from `https://aiti.pw/ppt-templates/` (aiti-docs) and cached locally;

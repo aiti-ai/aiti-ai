@@ -31,9 +31,9 @@ const deckHtml = (title, body) => `<!DOCTYPE html>
 </html>
 `;
 
-function apiCtx(tts) {
+function apiCtx(tts, pathParts = ["publish"]) {
   return {
-    path: ["publish"],
+    path: pathParts,
     searchParams: new URLSearchParams(),
     cacheDir: WORK,
     stateDir: WORK,
@@ -158,6 +158,42 @@ test("POST /publish (voice on, TTS unavailable): still publishes and reports a w
   const narr = readSiteNarration(html);
   for (const s of narr.slides) assert.equal(s.audio, undefined);
   assert.match(html, /id="ppt-voice"/);
+});
+
+test("POST /publish honors a custom outDir and rejects invalid outDirs across export APIs", async () => {
+  const deckPath = path.join(WORK, "outdir-deck.ppt.html");
+  writeFileSync(deckPath, deckHtml("OutDir Deck", "Custom output folder."));
+  const customRoot = path.join(WORK, "chosen-out");
+  mkdirSync(customRoot, { recursive: true });
+
+  const r = await ext.server.api(post({ deckPath, target: "local", voice: false, outDir: customRoot }), apiCtx(undefined));
+  const d = await r.json();
+  assert.equal(r.status, 200);
+  assert.equal(d.ok, true);
+  assert.equal(d.dir, path.join(customRoot, "publish-outdir-deck"));
+  assert.ok(existsSync(path.join(d.dir, "index.html")));
+  const manifest = JSON.parse(readFileSync(path.join(d.dir, "manifest.json"), "utf8"));
+  assert.equal(manifest.source, deckPath);
+  assert.equal(manifest.voiceIncluded, false);
+
+  const missing = path.join(WORK, "missing-dir");
+  const rel = "relative/path";
+  for (const [parts, url, payload] of [
+    [["publish"], "/publish", { deckPath, target: "local", voice: false }],
+    [["export"], "/export", { deckPath }],
+    [["video"], "/video", { deckPath }],
+    [["export-batch"], "/export-batch", { deckPaths: [deckPath] }],
+  ]) {
+    for (const outDir of [missing, rel]) {
+      const req = new Request(`http://127.0.0.1/api/extensions/aiti-ppt${url}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...payload, outDir }),
+      });
+      const res = await ext.server.api(req, apiCtx(undefined, parts));
+      assert.equal(res.status, 400, `${url} rejects ${outDir}`);
+      const body = await res.json();
+      assert.equal(body.ok, false);
+    }
+  }
 });
 
 test("POST /tts still serves synthesized audio (shared helper)", async () => {

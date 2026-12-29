@@ -270,6 +270,19 @@ function audioFileOf(deckPath: string, rel: string): string | null {
   return abs;
 }
 
+/** Validate an optional absolute export directory from the client (empty -> default location). */
+function resolveOutDir(value: unknown): { dir: string | null; error?: string } {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) return { dir: null };
+  if (!path.isAbsolute(raw)) return { dir: null, error: "导出目录必须是绝对路径" };
+  try {
+    if (!statSync(raw).isDirectory()) throw new Error("not a directory");
+  } catch {
+    return { dir: null, error: "导出目录不存在或不是文件夹：" + raw };
+  }
+  return { dir: raw };
+}
+
 type SpeechSynthesisResult = {
   ok: boolean;
   buffer?: Buffer;
@@ -495,16 +508,18 @@ export default {
         return json({ ok: true, html: readFileSync(file, "utf8") });
       }
 
-      // POST /export { html, mode?, selector?, width?, height?, template?: { name, base64 }, baseLayout?, lang? }
+      // POST /export { html, mode?, selector?, width?, height?, template?: { name, base64 }, baseLayout?, lang?, outDir? }
       if (p[0] === "export" && p.length === 1 && req.method === "POST") {
         const lenHeader = Number(req.headers.get("content-length") || 0);
         if (lenHeader > 40 * 1024 * 1024) return json({ ok: false, error: "request too large (40MB limit)" }, 413);
         const body = (await req.json().catch(() => null)) as null | {
           html?: unknown; mode?: unknown; selector?: unknown; width?: unknown; height?: unknown; deckPath?: unknown;
-          template?: { name?: unknown; base64?: unknown }; baseLayout?: unknown; lang?: unknown;
+          template?: { name?: unknown; base64?: unknown }; baseLayout?: unknown; lang?: unknown; outDir?: unknown;
         };
         const html = typeof body?.html === "string" ? body.html : "";
         const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
+        const outDirPick = resolveOutDir(body?.outDir);
+        if (outDirPick.error) return json({ ok: false, error: outDirPick.error }, 400);
         // Lazy decks export directly from their project file: no HTML round-trips through JSON.
         const useDeckPath = !html.trim() && isPptHtml(deckPath) && existsSync(deckPath);
         if (!html.trim() && !useDeckPath) return json({ ok: false, error: "html or deckPath is required" }, 400);
@@ -546,10 +561,11 @@ export default {
         const id = path.basename(workDir);
         const name = `deck-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}.pptx`;
         artifacts.set(id, { file: outPath, name, createdAt: Date.now() });
-        // Keep a project copy next to the deck so the AI (and the user) can open it later.
+        // Keep a project copy next to the deck (or in the chosen export folder) so the AI (and the user) can open it later.
         let savedPath: string | null = null;
         if (isPptHtml(deckPath) && existsSync(path.dirname(deckPath))) {
-          savedPath = deckPath.replace(/\.ppt\.html$/i, ".pptx");
+          const stem = path.basename(deckPath).replace(/\.ppt\.html$/i, "");
+          savedPath = outDirPick.dir ? path.join(outDirPick.dir, stem + ".pptx") : deckPath.replace(/\.ppt\.html$/i, ".pptx");
           try { copyFileSync(outPath, savedPath); } catch { savedPath = null; }
         }
         return json({ ok: true, id, name, size: statSync(outPath).size, summary, skill: skill.source, savedPath });
@@ -1012,12 +1028,15 @@ export default {
 
       // POST /video { deckPath } -> render MP4 through Video Studio
       if (p[0] === "video" && p.length === 1 && req.method === "POST") {
-        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown };
+        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; outDir?: unknown };
         const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
         if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
+        const outDirPick = resolveOutDir(body?.outDir);
+        if (outDirPick.error) return json({ ok: false, error: outDirPick.error }, 400);
         const skill = resolveSkillDir();
         if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
-        const videoPath = deckPath.replace(/\.ppt\.html$/i, ".mp4");
+        const stem = path.basename(deckPath).replace(/\.ppt\.html$/i, "");
+        const videoPath = outDirPick.dir ? path.join(outDirPick.dir, stem + ".mp4") : deckPath.replace(/\.ppt\.html$/i, ".mp4");
         const vsApi = apiBase(req) + "/api/extensions/aiti-video-studio";
         // No narration block in the deck -> draft narration from the visible slide text
         // and hand video.mjs a temporary copy (same dir so relative assets resolve).
@@ -1059,20 +1078,21 @@ export default {
         }
       }
 
-      // POST /publish { deckPath, target, deploy?, repo?, voice?: boolean, tts?: {...} }
+      // POST /publish { deckPath, target, deploy?, repo?, voice?: boolean, tts?: {...}, outDir?: string }
       // -> static site (+ optional push/deploy). voice=true (default) synthesizes missing
       // narration audio into the deck assets so the published site carries its own speech;
       // voice=false builds a silent site (no audio copied, player speech disabled).
       if (p[0] === "publish" && p.length === 1 && req.method === "POST") {
         const body = (await req.json().catch(() => null)) as null | {
-          deckPath?: unknown; target?: unknown; deploy?: unknown; repo?: unknown; voice?: unknown; tts?: unknown;
+          deckPath?: unknown; target?: unknown; deploy?: unknown; repo?: unknown; voice?: unknown; tts?: unknown; outDir?: unknown;
         };
         const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
         if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
         const skill = resolveSkillDir();
         if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
         const target = body?.target === "github-pages" || body?.target === "edgeone" ? body.target : "local";
-        const outDir = path.join(path.dirname(deckPath), `publish-${path.basename(deckPath).replace(/\.ppt\.html$/i, "")}`);
+        const outDirPick = resolveOutDir(body?.outDir);
+        if (outDirPick.error) return json({ ok: false, error: outDirPick.error }, 400);
         const withVoice = body?.voice !== false;
         const rawTts = body?.tts && typeof body.tts === "object" ? body.tts as Record<string, unknown> : {};
         const ttsOpts = {
@@ -1084,6 +1104,7 @@ export default {
         };
         const deckDir = path.dirname(deckPath);
         const stem = path.basename(deckPath).replace(/\.ppt\.html$/i, "");
+        const outDir = path.join(outDirPick.dir || deckDir, `publish-${stem}`);
         let runDeck = deckPath;
         let tempDeck = "";
         let generated = 0, reused = 0;
@@ -1270,17 +1291,20 @@ export default {
         });
       }
 
-      // POST /export-batch { deckPaths } -> export every deck to <deck>.pptx
+      // POST /export-batch { deckPaths, outDir? } -> export every deck to <deck>.pptx (or outDir/<stem>.pptx)
       if (p[0] === "export-batch" && p.length === 1 && req.method === "POST") {
-        const body = (await req.json().catch(() => null)) as null | { deckPaths?: unknown };
+        const body = (await req.json().catch(() => null)) as null | { deckPaths?: unknown; outDir?: unknown };
         const deckPaths = Array.isArray(body?.deckPaths) ? body.deckPaths.map(String).filter((d) => isPptHtml(d)) : [];
         if (!deckPaths.length) return json({ ok: false, error: "deckPaths required" }, 400);
+        const outDirPick = resolveOutDir(body?.outDir);
+        if (outDirPick.error) return json({ ok: false, error: outDirPick.error }, 400);
         const skill = resolveSkillDir();
         if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
         const results = [];
         for (const deckPath of deckPaths.slice(0, 50)) {
           if (!existsSync(deckPath)) { results.push({ path: deckPath, ok: false, error: "not found" }); continue; }
-          const outPath = deckPath.replace(/\.ppt\.html$/i, ".pptx");
+          const stem = path.basename(deckPath).replace(/\.ppt\.html$/i, "");
+          const outPath = outDirPick.dir ? path.join(outDirPick.dir, stem + ".pptx") : deckPath.replace(/\.ppt\.html$/i, ".pptx");
           const run = await runScript(skill.dir, "export.mjs", [deckPath, "-o", outPath, "--json"], 240_000);
           results.push({ path: deckPath, ok: run.code === 0, output: outPath, summary: parseSummary(run.stdout), error: run.code === 0 ? undefined : (run.stderr || run.stdout).slice(-800) });
         }
