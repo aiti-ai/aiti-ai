@@ -44,8 +44,9 @@ export function openFileKind(filePath) {
 
 /** A fresh opaque request id; the shell, launcher and page use it to dedupe retries. */
 export function newRequestId({ now = Date.now(), pid = process.pid, random = Math.random } = {}) {
+  const stamp = typeof now === "function" ? now() : now;
   const rand = Math.floor(random() * 0xffffffff).toString(16).padStart(8, "0");
-  return `${now.toString(36)}-${pid.toString(36)}-${rand}`;
+  return `${Number(stamp).toString(36)}-${pid.toString(36)}-${rand}`;
 }
 
 /**
@@ -83,7 +84,7 @@ export function createOpenFileState({
   now = Date.now,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
-  makeRequestId = () => newRequestId({ now }),
+  makeRequestId = () => newRequestId({ now: now() }),
 } = {}) {
   let current = null;
   let timer = null;

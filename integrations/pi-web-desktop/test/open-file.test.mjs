@@ -99,6 +99,8 @@ test("pending open-file state: set, subscribers, single latest, clear", () => {
   const second = state.set("/a/two.ppt.html");
   assert.equal(second.path, "/a/two.ppt.html");
   assert.ok(second.requestId);
+  assert.match(second.requestId, /^[a-z0-9]+-[a-z0-9]+-[a-f0-9]{8}$/, "default request id uses the numeric clock");
+  assert.doesNotMatch(second.requestId, /function|native code/);
   assert.equal(state.get().requestId, second.requestId);
 
   // expiry fires once and clears the pending entry (single timeout, no polling)
