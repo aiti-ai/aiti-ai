@@ -13,6 +13,7 @@ const extensionStatusBarSource = await readFile(new URL("./ExtensionStatusBar.ts
 const mcpConfigSource = await readFile(new URL("./McpConfig.tsx", import.meta.url), "utf8");
 const mcpSignInSource = await readFile(new URL("./McpSignIn.tsx", import.meta.url), "utf8");
 const mcpAddSource = await readFile(new URL("./McpAddServer.tsx", import.meta.url), "utf8");
+const mcpRecommendedSource = await readFile(new URL("./McpRecommended.tsx", import.meta.url), "utf8");
 
 /** The declarations of the first `selector {` rule in a stylesheet. */
 function cssRule(css, selector) {
@@ -117,6 +118,7 @@ test("keeps Settings › MCP usable in the 190px phone sidebar", () => {
   assert.match(cssRule(settingsCssSource, ".mcp-config-chip"), /max-width: 100%;[\s\S]*?overflow-wrap: anywhere;[\s\S]*?white-space: normal;/);
   assert.match(cssRule(settingsCssSource, ".mcp-config-chips"), /flex-wrap: wrap;/);
   assert.match(cssRule(settingsCssSource, ".mcp-config-line"), /overflow-wrap: anywhere;/);
+  assert.match(cssRule(settingsCssSource, ".mcp-recommended-link"), /overflow-wrap: anywhere;/);
   // Sign in and Sign out wrap below each other, and the paste box gives way to its button.
   assert.match(cssRule(settingsCssSource, ".mcp-sign-in-actions"), /flex-wrap: wrap;/);
   assert.match(cssRule(settingsCssSource, ".oauth-paste-input"), /min-width: 0;/);
@@ -127,7 +129,7 @@ test("keeps Settings › MCP usable in the 190px phone sidebar", () => {
   // Every .mcp-* rule targets a class the panel (its Sign-in row, its add pane) renders, and every
   // class it renders has a rule, so a rename cannot leave a phone rule silently dead.
   const styled = new Set([...settingsCssSource.matchAll(/\.(mcp-[a-z-]+)/g)].map((match) => match[1]));
-  const rendered = new Set([...`${mcpConfigSource}\n${mcpSignInSource}\n${mcpAddSource}`.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\})/g)]
+  const rendered = new Set([...`${mcpConfigSource}\n${mcpSignInSource}\n${mcpAddSource}\n${mcpRecommendedSource}`.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\})/g)]
     .flatMap((match) => (match[1] ?? match[2]).split(/\s+/))
     .filter((name) => name.startsWith("mcp-")));
   assert.deepEqual([...styled].sort(), [...rendered].sort());

@@ -374,9 +374,13 @@ export function mcpEmptyDetailKey(serverCount: number, files: readonly McpConfig
  * else the first server (the project's first), else none, which shows the
  * empty state. Code mode is always there.
  */
-export function pickMcpSelection(groups: readonly McpServerGroup[], current: string | null): string | null {
+export function pickMcpSelection(
+  groups: readonly McpServerGroup[],
+  current: string | null,
+  recommendedKeys: readonly string[] = [],
+): string | null {
   const keys = groups.flatMap((group) => group.servers.map(mcpServerKey));
-  if (current === MCP_CODEMODE_SELECTION || (current !== null && keys.includes(current))) return current;
+  if (current === MCP_CODEMODE_SELECTION || (current !== null && (keys.includes(current) || recommendedKeys.includes(current)))) return current;
   return keys[0] ?? null;
 }
 

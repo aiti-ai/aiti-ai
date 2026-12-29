@@ -2378,6 +2378,27 @@
   color: var(--danger);
 }
 
+.mcp-sidebar-badge.is-on {
+  color: var(--accent);
+}
+
+/* Recommended MCP detail: the description runs the pane width, and the home
+   link wraps instead of widening it. */
+.mcp-recommended-description {
+  margin: 0;
+}
+
+.mcp-recommended-link {
+  color: var(--accent);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.mcp-recommended-link:hover,
+.mcp-recommended-link:focus-visible {
+  text-decoration: underline;
+}
+
 .mcp-sidebar-group-empty {
   padding: 1px 8px 5px;
   color: var(--text-dim);

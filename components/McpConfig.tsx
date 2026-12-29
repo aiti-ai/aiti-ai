@@ -18,6 +18,7 @@ import type {
   ProjectTrustStatus,
 } from "@/lib/api-types";
 import { useI18n } from "@/hooks/useI18n";
+import { apiUrl } from "@/lib/base-path";
 import { displayPathWithin, shortenPath } from "@/lib/display-path";
 import {
   displayMcpPath,
@@ -152,7 +153,22 @@ import {
   type McpWriteBlock,
 } from "./mcp-config-helpers.ts";
 import { McpAddServer, type McpAddActionRequest } from "./McpAddServer.tsx";
+import { McpRecommendedDetail } from "./McpRecommended.tsx";
 import { EMPTY_MCP_ADD_DRAFT, type McpAddDraft } from "./mcp-add-helpers.ts";
+import {
+  mcpRecommendedNeedsFields,
+  mcpRecommendedSelectionKey,
+  mcpRecommendedServerText,
+  mcpRecommendedText,
+  parseMcpRecommendedResponse,
+  type McpRecommendedItem,
+} from "@/lib/mcp-recommended";
+import type { McpMirrorProfile } from "@/lib/mcp-mirror";
+import {
+  mcpRecommendedFromResponse,
+  mcpRecommendedInstalledServer,
+  type McpRecommendedState,
+} from "./mcp-recommended-helpers.ts";
 import { McpSignInRow } from "./McpSignIn.tsx";
 import {
   MCP_SIGN_IN_POLL_MS,
@@ -336,9 +352,39 @@ export function McpConfig({
   addDraftRef.current = addDraft;
   const [addFailure, setAddFailure] = useState<McpActionFailure | null>(null);
   const [added, setAdded] = useState<McpAddedNotice | null>(null);
+  const [recommended, setRecommended] = useState<McpRecommendedState>({ state: "loading" });
+  const recommendedKeysRef = useRef<string[]>([]);
+  recommendedKeysRef.current = recommended.state === "loaded"
+    ? recommended.items.map((item) => mcpRecommendedSelectionKey(item.id))
+    : [];
+  const mirrorRef = useRef<McpMirrorProfile | null>(null);
+  mirrorRef.current = recommended.state === "loaded" ? recommended.mirror : null;
+  const [recommendedFailure, setRecommendedFailure] = useState<{ id: string; failure: McpActionFailure } | null>(null);
   const mountedRef = useRef(true);
   const loadRef = useRef(load);
   loadRef.current = load;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(apiUrl("/api/mcp/recommended"), { cache: "no-store", signal: controller.signal });
+        const body = await res.json().catch(() => null) as { error?: unknown } | null;
+        if (!res.ok) throw new Error(typeof body?.error === "string" ? body.error : `HTTP ${res.status}`);
+        const parsed = parseMcpRecommendedResponse(body);
+        if (!parsed) throw new Error("invalid recommended catalog response");
+        if (!cancelled) setRecommended(mcpRecommendedFromResponse(parsed));
+      } catch (error) {
+        if (cancelled) return;
+        setRecommended({ state: "failed", error: error instanceof Error ? error.message : String(error) });
+      }
+    })();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, []);
 
   const refresh = useCallback(async () => {
     const request = ++requestRef.current;
@@ -354,7 +400,7 @@ export function McpConfig({
       return;
     }
     setLoad({ state: "loaded", data: result.data, ...(result.projectError ? { projectError: result.projectError } : {}) });
-    setSelected((current) => pickMcpSelection(mcpServerGroups(result.data, Boolean(cwd)), current));
+    setSelected((current) => pickMcpSelection(mcpServerGroups(result.data, Boolean(cwd)), current, recommendedKeysRef.current));
   }, [cwd]);
 
   // A new trust decision for the folder (the trust dialog trusted it, or read
@@ -474,7 +520,7 @@ export function McpConfig({
       data,
       ...(current.state === "loaded" && current.projectError ? { projectError: current.projectError } : {}),
     }));
-    setSelected((current) => pickMcpSelection(mcpServerGroups(data, Boolean(cwd)), select ?? current));
+    setSelected((current) => pickMcpSelection(mcpServerGroups(data, Boolean(cwd)), select ?? current, recommendedKeysRef.current));
   }, [cwd]);
 
   // Sign in: the route starts the flow (or joins the one under way for the
@@ -717,6 +763,52 @@ export function McpConfig({
     if (listed && !mcpTestBlock(listed, result.data)) void testServer(listed);
   }, [cwd, onProjectTrustChanged, runAction, testServer]);
 
+  // Recommended items without fields add straight to the global file; entries
+  // with placeholders open the add pane prefilled so the user fills them first.
+  const openRecommendedInAdd = useCallback((item: McpRecommendedItem) => {
+    const draft: McpAddDraft = { ...EMPTY_MCP_ADD_DRAFT, text: mcpRecommendedServerText(item, mirrorRef.current) };
+    addDraftRef.current = draft;
+    setAddDraft(draft);
+    setAddFailure(null);
+    setRecommendedFailure(null);
+    setActionError(null);
+    setAdding(true);
+    setAdded(null);
+  }, []);
+
+  const addRecommended = useCallback(async (item: McpRecommendedItem) => {
+    const pressed = pressedButton();
+    setActionError(null);
+    setGroupStatus(null);
+    setAddFailure(null);
+    setRecommendedFailure(null);
+    const request: McpAddActionRequest = {
+      action: "add",
+      text: mcpRecommendedServerText(item, mirrorRef.current),
+      values: {},
+      server: 0,
+      name: item.name,
+      scope: "global",
+      rawPi: false,
+      confirmHostEnv: [],
+    };
+    const result = await runAction(request, `recommended-add:${item.id}`, (data) => (data.added ? mcpServerKey(data.added) : undefined));
+    if (!result) return;
+    if (!result.ok) {
+      setRecommendedFailure({ id: item.id, failure: result.error });
+      setFocusBack({ control: pressed });
+      return;
+    }
+    const { added: written, trust: writtenTrust, trustedFolder } = result.data;
+    setAdding(false);
+    setFocusBack({ control: null, toSelectedRow: true });
+    if (!written) return;
+    setAdded({ ...written, key: mcpServerKey(written), ...(trustedFolder && cwd ? { trustedFolder: cwd } : {}) });
+    if (writtenTrust && cwd) onProjectTrustChanged?.(cwd, writtenTrust);
+    const listed = result.data.servers.find((server) => mcpServerKey(server) === mcpServerKey(written));
+    if (listed && !mcpTestBlock(listed, result.data)) void testServer(listed);
+  }, [cwd, onProjectTrustChanged, runAction, testServer]);
+
   // The notice goes when the route lets the removal go.
   const undoToken = undo?.token;
   const undoExpiresInMs = undo?.expiresInMs;
@@ -775,6 +867,10 @@ export function McpConfig({
       addDraft={addDraft}
       addFailure={addFailure}
       added={added}
+      recommended={recommended}
+      recommendedFailure={recommendedFailure}
+      onRecommendedAdd={(item) => void addRecommended(item)}
+      onRecommendedOpenInAdd={openRecommendedInAdd}
       onAddOpen={() => {
         setAdding(true);
         setAdded(null);
@@ -839,6 +935,10 @@ export function McpConfigView({
   addDraft = EMPTY_MCP_ADD_DRAFT,
   addFailure = null,
   added = null,
+  recommended = { state: "idle" },
+  recommendedFailure = null,
+  onRecommendedAdd = () => {},
+  onRecommendedOpenInAdd = () => {},
   onAddOpen = () => {},
   onAddDraftChange = () => {},
   onAddSubmit = () => {},
@@ -885,6 +985,14 @@ export function McpConfigView({
   addFailure?: McpActionFailure | null;
   /** What the last Add wrote, for its notice. */
   added?: McpAddedNotice | null;
+  /** The recommended list: its load state, mirror and items. */
+  recommended?: McpRecommendedState;
+  /** Why the last direct add of one recommendation failed. */
+  recommendedFailure?: { id: string; failure: McpActionFailure } | null;
+  /** Adds a recommendation without fields to the global mcp.json. */
+  onRecommendedAdd?: (item: McpRecommendedItem) => void;
+  /** Opens the add pane prefilled with a recommendation's config. */
+  onRecommendedOpenInAdd?: (item: McpRecommendedItem) => void;
   onAddOpen?: () => void;
   onAddDraftChange?: (draft: McpAddDraft) => void;
   onAddSubmit?: (request: McpAddActionRequest) => void;
@@ -910,7 +1018,7 @@ export function McpConfigView({
   onTrustProject?: () => void;
   onClose: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const unavailableNoticeId = useId();
   const trustNoticeId = useId();
   // The panel's own test results count as each server's status while they are the newest.
@@ -919,6 +1027,9 @@ export function McpConfigView({
   const context = data ? mcpRowContext(data) : undefined;
   const servers = groups.flatMap((group) => group.servers);
   const selectedServer = servers.find((server) => mcpServerKey(server) === selected);
+  const selectedRecommended = recommended.state === "loaded" && selected !== null
+    ? recommended.items.find((item) => mcpRecommendedSelectionKey(item.id) === selected)
+    : undefined;
   const addedServer = added ? servers.find((server) => mcpServerKey(server) === added.key) : undefined;
   const unavailable = data ? mcpUnavailableNotice(data.mcp) : undefined;
   // MCP off says more: no session connects anything then.
@@ -1088,6 +1199,40 @@ export function McpConfigView({
                     />
                   );
                 })}
+                {recommended.state === "loading" && (
+                  <div className="config-sidebar-group">
+                    <ConfigSidebarGroupLabel>{t("mcp.recommended.group")}</ConfigSidebarGroupLabel>
+                    <div className="mcp-sidebar-group-empty">{t("mcp.recommended.loading")}</div>
+                  </div>
+                )}
+                {recommended.state === "loaded" && recommended.items.length > 0 && (
+                  <div className="config-sidebar-group">
+                    <ConfigSidebarGroupLabel>{t("mcp.recommended.group")}</ConfigSidebarGroupLabel>
+                    {recommended.stale && <ConfigSidebarGroupStatus note={t("mcp.recommended.stale")} />}
+                    {recommended.items.map((item) => {
+                      const key = mcpRecommendedSelectionKey(item.id);
+                      const itemName = revealHiddenCharacters(mcpRecommendedText(item.title, locale));
+                      const installed = mcpRecommendedInstalledServer(item, servers) !== undefined;
+                      const needsSetup = !installed && mcpRecommendedNeedsFields(item);
+                      return (
+                        <ConfigSidebarItem
+                          key={key}
+                          ref={selected === key ? selectedRowRef : undefined}
+                          active={selected === key}
+                          aria-label={t("mcp.recommended.rowLabel", { name: itemName })}
+                          onClick={() => onSelect(key)}
+                        >
+                          <ConfigSidebarText className={`is-grow${installed ? "" : " is-muted"}`}>{itemName}</ConfigSidebarText>
+                          {installed
+                            ? <span className="mcp-sidebar-badge is-on">{t("mcp.recommended.installed")}</span>
+                            : needsSetup
+                              ? <span className="mcp-sidebar-badge">{t("mcp.recommended.needsSetup")}</span>
+                              : null}
+                        </ConfigSidebarItem>
+                      );
+                    })}
+                  </div>
+                )}
               </>
             ) : null}
           </ConfigSidebarList>
@@ -1121,6 +1266,23 @@ export function McpConfigView({
                 onChange={onCodemodeChange}
                 onModeChange={onCodemodeModeChange}
                 onInlineBudgetSave={onCodemodeInlineBudgetSave}
+              />
+            ) : selectedRecommended && recommended.state === "loaded" ? (
+              <McpRecommendedDetail
+                key={selectedRecommended.id}
+                item={selectedRecommended}
+                mirror={recommended.mirror}
+                servers={servers}
+                busy={busy === `recommended-add:${selectedRecommended.id}`}
+                controlsBusy={controlsBusy}
+                failure={recommendedFailure?.id === selectedRecommended.id ? actionFailureText(recommendedFailure.failure, t) : null}
+                onAdd={onRecommendedAdd}
+                onConfigure={onRecommendedOpenInAdd}
+                onOpenInAdd={onRecommendedOpenInAdd}
+                onShowServer={(server) => {
+                  onSelect(mcpServerKey(server));
+                  requestAnimationFrame(() => focusIfLost(document, focusFallback()));
+                }}
               />
             ) : selectedServer ? (
               <McpServerDetail
