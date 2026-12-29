@@ -429,8 +429,11 @@ export function DemoStudioPanel(props?: { face?: VsFace; active?: boolean }): an
   };
 
   const refreshHealth = async () => {
-    const d = await api<Health>("/health");
-    setHealth(d || null);
+    try {
+      const d = await api<Health>("/health");
+      // Only a real health payload counts as loaded; error JSON must not surface missing-dependency chips.
+      if (d && typeof d === "object" && "ffmpegSource" in d) setHealth(d);
+    } catch { /* transient read failure: keep dependency chips hidden until a health read succeeds */ }
   };
 
   const installFfmpeg = async () => {
@@ -1502,19 +1505,24 @@ export function DemoStudioPanel(props?: { face?: VsFace; active?: boolean }): an
                     </div>
                   )}
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 4, fontSize: 10.5 }}>
-                    {health?.ffmpeg ? (
-                      <span style={chip("#16a34a")} title={health.ffmpeg}>ffmpeg ✓{health.ffmpegSource === "cache" ? " cache" : ""}</span>
-                    ) : (
-                      <button
-                        type="button"
-                        style={{ ...chip("#dc2626"), border: "1px solid #dc2626", cursor: ffmpegInstalling ? "default" : "pointer" }}
-                        disabled={ffmpegInstalling}
-                        title={translateUiText("系统没有 ffmpeg；用 justget 从 GitHub + 国内镜像竞速下载到缓存")}
-                        onClick={() => void installFfmpeg()}
-                      >{ffmpegInstalling ? translateUiText("ffmpeg 下载中…") : translateUiText("⤓ 下载 ffmpeg")}</button>
+                    {/* Dependency chips stay hidden until the first /health response arrives (no flash of false "missing" state). */}
+                    {health && (
+                      <>
+                        {health.ffmpeg ? (
+                          <span style={chip("#16a34a")} title={health.ffmpeg}>ffmpeg ✓{health.ffmpegSource === "cache" ? " cache" : ""}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            style={{ ...chip("#dc2626"), border: "1px solid #dc2626", cursor: ffmpegInstalling ? "default" : "pointer" }}
+                            disabled={ffmpegInstalling}
+                            title={translateUiText("系统没有 ffmpeg；用 justget 从 GitHub + 国内镜像竞速下载到缓存")}
+                            onClick={() => void installFfmpeg()}
+                          >{ffmpegInstalling ? translateUiText("ffmpeg 下载中…") : translateUiText("⤓ 下载 ffmpeg")}</button>
+                        )}
+                        <span style={chip(health.edgeTts ? "#16a34a" : "#d97706")}>tts {health.edgeTts ? "✓" : "–"}</span>
+                        <span style={chip(health.chromium ? "#16a34a" : "#dc2626")}>chromium {health.chromium ? "✓" : "✗"}</span>
+                      </>
                     )}
-                    <span style={chip(health?.edgeTts ? "#16a34a" : "#d97706")}>tts {health?.edgeTts ? "✓" : "–"}</span>
-                    <span style={chip(health?.chromium ? "#16a34a" : "#dc2626")}>chromium {health?.chromium ? "✓" : "✗"}</span>
                     <button type="button" title="刷新工程/环境/当前运行状态" style={{ ...btn.tiny, marginLeft: "auto" }} onClick={() => { void refreshProjects(); void refreshHealth(); if (projectId) void refreshStatus(projectId); }}>⟳</button>
                   </div>
                   {ffmpegMsg && <div style={{ ...muted, fontSize: 10, lineHeight: 1.4 }}>{ffmpegMsg}</div>}
