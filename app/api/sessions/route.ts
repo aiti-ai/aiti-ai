@@ -21,9 +21,23 @@ import { getRegistry } from "@/lib/ext/registry";
 import { getRecentProjects } from "@/lib/project-groups";
 import { stampExternalSessions } from "@/lib/session/placeholder";
 import { listDetachedPreferenceIds } from "@/lib/agent-starter/registry";
+import { sessionListAnswer, sessionListRows, type SessionListRows } from "@/lib/session-list-answer";
+import type { SessionInfo } from "@/lib/types";
 import { startServerPerf } from "@/lib/perf";
 
 export const dynamic = "force-dynamic";
+
+// The cached persisted list (one array per generation), sorted and with its ids, once.
+const sortedPersisted = new WeakMap<SessionInfo[], { sorted: SessionInfo[]; ids: Set<string> }>();
+
+function persistedView(persisted: SessionInfo[]) {
+  let view = sortedPersisted.get(persisted);
+  if (!view) {
+    view = { sorted: mergeSessionLists(persisted, []), ids: new Set(persisted.map((session) => session.id)) };
+    sortedPersisted.set(persisted, view);
+  }
+  return view;
+}
 
 export async function GET(req: Request) {
   const perf = startServerPerf("GET /api/sessions");
@@ -50,10 +64,9 @@ export async function GET(req: Request) {
       : listAllSessions({ force });
     // Capture before awaiting: mutations during the scan still require a later refresh.
     const sessionListVersion = getSessionListVersion();
-    const [persistedSessions, runtimeSessions] = await Promise.all([
-      persistedSessionsPromise,
-      attachSessionProjectInfo(getRpcSessionInfos()),
-    ]);
+    const persisted = persistedView(await persistedSessionsPromise);
+    // A persisted row wins over a live one (mergeSessionLists()): only the others are read.
+    const runtimeSessions = await attachSessionProjectInfo(getRpcSessionInfos({ listed: persisted.ids }));
     // Live backend sessions (attach/spawn/extension handles) — transient rows
     // so the sidebar lists them and ?session=<composite-id> restore works.
     // Warm the firstMessage cache first (backends without placeholder files, e.g. omp):
@@ -61,11 +74,10 @@ export async function GET(req: Request) {
     // of pi sessions on disk (the sidebar shows firstMessage when there is no name).
     await warmHandleFirstMessages();
     const backendRows = await attachSessionProjectInfo(getHandleSessionInfos());
-
     const pathKeyedHandles = backendRows.filter((r) => !r.id.startsWith("/"));
     // Subagent rows carry their actual model / thinking depth for the sidebar (#1440).
     const sessions = withSubagentDisplayStatus(mergeSessionLists(
-      mergeSessionLists(persistedSessions as never[], runtimeSessions),
+      runtimeSessions.length > 0 ? mergeSessionLists(persisted.sorted, runtimeSessions) : persisted.sorted,
       pathKeyedHandles,
     ));
     perf?.span("scan+projects");
@@ -122,27 +134,34 @@ export async function GET(req: Request) {
     } catch (e) {
       console.error("[sessions] annotate failed:", e instanceof Error ? e.message : e);
     }
-    // ETag/304: the first load has multiple trigger points (running backfill / SSE frames /
-    // recovery flow) that can re-fetch the full list; when the list and running set are
-    // unchanged -> 304 empty transfer (client sends If-None-Match). sha256 over ~250KB of
-    // JSON is millisecond-scale, far cheaper than the network transfer and client-side parse.
-    const payload = {
-      sessions,
+    // running = local runtime + backend sessions alive and executing + TUI bridges (visible even when unclaimed)
+    const runningSessionIds = [...new Set([...getRunningRpcSessionIds(), ...getRunningHandleIds(), ...getBridgeRunningIds()])];
+    // A summary answer is not kept: the page's next load asks for the whole list.
+    // A limited answer is not the whole list either, so it is not kept for deltas.
+    const answer = summary || limit > 0 ? null : sessionListAnswer(sessions);
+    const { array, removed, after }: SessionListRows = answer
+      ? sessionListRows(answer, searchParams.get("since"))
+      : { array: JSON.stringify(sessions) };
+    const rest = JSON.stringify({
+      ...(removed ? { removedSessionIds: removed, afterSessionIds: after } : {}),
+      ...(answer ? { listToken: answer.token } : {}),
       sessionListVersion,
-      // running = local runtime + backend sessions alive and executing + TUI bridges (visible even when unclaimed)
-      runningSessionIds: [...new Set([...getRunningRpcSessionIds(), ...getRunningHandleIds(), ...getBridgeRunningIds()])],
+      runningSessionIds,
       awaitingInputSessionIds: getAwaitingInputRpcSessionIds(),
       completionNotificationSuppressedSessionIds: getCompletionNotificationSuppressedRpcSessionIds(),
-    };
-    const body = JSON.stringify(payload);
+    });
+    const body = `{"sessions":${array},${rest.slice(1)}`;
+    // ETag/304: the first load has multiple trigger points (running backfill / SSE frames /
+    // recovery flow) that can re-fetch the full list; when the list and running set are
+    // unchanged -> 304 empty transfer (client sends If-None-Match).
     const etag = `"${createHash("sha256").update(body).digest("hex")}"`;
     if (req.headers.get("if-none-match") === etag) {
       const notModified = new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "no-store" } });
       return perf ? perf.attach(notModified) : notModified;
     }
-    // The ETag is computed over the exact body NextResponse.json serializes, so the
-    // client's If-None-Match matches; Next compresses the response itself (16.4.6+).
-    const response = () => NextResponse.json(payload, { headers: { ETag: etag, "Cache-Control": "no-store" } });
+    const response = () => new Response(body, {
+      headers: { "Content-Type": "application/json", ETag: etag, "Cache-Control": "no-store" },
+    });
     return perf?.attach(response()) ?? response();
   } catch (error) {
     return NextResponse.json(

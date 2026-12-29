@@ -3,6 +3,8 @@
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { default as vs } from "react-syntax-highlighter/dist/esm/styles/prism/vs";
 import { default as vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism/vsc-dark-plus";
+import type { SyntaxHighlighterProps } from "react-syntax-highlighter";
+import renderSyntaxNode from "react-syntax-highlighter/dist/esm/create-element";
 import { useBackToClose } from "@/hooks/useBackToClose";
 import { useTheme } from "@/hooks/useTheme";
 import { useFoldInPlace } from "@/hooks/useFoldInPlace";
@@ -427,6 +429,75 @@ interface CodeBlockProps {
   messageId?: string;
 }
 
+// Prism's light theme uses backgroundColor, while its dark theme uses the
+// background shorthand. Keep the pre background solely in customStyle so a
+// theme switch cannot remove/update one and reset the other in React's diff.
+const codeBlockDarkTheme = {
+  ...vscDarkPlus,
+  'pre[class*="language-"]': {
+    ...vscDarkPlus['pre[class*="language-"]'],
+  },
+};
+delete codeBlockDarkTheme['pre[class*="language-"]'].background;
+
+type CodeLinesProps = Parameters<NonNullable<SyntaxHighlighterProps["renderer"]>>[0];
+
+/**
+ * A fence's lines, each a row of its number and its text (`.markdown-code-line`
+ * in app/globals.css): long lines wrap, as in pi's TUI, and a wrapped line goes
+ * on under its own text, never under the number. The text keeps the row's own
+ * classes, which color the later lines of a token that spans several (a block
+ * comment).
+ */
+function renderCodeLines({ rows, stylesheet, useInlineStyles }: CodeLinesProps) {
+  return rows.map((row, index) => {
+    const children = row.children ?? [];
+    const number = children[0]?.properties?.className.includes("react-syntax-highlighter-line-number") ? children[0] : null;
+    const text = {
+      ...row,
+      properties: { ...row.properties, className: [...(row.properties?.className ?? []), "markdown-code-line-text"] },
+      children: number ? children.slice(1) : children,
+    };
+    return (
+      // New when its tokens change in number, as the Source view's rows (FileViewer.tsx).
+      <span key={`${index}-${text.children.length}`} className="markdown-code-line">
+        {number && (
+          <span
+            className="markdown-code-line-number"
+            data-line-number={index + 1}
+            aria-hidden="true"
+            style={number.properties?.style}
+          />
+        )}
+        {renderSyntaxNode({ node: text, stylesheet, useInlineStyles, key: "text" })}
+      </span>
+    );
+  });
+}
+
+/** Lines a folded block still shows, the last ones fading out. */
+const FOLDED_LINES = 3;
+/** Code of so few lines folds only past this length, where they wrap to more rows than that. */
+const FOLD_MIN_CHARS = 400;
+/** What a folded block tokenizes, enough to close most comments that open in its lines. */
+const FOLDED_CHARS = 2_000;
+
+/** Whether folding hides any of the code. */
+function isFoldable(code: string): boolean {
+  return code.length > FOLD_MIN_CHARS || code.split("\n", FOLDED_LINES + 1).length > FOLDED_LINES;
+}
+
+function renderFoldedCodeLines({ rows, ...props }: CodeLinesProps) {
+  return renderCodeLines({ ...props, rows: rows.slice(0, FOLDED_LINES) });
+}
+
+/** The folded <pre>: its top padding and FOLDED_LINES rows, so a wrapped line is cut there too. */
+const FOLDED_CODE_STYLE: CSSProperties = {
+  maxHeight: `calc(11px + ${FOLDED_LINES} * 1.62em)`,
+  overflow: "clip",
+  maskImage: "linear-gradient(#000 35%, transparent)",
+};
+
 /** Lines per piece of a streaming fence. */
 const STREAM_CHUNK_LINES = 64;
 
@@ -465,7 +536,7 @@ function StreamingCodeChunks({ code }: { code: string }) {
 }
 
 /**
- * Syntax-highlighted code block with copy button, folded to its header by its language.
+ * Syntax-highlighted code block with copy button, folded to its first lines by its language.
  * Used as the "source" view for mermaid blocks and for all non-mermaid code fences.
  *
  * Memoized: parent markdown re-renders (e.g. streaming updates elsewhere in
@@ -485,6 +556,9 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
   // Folding waits for the reply to end: its blocks mount anew then, and one folded
   // before would open again under the reader.
   const [open, setOpen] = useState(true);
+  const foldable = !isStreaming && isFoldable(code);
+  // An edited file's preview can leave a folded block with nothing to fold.
+  const folded = foldable && !open;
   const { ref: headerRef, holdPlace } = useFoldInPlace<HTMLDivElement>(open);
   // The block's language loads as it mounts, streaming or not, so a streamed
   // reply usually finds it ready when it ends.
@@ -531,7 +605,7 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
       onPointerCancel={trigger.onPointerCancel}
     >
       <div ref={headerRef} className={`markdown-code-header${open ? "" : " is-folded"}`}>
-        {isStreaming ? <span className="markdown-code-lang">{lang || "text"}</span> : (
+        {!foldable ? <span className="markdown-code-lang">{lang || "text"}</span> : (
           <button
             type="button"
             className="markdown-code-lang markdown-code-fold"
@@ -558,34 +632,46 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
           </button>
         </div>
       </div>
-      {!open ? null : isStreaming ? (
-        <pre style={PLAIN_CODE_PRE_STYLE}>
+      {isStreaming ? (
+        <pre style={{ ...PLAIN_CODE_PRE_STYLE, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
           <code style={{ fontFamily: "var(--font-mono)", fontWeight: "var(--font-mono-weight)" }}><StreamingCodeChunks code={code} /></code>
         </pre>
       ) : (
         <Suspense
           fallback={
-            <pre style={PLAIN_CODE_PRE_STYLE}>
-              <code style={{ fontFamily: "var(--font-mono)", fontWeight: "var(--font-mono-weight)" }}>{code}</code>
+            <pre style={{ ...PLAIN_CODE_PRE_STYLE, whiteSpace: "pre-wrap", overflowWrap: "anywhere", ...(folded ? FOLDED_CODE_STYLE : null) }}>
+              <code style={{ fontFamily: "var(--font-mono)", fontWeight: "var(--font-mono-weight)" }}>{folded ? code.slice(0, FOLDED_CHARS) : code}</code>
             </pre>
           }
         >
           <SyntaxHighlighter
-            language={lang || "text"}
-            style={isDark ? vscDarkPlus : vs}
+            language={highlighted ? lang || "text" : "text"}
+            style={isDark ? codeBlockDarkTheme : vs}
             showLineNumbers
-            lineNumberStyle={{ color: "var(--text-dim)", fontStyle: "normal" }}
+            lineNumberStyle={{
+              color: "var(--text-dim)",
+              fontStyle: "normal",
+              flexShrink: 0,
+              // The highlighter's own width for the whole code, so folding does not move the text.
+              minWidth: `${String(code.split("\n").length).length}.25em`,
+            }}
+            renderer={folded ? renderFoldedCodeLines : renderCodeLines}
             customStyle={{
               margin: 0,
               padding: "11px 13px",
               fontSize: "calc(12.5px + var(--chat-font-size-offset, 0px))",
               lineHeight: 1.62,
+              fontWeight: "var(--font-mono-weight)",
+              // The light `vs` theme puts its own 1px #ddd border on <pre>; the
+              // block's wrapper already draws the frame.
+              border: "none",
               borderRadius: 0,
               backgroundColor: "color-mix(in srgb, var(--bg) 92%, var(--bg-panel))",
+              ...(folded ? FOLDED_CODE_STYLE : null),
             }}
-            codeTagProps={{ style: { fontFamily: "var(--font-mono)" } }}
+            codeTagProps={{ style: { fontFamily: "var(--font-mono)", fontWeight: "var(--font-mono-weight)" } }}
           >
-            {code}
+            {folded ? code.slice(0, FOLDED_CHARS) : code}
           </SyntaxHighlighter>
         </Suspense>
       )}

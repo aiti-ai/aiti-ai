@@ -96,7 +96,7 @@ PI_WEB_PASSWORD='夠長的隨機密碼' pi-web --hostname 0.0.0.0
 
 密碼並不會加密連線。若要透過網際網路存取，請使用桌面版應用程式的**手機遠端存取**（測試版；[Mac](./macos-app.md#phone-access-from-anywhere)、[Windows](./windows-app.md#phone-access-from-anywhere)）、透過反向代理伺服器使用 HTTPS，或使用 VPN；並將代理伺服器的主機名稱加入 `PI_WEB_ALLOWED_HOSTS`。
 
-使用純 HTTP 時，瀏覽器最多只會開啟六個連線，因此同時開啟許多聊天、終端機或預覽會讓請求排隊等待；請參閱 [Serving Pi Web over HTTP/2](./http2.md)。
+在不支援 Shared Worker 的瀏覽器中（部分 Android 瀏覽器），使用純 HTTP 同時開啟許多聊天、終端機或預覽會讓請求排隊等待；請參閱 [Serving Pi Web over HTTP/2](./http2.md)。
 
 ### Docker
 
@@ -155,7 +155,7 @@ node_modules/.bin/tsc --noEmit
 npm run lint
 ```
 
-一般開發時請勿執行 `next build` 或 `npm run build`。它們會寫入 `.next/`，可能干擾開發伺服器；建置留到發布作業時再做。
+`npm run build` 會取代 `.next/` 裡的正式建置。如果這個目錄裡正執行著 `npm start` 的伺服器，請勿執行它。
 
 開始開發功能前，請先閱讀[貢獻指南](../CONTRIBUTING.md)，了解哪些內容在範圍內以及 pull request 檢查清單。
 

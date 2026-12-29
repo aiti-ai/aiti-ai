@@ -9,21 +9,33 @@ const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const { DiffView, SplitDiffView, highlightedSourceView, lightweightSourceRows } = await jiti.import("./FileViewer.tsx");
+const { default: SyntaxHighlighterLite } = await jiti.import("./SyntaxHighlighterLite.tsx");
 const {
   FILE_CODE_STYLE,
   FILE_LINE_NUMBER_STYLE,
   FILE_PINNED_LINE_NUMBER_STYLE,
+  SOURCE_HIGHLIGHT_MAX_CHARS,
   SOURCE_HIGHLIGHT_MAX_LINES,
   SPLIT_DIFF_MIN_WIDTH,
   fileHasPreview,
   fileSourceView,
 } = await jiti.import("@/lib/file-viewer-source");
 const { HTML_PREVIEW_MAX_BYTES } = await jiti.import("@/lib/file-types");
+const { loadPrismLanguage } = await jiti.import("@/lib/prism-languages");
 
 const source = await readSource(new URL("./FileViewer.tsx", import.meta.url));
 // Upstream v0.21.0 moved the source-view calculations into lib/file-viewer-source.ts;
 // the merged component consumes them.
 const fileViewerSourceLib = await readSource(new URL("../lib/file-viewer-source.ts", import.meta.url));
+const css = (await readFile(new URL("../app/globals.css", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+
+/** The declarations of one rule in globals.css. */
+function cssRule(selector) {
+  const start = css.indexOf(`\n${selector} {\n`);
+  assert.notEqual(start, -1, selector);
+  const body = css.slice(css.indexOf("{", start), css.indexOf("}", start));
+  return Object.fromEntries([...body.matchAll(/^\s*([\w-]+): (.*);$/gm)].map(([, name, value]) => [name, value]));
+}
 
 /**
  * TextFileViewer's source views for a loaded file, without mounting the
@@ -34,7 +46,7 @@ function render(data, displayMode, hasGitDiff = false, isDeletedDiff = false, wr
   const sourceLines = data.content.split("\n");
   const { language, useLightweightSource } = fileSourceView({ data, filePath, displayMode, hasGitDiff, isDeletedDiff, lineCount: sourceLines.length });
   return {
-    lightweightSourceLines: useLightweightSource ? lightweightSourceRows(sourceLines, targetLines, wrapLines) : null,
+    lightweightSourceLines: useLightweightSource ? lightweightSourceRows(sourceLines, targetLines) : null,
     highlightedSource: highlightedSourceView({ content: data.content, language, prismReady: true, isDark: false, wrapLines, targetLines }),
   };
 }
@@ -59,7 +71,7 @@ test("large source previews bypass the per-line syntax highlighter", () => {
   // The cap and the lightweight decision live in lib/file-viewer-source.ts now
   // (upstream extraction); the fork's row markup moved with them.
   assert.match(fileViewerSourceLib, /export const SOURCE_HIGHLIGHT_MAX_LINES = 1_000;/);
-  assert.match(fileViewerSourceLib, /const useLightweightSource = lineCount > SOURCE_HIGHLIGHT_MAX_LINES/);
+  assert.match(fileViewerSourceLib, /const useLightweightSource = \(lineCount > SOURCE_HIGHLIGHT_MAX_LINES \|\| \(data\?\.content\.length \?\? 0\) > SOURCE_HIGHLIGHT_MAX_CHARS\)/);
   // lightweightSourceRows (the fork's row markup) stayed in the component.
   assert.match(source, /return sourceLines\.map\(\(line, lineIndex\) =>/);
   assert.match(source, /className=\{sourceLineClassName\(/);
@@ -68,13 +80,13 @@ test("large source previews bypass the per-line syntax highlighter", () => {
   // Both source trees are memoized so unrelated re-renders (panel open/close,
   // selection changes) reuse them instead of rebuilding every line element.
   assert.match(source, /const highlightedSource = useMemo\(/);
-  assert.match(source, /useLightweightSource \? lightweightSourceRows\(sourceLines, targetLines, wrapLines\) : null/);
-  assert.match(source, /\[sourceLines, targetLines, useLightweightSource, wrapLines\]/);
+  assert.match(source, /useLightweightSource \? lightweightSourceRows\(sourceLines, targetLines\) : null/);
+  assert.match(source, /\[sourceLines, targetLines, useLightweightSource\]/);
 
   // The lightweight branch still wins over the syntax highlighter in the JSX.
   const branchStart = source.indexOf(") : useLightweightSource ? (");
   assert.notEqual(branchStart, -1);
-  assert.match(source.slice(branchStart), /className="file-source-view is-lightweight"/);
+  assert.match(source.slice(branchStart), /className=\{\["file-source-view is-lightweight"/);
   assert.notEqual(source.indexOf("highlightedSource", branchStart), -1);
 });
 
@@ -118,7 +130,11 @@ test("lightweight source rows are skipped for highlighted, diff, and preview vie
     assert.equal(modeRows[0].props["data-line-number"], 1);
     assert.equal(modeRows[0].props.children[1].props.children, "line");
   }
-  assert.equal(rows(large, "source", false, false, true)[0].props.children[1].props.style.whiteSpace, "pre-wrap");
+  // Thousands of rows: their styles are classes, wrapping too.
+  assert.doesNotMatch(renderToStaticMarkup(rows(large, "source")[0]), / style=/);
+  assert.match(source, /className=\{\["file-source-view is-lightweight", wrapLines && "is-wrapped", sourceLines\.length <= SOURCE_HIGHLIGHT_MAX_LINES && "is-pinned"\]/);
+  assert.equal(cssRule(".is-lightweight > .file-source-line > .file-source-line-content")["white-space"], "pre");
+  assert.equal(cssRule(".is-lightweight.is-wrapped > .file-source-line > .file-source-line-content")["white-space"], "pre-wrap");
 
   // A link's lines are marked, and only those.
   const marked = rows({ ...large, content: "line\n".repeat(1_200) }, "source", false, false, false, "/tmp/file.txt", { start: 10, end: 12 })
@@ -140,6 +156,64 @@ test("markdown preview keeps app links and opens web and app links in a new tab 
 test("markdown preview links carry PDF page fragments", () => {
   assert.match(source, /resolveLocalFileLink/);
   assert.match(source, /onOpenFileRef\.current\?\.\(linkedFile\.path, linkedFile\.target\)/);
+});
+
+test("a file past SOURCE_HIGHLIGHT_MAX_CHARS characters takes the plain rows, its gutter still pinned", () => {
+  const view = (content) => fileSourceView({ data: { content, language: "json" }, filePath: "/tmp/data.json", displayMode: "source", hasGitDiff: false, isDeletedDiff: false, lineCount: content.split("\n").length });
+  // One minified line: Prism's cost follows the characters, whatever the line count.
+  assert.equal(view("1".repeat(SOURCE_HIGHLIGHT_MAX_CHARS)).useLightweightSource, false);
+  assert.equal(view("1".repeat(SOURCE_HIGHLIGHT_MAX_CHARS + 1)).useLightweightSource, true);
+  // Its view takes `is-pinned`, whose rule adds FILE_PINNED_LINE_NUMBER_STYLE's own properties.
+  assert.deepEqual(cssRule(".is-lightweight.is-pinned > .file-source-line > :first-child"), {
+    position: FILE_PINNED_LINE_NUMBER_STYLE.position,
+    left: `${FILE_PINNED_LINE_NUMBER_STYLE.left}`,
+    "z-index": `${FILE_PINNED_LINE_NUMBER_STYLE.zIndex}`,
+  });
+});
+
+/** The rows the Source view's renderer draws from the token rows the highlighter hands it. */
+function rendererRows(element) {
+  let rows;
+  // The fork's SyntaxHighlighter is React.lazy; render the real highlighter
+  // module with the element's props so the row renderer runs synchronously.
+  renderToStaticMarkup(React.createElement(SyntaxHighlighterLite, {
+    ...element.props,
+    renderer: (props) => {
+      const rendered = element.props.renderer(props);
+      rows = rendered.type(rendered.props);
+      return null;
+    },
+  }));
+  return rows;
+}
+
+test("a source row whose tokens change in number is a new row, so React never inserts them one by one", async () => {
+  await loadPrismLanguage("json");
+  const content = '{"a": [1, 2, {"b": "c"}]}\nplain';
+  const view = (prismReady) => highlightedSourceView({ content, language: "json", prismReady, isDark: false, wrapLines: false, targetLines: undefined });
+  const plain = rendererRows(view(false));
+  const highlighted = rendererRows(view(true));
+  // The language arriving after the plain text turns the first line's one text into many
+  // tokens: updated in place, each new token scanned past the other new ones for its place,
+  // which held the page for 16-24 s on one 256 KB line.
+  assert.notEqual(highlighted[0].key, plain[0].key);
+  // A line whose tokens stay as they were keeps its row (and a selection in it).
+  assert.equal(highlighted[1].key, plain[1].key);
+  assert.deepEqual(highlighted.map((row) => row.props["data-line-number"]), [1, 2]);
+});
+
+test("a diff past SOURCE_HIGHLIGHT_MAX_CHARS shown characters stays plain, as the Source view does", () => {
+  const patch = (line) => ["--- a/m.min.js", "+++ b/m.min.js", "@@ -1 +1 @@", `-${line}`, `+${line};`].join("\n");
+  const props = (line) => ({ patch: patch(line), language: "javascript", prismReady: true, isDark: false, wrapLines: false });
+  // A changed minified line: its old and new text are both shown and both count.
+  const fits = "x".repeat(SOURCE_HIGHLIGHT_MAX_CHARS / 2 - 1);
+  const over = "x".repeat(SOURCE_HIGHLIGHT_MAX_CHARS / 2);
+  const stackedText = (line) => elementOf(DiffView, props(line)).props.children[0].props.children[0].props.children[2].props.children;
+  const splitText = (line) => elementOf(SplitDiffView, props(line)).props.children[0].props.children[2].props.children;
+  assert.equal(typeof stackedText(fits), "object");
+  assert.equal(stackedText(over), over);
+  assert.equal(typeof splitText(fits), "object");
+  assert.equal(splitText(over), over);
 });
 
 test("the diff view wraps when the viewer wraps, and the key reaches the diff", () => {
@@ -238,12 +312,20 @@ test("the line-number gutter is pinned only in views of at most SOURCE_HIGHLIGHT
   assert.equal(diffNumberStyle(maxRows + 1), gutterStyle);
   // The plain fallback has more rows than that by definition, and the browser
   // repositions every sticky cell on each scroll: its numbers stay unpinned.
-  assert.equal(numberStyle, gutterStyle);
-  assert.equal(numberStyle.position, undefined);
+  // Their class draws the same gutter as the inline style.
+  const unitless = new Set(["fontWeight", "lineHeight", "flexShrink"]);
+  assert.deepEqual(
+    cssRule(".is-lightweight > .file-source-line > :first-child"),
+    Object.fromEntries(Object.entries(gutterStyle).map(([key, value]) => [
+      key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`),
+      typeof value === "number" && !unitless.has(key) ? `${value}px` : String(value),
+    ])),
+  );
+  assert.equal(gutterStyle.position, undefined);
 
   // The gutter repeats the code line's height in px, so a code-font change
   // without it puts the numbers off the line boxes they belong to.
-  assert.equal(parseFloat(numberStyle.lineHeight), Number((codeStyle.fontSize * codeStyle.lineHeight).toFixed(1)));
+  assert.equal(parseFloat(gutterStyle.lineHeight), Number((codeStyle.fontSize * codeStyle.lineHeight).toFixed(1)));
 });
 
 test("the split diff sets each old line beside the line that replaced it", () => {
@@ -287,6 +369,17 @@ test("the diff takes two columns only where the viewer's own box has room for th
   // 538px at 1280) splits; a phone's 390px panel does not.
   const minWidth = SPLIT_DIFF_MIN_WIDTH;
   assert.ok(minWidth <= 0.42 * 1280 && minWidth > 390);
+});
+
+test("a Markdown preview is parsed again only for its own changes", () => {
+  // The viewer renders with every update of the shell (a session switched, Settings opened),
+  // and parsing a 64 KB document takes 150 ms or more each time.
+  assert.match(source, /const MemoizedMarkdown = memo\(ReactMarkdown\);/);
+  assert.doesNotMatch(source, /<ReactMarkdown\b/);
+  // Its props keep their identity across those renders: no inline arrays, objects or functions.
+  const props = source.match(/<MemoizedMarkdown\s([\s\S]*?)>\s*\{markdownPreview\}/)?.[1];
+  assert.ok(props, "the preview is found");
+  assert.doesNotMatch(props, /=>|=\{[[{]/);
 });
 
 test("a link's chunks stop loading by themselves once one fails", () => {

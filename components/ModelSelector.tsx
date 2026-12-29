@@ -5,6 +5,8 @@ import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { ExtSlot } from "./ExtSlots.tsx";
 import type { SelectorRowStar } from "./SelectorRow.tsx";
+import { loadFoldedProviders, saveProviderFolded } from "@/lib/provider-folds.ts";
+import { ChevronIcon } from "./SidebarIcons.tsx";
 
 export interface ModelSelectorOption {
   provider: string;
@@ -419,6 +421,11 @@ export function ModelSelector({
   const [recentList, setRecentList] = useState<RecentModelEntry[]>([]);
   // pi's /model starts on the scope; Tab on the filter or a tap switches (upstream #1503).
   const [showAll, setShowAll] = useState(false);
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const listRef = useRef<HTMLDivElement>(null);
+  // The room taken at the last fold, kept until the panel closes: a shorter list would move
+  // the clicked heading from under the pointer and put a model's row there.
+  const [heldSize, setHeldSize] = useState<{ width: number; height: number } | null>(null);
   const locked = disabled || busy;
   const listed = showAll ? allOptions : options;
   // Options arrive in pi's /model order (orderSelectorModels() upstream, lib/model-scope.ts);
@@ -460,6 +467,7 @@ export function ModelSelector({
 
   const switchScope = () => {
     if (!showAll) onShowAll?.();
+    setHeldSize(null);
     setShowAll(!showAll);
     suppressNearestScrollRef.current = false; // user-driven
     setHighlightIndex(-1);
@@ -535,6 +543,17 @@ export function ModelSelector({
   // its provider group (2026-11-21 user request, reversing the 2026-09-14 dedup — users browse
   // by provider and must always find the model there). While filtering recentOptions=[] anyway.
   const modelsByProvider = groupModelOptions(filteredOptions);
+  // The filter looks inside folded providers too, and a lone provider has no heading to unfold it with.
+  const foldable = modelsByProvider.length > 1 && !filter.trim();
+  const isFolded = (provider: string) => foldable && folded.has(provider);
+  const toggleProvider = (provider: string) => {
+    const list = listRef.current;
+    if (list) setHeldSize({ width: list.offsetWidth, height: list.scrollTop + list.clientHeight });
+    const next = new Set(folded);
+    if (!next.delete(provider)) next.add(provider);
+    setFolded(next);
+    saveProviderFolded("selector", provider, next.has(provider));
+  };
 
   // Keyboard navigation rows: selectable rows in visual order (clear / recents / grouped list).
   // Group headers and the refresh row are not navigable; activation is guarded in activateNavRow.
@@ -773,6 +792,13 @@ export function ModelSelector({
         // element the user was in before opening is what we hand focus back to on close.
         onPointerDown={rememberFocusBeforeOpen}
         onClick={() => {
+          if (!open) {
+            // The current model shows, whatever is folded.
+            const next = loadFoldedProviders("selector");
+            if (value) next.delete(value.provider);
+            setFolded(next);
+            setHeldSize(null);
+          }
           setOpen((current) => {
             if (current) setFilter("");
             else setShowAll(false);
@@ -832,7 +858,7 @@ export function ModelSelector({
         // (Upstream #1294's keyboard-avoidance geometry not ported: it targets the anchored
         // popup; the fullscreen panel does not anchor to the trigger.)
         const geometry = computePanelGeometry(anchor, measurePanelViewport(), placement);
-        const horizontalPosition: CSSProperties = { left: anchor.left, width: "max-content", minWidth: anchor.width, maxWidth: Math.max(anchor.width, (window.visualViewport?.width ?? window.innerWidth) - anchor.left - 8) };
+        const horizontalPosition: CSSProperties = { left: anchor.left, width: "max-content", minWidth: Math.max(anchor.width, heldSize?.width ?? 0), maxWidth: Math.max(anchor.width, (window.visualViewport?.width ?? window.innerWidth) - anchor.left - 8) };
 
         return (
           <div
@@ -968,7 +994,8 @@ export function ModelSelector({
                 />
               </div>
             )}
-            <div ref={scrollListRef} style={{ minHeight: 0, overflowY: "auto", ...(isMobile ? { flex: 1 } : null) }}>
+            <div ref={(el) => { scrollListRef.current = el; listRef.current = el; }} style={{ minHeight: 0, overflowY: "auto", ...(isMobile ? { flex: 1 } : null) }}>
+              <div style={{ minHeight: foldable ? heldSize?.height : undefined }}>
               {onRefresh && (
                 <ModelRefreshRow
                   refreshing={refreshing}
@@ -1027,17 +1054,25 @@ export function ModelSelector({
               ) : modelsByProvider.map((group, index) => (
                 <div key={group.provider}>
                   {modelsByProvider.length > 1 && (
-                    <div
+                    <button
+                      type="button"
+                      className="model-selector-provider"
+                      aria-expanded={!isFolded(group.provider)}
+                      disabled={!foldable}
                       title={group.providerName === group.provider ? undefined : group.provider}
-                      style={{ padding: "6px 12px 4px", borderTop: index > 0 || onClear || recentOptions.length > 0 ? "1px solid var(--border)" : "none", color: "var(--text-dim)", fontSize: 10, fontWeight: 600, letterSpacing: 0, textTransform: group.providerName === group.provider ? "uppercase" : "none", display: "flex", alignItems: "center", gap: 6 }}
+                      onClick={() => toggleProvider(group.provider)}
+                      style={{ borderTop: index > 0 || onClear || recentOptions.length > 0 ? "1px solid var(--border)" : "none" }}
                     >
-                      {group.providerName}
+                      {/* In the column of the rows' check mark. */}
+                      <ChevronIcon size={10} strokeWidth={3} className={`session-tree-chevron${isFolded(group.provider) ? "" : " is-open"}`} />
+                      <span className="model-selector-provider-name">{group.providerName}</span>
                       {group.options.some((o) => o.providerRL) && (
                         <span style={{ color: "#d97706", fontSize: 9, fontWeight: 700, textTransform: "none", letterSpacing: 0, padding: "0 6px", borderRadius: 999, border: "1px solid rgba(245,158,11,.55)", background: "rgba(245,158,11,.12)", whiteSpace: "nowrap" }} title={t("modelSel.providerRLTitle")}>{t("modelSel.providerRLBadge")}</span>
                       )}
-                    </div>
+                      {isFolded(group.provider) && <span className="model-selector-provider-count">{group.options.length}</span>}
+                    </button>
                   )}
-                  {group.options.map((option) => (
+                  {!isFolded(group.provider) && group.options.map((option) => (
                     <ModelOptionButton
                       key={`${option.provider}:${option.modelId}`}
                       id={rowDomId(`main:${option.provider}:${option.modelId}`)}
@@ -1058,6 +1093,7 @@ export function ModelSelector({
                   ))}
                 </div>
               ))}
+              </div>
             </div>
             {/* Dropdown footer action area (the model-wizard extension's "manage models" entry):
                 the management UI lives entirely on the extension side — zero render, zero regression

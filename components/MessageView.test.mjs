@@ -133,6 +133,15 @@ test("userMessageActions renders on a prompt sent mid-run (live fork id) and car
   }
 });
 
+test("markdown media in messages carries the session id for local files outside the allowed roots (fork ticket channel)", async () => {
+  // Fork: file paths never enter URLs; local media exchanges a short-lived ticket carrying the
+  // session id. Both user and assistant text hand sessionId into Markdown.
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("./MessageView.tsx", import.meta.url), "utf8");
+  assert.match(source, /maxHeight=\{USER_TEXT_MAX_HEIGHT\} keepLineBreaks cwd=\{cwd\} sessionId=\{sessionId\} onOpenFile=\{onOpenFile\}/);
+  assert.match(source, /<SafeMarkdownBody isStreaming=\{isStreaming\} cwd=\{cwd\} onOpenFile=\{onOpenFile\} sessionId=\{sessionId\}>\{stripAnsi/);
+});
+
 test("streaming headers preserve counts and speed without showing empty metrics", () => {
   const renderHeader = (props) => renderToStaticMarkup(React.createElement(
     I18nProvider, null, React.createElement(AssistantMessageHeader, { modelName: "Test Model", ...props }),

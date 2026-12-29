@@ -1,5 +1,6 @@
-import { pageId, trackEventSource } from "./page-debug";
-import type { TerminalEvent } from "./terminal-manager";
+import { pageId, trackEventSource } from "./page-debug.ts";
+import { openEventStream, type EventStream } from "./shared-event-source.ts";
+import type { TerminalEvent } from "./terminal-manager.ts";
 import { apiUrl } from "./base-path.ts";
 import { onConnStarvation } from "./conn-guard.ts";
 import { getEventBus, type BusEventSource } from "./event-bus-client.ts";
@@ -16,7 +17,7 @@ export interface TerminalStreamListener {
 
 interface Entry { listener: TerminalStreamListener; attached: boolean }
 
-type SourceLike = Pick<EventSource, "onopen" | "onmessage" | "onerror" | "close">;
+type SourceLike = Pick<EventStream, "onopen" | "onmessage" | "onerror" | "close">;
 
 type StreamEvent = (TerminalEvent | { type: "missing" }) & { id: string };
 
@@ -175,7 +176,7 @@ function openTerminalBusSource(url: string): SourceLike | null {
 function defaultTerminalSource(url: string): SourceLike {
   const busSource = openTerminalBusSource(url);
   if (busSource) return busSource;
-  return trackEventSource("terminal", new EventSource(apiUrl(url)), "terminals");
+  return trackEventSource("terminal", openEventStream(url), "terminals");
 }
 
 /**

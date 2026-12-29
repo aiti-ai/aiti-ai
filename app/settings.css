@@ -256,9 +256,20 @@
   padding-left: 26px;
 }
 
+/* An open provider's + Model row stays in view at the end of a long list; the list's bottom
+   padding is taken back, or a strip of the rows below would show under it. */
 .models-sidebar-model-footer {
+  position: sticky;
+  bottom: -8px;
+  z-index: 2;
   display: flex;
   align-items: center;
+  background: var(--bg-panel);
+}
+
+/* A row reached with Tab scrolls clear of that footer. */
+.config-sidebar-list:has(.models-sidebar-model-footer) {
+  scroll-padding-bottom: 44px;
 }
 
 .models-sidebar-model-footer > .config-sidebar-item {
@@ -498,6 +509,7 @@
 
 .enabled-models-section {
   display: flex;
+  flex-grow: 1;
   flex-direction: column;
   gap: 8px;
   padding-top: 10px;
@@ -567,7 +579,9 @@
 }
 
 .enabled-models-list {
-  max-height: 360px;
+  /* Four rows at least, the panel scrolling in a short dialog, and no taller than the last row. */
+  flex: 1 1 180px;
+  max-height: max-content;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-panel);

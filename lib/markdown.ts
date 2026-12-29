@@ -245,9 +245,14 @@ export function jumpToMarkdownFragment(event: MarkdownFragmentClick): void {
   // its fragment link still passed through rehypeMatchClobberedIds.
   const heading = id.startsWith(markdownClobberPrefix) ? id.slice(markdownClobberPrefix.length) : "";
   const headingSelector = heading ? `, [data-heading-anchor="${CSS.escape(heading)}"]` : "";
-  event.currentTarget.closest(".markdown-body")
-    ?.querySelector(`[id="${name}"], a[name="${name}"]${headingSelector}`)
-    ?.scrollIntoView({ block: "start" });
+  const root = event.currentTarget.closest(".markdown-body");
+  const target = root?.querySelector(`[id="${name}"], a[name="${name}"]${headingSelector}`);
+  if (!target) return;
+  // A target inside closed details has no layout box to scroll to.
+  for (let parent = target.parentElement; parent && parent !== root; parent = parent.parentElement) {
+    if (parent.tagName === "DETAILS") (parent as HTMLDetailsElement).open = true;
+  }
+  target.scrollIntoView({ block: "start" });
 }
 
 /**
@@ -316,7 +321,7 @@ export function normalizeDisplayMath(markdown: string): string {
   const lineBreak = markdown.includes("\r\n") ? "\r\n" : "\n";
   const lines = markdown.split(/\r?\n/);
   const normalized: string[] = [];
-  let fence: { marker: string; size: number; indent: number } | null = null;
+  let fence: { marker: string; size: number; indent: number; quoteDepth: number } | null = null;
   let inlineCodeMarkerSize = 0;
   let rawCodeTag: string | null = null;
   const unmatchedDisplayMathUntil = new Map<string, number>();
@@ -330,15 +335,20 @@ export function normalizeDisplayMath(markdown: string): string {
       continue;
     }
 
-    if (fence && leavesListItem(line, fence.indent)) fence = null;
-    const listItemFence: RegExpMatchArray | null = fence ? null : line.match(listItemFencePattern);
-    const fenceLine: string = line.slice(listItemFence?.[1].length ?? fence?.indent ?? 0);
+    // Leaving a quote ends its fence. Extra `>` markers inside it are literal
+    // code, not another level at which a closing fence can match.
+    const bracketLine = splitBlockquote(line);
+    const quoteDepth = bracketLine.prefix.match(/>/g)?.length ?? 0;
+    if (fence && quoteDepth < fence.quoteDepth) fence = null;
+    if (fence && leavesListItem(fence.quoteDepth ? bracketLine.content : line, fence.indent)) fence = null;
+    const listItemFence: RegExpMatchArray | null = fence ? null : bracketLine.content.match(listItemFencePattern);
+    const fenceLine: string = bracketLine.content.slice(listItemFence?.[1].length ?? fence?.indent ?? 0);
     const fenceMatch = fenceLine.match(codeFencePattern);
     if (fenceMatch) {
       const marker = fenceMatch[1][0];
       const size = fenceMatch[1].length;
-      if (!fence) fence = { marker, size, indent: listItemFence?.[1].length ?? 0 };
-      else if (marker === fence.marker && size >= fence.size && /^[ \t]*$/.test(fenceLine.slice(fenceMatch[0].length))) fence = null;
+      if (!fence) fence = { marker, size, indent: listItemFence?.[1].length ?? 0, quoteDepth };
+      else if (quoteDepth === fence.quoteDepth && marker === fence.marker && size >= fence.size && /^[ \t]*$/.test(fenceLine.slice(fenceMatch[0].length))) fence = null;
       inlineCodeMarkerSize = 0;
       normalized.push(line);
       continue;
@@ -378,7 +388,6 @@ export function normalizeDisplayMath(markdown: string): string {
       continue;
     }
 
-    const bracketLine = splitBlockquote(line);
     const bracketDisplayOneLine = bracketLine.content.match(/^([ ]{0,3})\\\[[ \t]*(.+?)[ \t]*\\\][ \t]*$/);
     if (bracketDisplayOneLine) {
       const math = bracketDisplayOneLine[2].trim();

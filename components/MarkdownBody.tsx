@@ -46,7 +46,8 @@ interface MarkdownBodyProps {
   onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
   /** Message role ("user" / "assistant" / undefined) — consumed by the paragraph-click recognizer (e.g. show actions only for user input) */
   messageRole?: string;
-  /** Session/message the paragraph belongs to (optional passthrough; filled into ParagraphClickInfo when the extension needs it) */
+  /** Session/message the paragraph belongs to (optional passthrough; filled into ParagraphClickInfo when the extension needs it);
+   *  local media outside the allowed roots authorize through the session id. */
   sessionId?: string;
   messageId?: string;
   /** A document reader's own links: relative paths and `#headings` stay in the reader. */
@@ -409,7 +410,7 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
       if (isAudioPath(mediaPath) || isVideoPath(mediaPath)) {
         const label = alt?.trim() ? alt : undefined;
         if (mediaFilePath) {
-          return <LocalMedia filePath={mediaFilePath} kind={isAudioPath(mediaPath) ? "audio" : "video"} alt={label} />;
+          return <LocalMedia filePath={mediaFilePath} kind={isAudioPath(mediaPath) ? "audio" : "video"} alt={label} sessionId={sessionId} />;
         }
         if (isAudioPath(mediaPath)) return <audio controls preload="metadata" src={mediaHref} aria-label={label} />;
         return <video controls playsInline preload="metadata" src={mediaHref} aria-label={label} />;
@@ -445,6 +446,7 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
         <LocalImage
           filePath={filePath}
           alt={alt ?? ""}
+          sessionId={sessionId}
           {...props}
           onClick={onOpenFile ? (e) => { e.stopPropagation(); onOpenFile(filePath); } : undefined}
           style={{ ...props.style, ...(onOpenFile ? { cursor: "zoom-in" as const } : null) }}
@@ -521,30 +523,30 @@ const MemoizedMarkdown = memo(function MemoizedMarkdown({ children, ...props }: 
  * to the handler, and in-paragraph inline mounting (in-flow; tr auto-portals to body).
  * Positioning and scroll-following belong to the extension.
  */
-function LocalImage({ filePath, alt, ...props }: { filePath: string; alt: string } & React.ImgHTMLAttributes<HTMLImageElement>) {
+function LocalImage({ filePath, alt, sessionId, ...props }: { filePath: string; alt: string; sessionId?: string | null } & React.ImgHTMLAttributes<HTMLImageElement>) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    buildTicketUrl(filePath, "read")
+    buildTicketUrl(filePath, "read", sessionId ? { sessionId } : {})
       .then((u) => { if (alive) setSrc(u); })
       .catch(() => { if (alive) setSrc(null); });
     return () => { alive = false; };
-  }, [filePath]);
+  }, [filePath, sessionId]);
   // eslint-disable-next-line @next/next/no-img-element
   return <img src={src ?? undefined} alt={alt} loading="lazy" {...props} />;
 }
 
 /** Local audio/video player (upstream #1280 × fork ticket contract): the media src is a
  *  short-lived ticket URL, same as LocalImage's — never a plaintext path. */
-function LocalMedia({ filePath, kind, alt }: { filePath: string; kind: "audio" | "video"; alt?: string }) {
+function LocalMedia({ filePath, kind, alt, sessionId }: { filePath: string; kind: "audio" | "video"; alt?: string; sessionId?: string | null }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    buildTicketUrl(filePath, "read")
+    buildTicketUrl(filePath, "read", sessionId ? { sessionId } : {})
       .then((u) => { if (alive) setSrc(u); })
       .catch(() => { if (alive) setSrc(null); });
     return () => { alive = false; };
-  }, [filePath]);
+  }, [filePath, sessionId]);
   return kind === "audio"
     ? <audio controls preload="metadata" src={src ?? undefined} aria-label={alt} />
     : <video controls playsInline preload="metadata" src={src ?? undefined} aria-label={alt} />;

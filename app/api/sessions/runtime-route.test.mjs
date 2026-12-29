@@ -215,7 +215,7 @@ test("session listing supports cheap summaries and honors force refresh", () => 
   assert.match(listRoute, /summary\s*\n?\s*\? listSessionSummaries\(\)/);
   assert.match(listRoute, /searchParams\.get\("force"\) === "1"/);
   assert.match(listRoute, /listAllSessions\(\{ force \}\)/);
-  assert.match(listRoute, /attachSessionProjectInfo\(getRpcSessionInfos\(\)\)/);
+  assert.match(listRoute, /attachSessionProjectInfo\(getRpcSessionInfos\((?:\{[^}]*\})?\)\)/);
   // TUI occupancy markers are negotiated via the extension (sessionAnnotations slot); the core
   // does not read registry files
   assert.match(listRoute, /dispatchSessionAnnotations\(sessions\)/);
@@ -236,7 +236,7 @@ test("session reads use the live SessionManager before requiring a JSONL path", 
     // manager must still win over any disk read, cached or not. (The local
     // route resolves the path early for bridge-occupancy detection, so no
     // strict path-lookup ordering is asserted.)
-    assert.match(source, /liveRpc\?\.inner\.sessionManager \?\? openSessionManager\(/);
+    assert.match(source, /liveRpc\?\.inner\.sessionManager \?\? (?:startingSm \?\? )?openSessionManager\(/);
   }
   // The detail route additionally honors TUI ownership and provider handles.
   assert.match(detailRoute, /attachIfBridged\(/);
@@ -352,7 +352,10 @@ test("live detail and state routes work without a persisted JSONL file", async (
   const sessionManager = {
     getHeader: () => ({ type: "session", id, cwd: "/tmp", timestamp }),
     getEntries: () => [entry],
+    getEntryCount: () => 1,
+    getEntry: (entryId) => (entryId === entry.id ? entry : undefined),
     getLeafId: () => entry.id,
+    getLeafEntry: () => entry,
     getTree: () => [],
     getSessionName: () => undefined,
     getSessionFile: () => `/tmp/pi-web-live-route-not-persisted-${process.pid}.jsonl`,
@@ -410,7 +413,10 @@ test("context route pages down through a search hit on the branch, and answers n
   const sessionManager = {
     getHeader: () => ({ type: "session", id, cwd: "/tmp", timestamp }),
     getEntries: () => entries,
+    getEntryCount: () => entries.length,
+    getEntry: (entryId) => entries.find((entry) => entry.id === entryId),
     getLeafId: () => "e1199",
+    getLeafEntry: () => entries[1199],
     getSessionFile: () => `/tmp/pi-web-live-route-not-persisted-${process.pid}.jsonl`,
   };
   globalThis.__piSessions = new Map([[id, {
@@ -478,7 +484,10 @@ test("session detail leaves compression to Next when the client accepts gzip", a
   const sessionManager = {
     getHeader: () => ({ type: "session", id, cwd: "/tmp", timestamp }),
     getEntries: () => [entry],
+    getEntryCount: () => 1,
+    getEntry: (entryId) => (entryId === entry.id ? entry : undefined),
     getLeafId: () => entry.id,
+    getLeafEntry: () => entry,
     getTree: () => [],
     getSessionName: () => undefined,
     getSessionFile: () => `/tmp/pi-web-live-route-encoding-${process.pid}.jsonl`,

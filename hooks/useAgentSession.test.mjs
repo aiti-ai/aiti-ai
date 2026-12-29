@@ -252,7 +252,7 @@ test("only the session-mount load probes disk for external appends", () => {
   assert.match(loadSessionSource, /d\.wrapperRebuilt[\s\S]*?closeEvents\("rebuilt"\)[\s\S]*?maintainEventsConnected\(sid\)/);
   // 合并适配（上游 v0.21.0 useLayoutEffect 预绘制恢复）：缓存命中与否由 restoredFromCacheRef
   // 记载（layout effect 种子），mount 据此决定是否强探磁盘。
-  assert.match(mountSource, /loadSession\(session\.id, !restoredFromCacheRef\.current, true, \{ force: true \}\)/);
+  assert.match(mountSource, /loadSession\((?:session\.id|sid), !restoredFromCacheRef\.current, true, \{ force: true \}\)/);
   assert.match(source, /await loadSession\(sid\)/);
   // fork: the count is narrowed to the loadSession call shape —
   // scrollToBottom("instant", { force: true }) is a lookalike literal in the fork
@@ -350,7 +350,7 @@ test("history edits move the branch only when sent, so cancel or reload keeps it
   assert.match(source, /opts\.chatInputRef\?\.current\?\.replaceMessage\(message\);\s*setEdit\(entryId\)/);
   assert.match(messageViewSource, /onClick=\{onCancelEdit\}/);
   assert.match(source, /const cancelEdit = useCallback\(\(\) => setEdit\(null\)/);
-  assert.match(sendSource, /setEdit\(null\);\s*if \(!\(await handleNavigateRef\.current\?\.\(entryId\)\)\) \{\s*setEdit\(entryId\);\s*restoreSubmission\(/);
+  assert.match(sendSource, /setEdit\(null\);\s*if \(!\(await handleNavigateRef\.current\?\.\(branchFrom\)\)\) \{\s*setEdit\(branchFrom\);\s*restoreSubmission\(/);
 });
 
 test("an empty persisted session displays the model it will use on first send", () => {
@@ -594,7 +594,7 @@ test("opens the selected session's event stream even when Strict Mode re-runs ef
     source.indexOf("  useEffect(() => {\n    sessionHookMountedRef.current = true;"),
     source.indexOf("  useEffect(() => {\n    onSystemPromptChange?.(systemPrompt);"),
   );
-  assert.match(mountSource, /return \(\) => \{\s*sessionHookMountedRef\.current = false;/);
+  assert.match(mountSource, /return \(\) => \{\s*(?:mounted = false;\s*)?sessionHookMountedRef\.current = false;/);
   assert.match(mountSource, /closeEvents\(\);\s*\};\s*\/\/ eslint-disable-next-line react-hooks\/exhaustive-deps\s*\}, \[\]\);/);
 });
 
@@ -673,7 +673,7 @@ test("restoring a running session does not clear an SSE snapshot", () => {
     source.indexOf("useEffect(() => {\n    onSystemPromptChange"),
   );
 
-  assert.match(mountSource, /applyLoadedAgentState\(session\.id, load\.status === "loaded" \? load\.agentState : null\)/);
+  assert.match(mountSource, /applyLoadedAgentState\((?:session\.id|sid), load\.status === "loaded" \? load\.agentState : null\)/);
   assert.doesNotMatch(mountSource, /dispatch\(\{ type: "start" \}\)/);
   const adoptSource = source.slice(
     source.indexOf("const applyLoadedAgentState = useCallback"),
@@ -1193,7 +1193,7 @@ test("run elapsed badge recovers its start from the last prompt after page reope
   // 合并适配（上游 v0.21.0 SessionLoad）：mount 的 typed load 把 adoption 委托给
   // applyLoadedAgentState（其内部 adoptRunStartedAt(st.runStartedAt) 由上方 source 级断言
   // pin 住）——"the moment of opening" 仍由下方计数断言守护。
-  assert.match(mountSource, /applyLoadedAgentState\(session\.id, load\.status === "loaded" \? load\.agentState : null\)/);
+  assert.match(mountSource, /applyLoadedAgentState\((?:session\.id|sid), load\.status === "loaded" \? load\.agentState : null\)/);
   assert.doesNotMatch(mountSource, /runStartedAtRef\.current \?\?= Date\.now\(\)/);
 
   // Only handleSend's optimistic send path keeps the Date.now start
@@ -1246,7 +1246,7 @@ test("busy-state adoption covers compaction windows (state / connected / events)
     source.indexOf("// Load session on mount"),
     source.indexOf("onSystemPromptChange?.(systemPrompt)"),
   );
-  assert.match(mountSource, /applyLoadedAgentState\(session\.id, load\.status === "loaded" \? load\.agentState : null\)/);
+  assert.match(mountSource, /applyLoadedAgentState\((?:session\.id|sid), load\.status === "loaded" \? load\.agentState : null\)/);
   const mountAdoptionSource = source.slice(
     source.indexOf("const applyLoadedAgentState = useCallback"),
     source.indexOf("// Load session on mount"),

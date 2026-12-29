@@ -311,7 +311,7 @@ provisioner 不会碰不是它添加的包条目（同名包无论版本或本�
 - **共享配置**：模型面板使用 pi 的模型、设置和凭据存储，因此两种界面都能看到相关更改。已打开的会话要再次选择该模型，才会应用保存后的模型修改。
 - **文件访问边界**：文件浏览器仅能访问在 Pi Web 中选择过的工作目录，以及它已识别的项目或会话根目录；它不是通用的文件系统浏览器。
 - **Git worktree**：切换器何时显示、如何创建 worktree，以及删除会产生什么影响，见 [Pi Web 里的 Worktree](https://github.com/aiti-ai/aiti-ai/blob/main/docs/worktrees.zh-CN.md)。
-- **HTTP/2**：同时开着很多聊天、终端或预览时，明文 HTTP 会撞上浏览器六连接上限；见 [Serving Pi Web over HTTP/2](./http2.md)。
+- **HTTP/2**：在不支持 Shared Worker 的浏览器里（部分 Android 浏览器），明文 HTTP 下同时开着很多会话、终端或预览时请求会排队；见 [Serving Pi Web over HTTP/2](./http2.md)。
 - **代理**：服务端的模型和 API 请求会读取 `HTTP_PROXY`、`HTTPS_PROXY` 和 `NO_PROXY`。
 - **集成接口**：下游应用与扩展作者可以接管会话行右键菜单、让分离任务在空闲回收后继续存活、把扩展工具调用画成网页卡片，并直接使用 pi CLI 插件。见 [Integration Hooks](./integrations.md) 与 [在 Pi Web 里使用 pi 插件](./pi-plugins.md)。
 
@@ -335,7 +335,7 @@ node_modules/.bin/tsc --noEmit
 npm run lint
 ```
 
-日常开发时不要运行 `next build` 或 `npm run build`。它们会写入 `.next/`，可能干扰开发服务器；仅在发布流程中执行构建。
+`npm run build` 会替换 `.next/` 里的正式构建。如果这个目录里正运行着 `npm start` 的服务，不要执行它。
 
 内置扩展层是本 fork 的主要增量：包契约（来源分层、`piWeb` manifest、插槽、服务、数据分层、构建与部署）见 [docs/extensions.zh-CN.md](https://github.com/aiti-ai/aiti-ai/blob/main/docs/extensions.zh-CN.md)，与上游的有意差异见 [docs/fork-divergences.zh-CN.md](https://github.com/aiti-ai/aiti-ai/blob/main/docs/fork-divergences.zh-CN.md)。开始做新功能之前，请先阅读[参与贡献](https://github.com/aiti-ai/aiti-ai/blob/main/docs/CONTRIBUTING.zh-CN.md)，了解改动范围与 PR 检查项。更多：[文档索引](https://github.com/aiti-ai/aiti-ai/blob/main/docs/index.zh-CN.md)、[国际化](https://github.com/aiti-ai/aiti-ai/blob/main/docs/i18n.md)。
 

@@ -57,6 +57,7 @@ export async function checkFontPreferences(page) {
   const other = await page.context().newPage();
   try {
     await other.goto(page.url(), { waitUntil: "domcontentloaded" });
+    await other.locator(".markdown-code-block code").waitFor();
     await ui.fill("serif");
     await other.waitForFunction(() => getComputedStyle(document.body).fontFamily.startsWith("serif,"));
     await uiWeight.fill("300");

@@ -84,7 +84,7 @@ test("chat window provides the gallery and message views tag their images", asyn
   assert.match(chatWindowSource, /const getGalleryImages = useCallback\(\(\) => galleryRef\.current, \[\]\)/);
   // User messages and custom messages know their entry id (tool results fall back to src).
   assert.match(messageViewSource, /<ImagePreview key=\{i\} src=\{src\} galleryEntryId=\{entryId\}>/g);
-  assert.match(messageViewSource, /function CustomMessageView\(\{ message, cwd, onOpenFile, entryId \}/);
+  assert.match(messageViewSource, /function CustomMessageView\(\{ message, cwd, (?:sessionId, )?onOpenFile, entryId \}/);
   // "Locate in chat": the crosshair event scrolls + flashes the message (pulling older pages).
   assert.match(chatWindowSource, /LOCATE_MESSAGE_EVENT/);
   assert.match(chatWindowSource, /setPendingLocate\(detail\)/);

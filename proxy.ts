@@ -39,10 +39,9 @@ function pageKey(pathname: string): string {
 /** Longest `redirect` param the guide echoes back (a malformed or looping caller must not grow it). */
 const MAX_REDIRECT_PARAM = 2048;
 import {
-  isValidWebSessionToken,
+  hasValidWebSession,
   isValidBasicAuthorization,
   isWebPasswordEnabled,
-  PI_WEB_SESSION_COOKIE,
 } from "@/lib/web-auth";
 
 function tooManyAttempts(retryAfterMs: number): NextResponse {
@@ -269,7 +268,7 @@ async function routeRequest(request: NextRequest): Promise<Response> {
     return NextResponse.next();
   }
 
-  let authenticated = isValidWebSessionToken(request.cookies.get(PI_WEB_SESSION_COOKIE)?.value, password);
+  let authenticated = hasValidWebSession(request.cookies, password);
   const authorization = isApiRequest ? request.headers.get("authorization") : null;
   if (!authenticated && authorization && /^Basic\s/i.test(authorization)) {
     // Every Basic header is a password guess, so it shares the login form's

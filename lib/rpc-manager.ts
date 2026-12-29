@@ -33,7 +33,7 @@ import { sessionCommandEnvironment } from "./session-display.ts";
 import { isBlankUserMessage } from "./message-display.ts";
 import { sessionNotificationTitle } from "./session-fork-name.ts";
 
-import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readSessionHeaderAsync, resolveSessionPath } from "./session-reader.ts";
+import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, readSessionHeaderAsync, resolveSessionPath, takeSessionManager } from "./session-reader.ts";
 
 import { computeSessionStats } from "./session-stats.ts";
 import { computeSessionTotalActiveMs } from "./session-timing.ts";
@@ -274,6 +274,25 @@ export function getLiveRpcSession(sessionId: string): AgentSessionWrapperImpl | 
   return rpc?.isAlive() ? rpc : undefined;
 }
 
+function getStartingManagers(): Map<string, SessionManager> {
+  if (!globalThis.__piStartingManagers) globalThis.__piStartingManagers = new Map();
+  return globalThis.__piStartingManagers;
+}
+
+/**
+ * The manager a start of this session is building its wrapper on. The page opens a session's
+ * event stream (which starts it) before its forced read, so the read lands inside the start:
+ * reading here spares a second parse of the file, which registration would only drop. Readers
+ * take what they need synchronously, as from a live wrapper. Left out once the file has moved
+ * past it, as `evictIfDiskAhead()` would drop the wrapper.
+ */
+export function getStartingSessionManager(sessionId: string): SessionManager | undefined {
+  const sm = getStartingManagers().get(sessionId);
+  if (!sm) return undefined;
+  const diskLatestId = readLatestSessionEntryId(sm.getSessionFile());
+  return !diskLatestId || sm.getEntry(diskLatestId) ? sm : undefined;
+}
+
 /**
  * The pi CLI and the page can hold the same session file. The page's reads come from the file
  * (GET /api/sessions/[id]), while a live wrapper keeps the leaf this process last appended
@@ -497,11 +516,20 @@ export function withSubagentDisplayStatus(sessions: SessionInfo[]): SessionInfo[
 }
 
 /**
+ * A live wrapper's row, kept with what it was read from: the entry count, the leaf, the name, the
+ * file and whether it exists, and the run. Reading a row copies and walks every entry, which on a
+ * 60,000-entry session is milliseconds per wrapper and per list request.
+ */
+const runtimeRows = new WeakMap<object, { key: string; row: SessionInfo; prompted: boolean }>();
+
+/**
  * Return live sessions that should be visible in the session list. Pi delays
  * the first JSONL flush until an assistant message exists, so an accepted new
  * prompt must temporarily be described from its in-memory SessionManager.
+ * `listed`: ids whose row the caller already has from the persisted list, which
+ * wins over a live one (mergeSessionLists()), so their entries are never read.
  */
-export function getRpcSessionInfos(options: { includeTransient?: boolean } = {}): SessionInfo[] {
+export function getRpcSessionInfos(options: { includeTransient?: boolean; listed?: ReadonlySet<string> } = {}): SessionInfo[] {
   const sessions: SessionInfo[] = [];
   for (const session of getRegistry().values()) {
     if (typeof session.isAlive !== "function" || !session.isAlive()) continue;
@@ -509,54 +537,78 @@ export function getRpcSessionInfos(options: { includeTransient?: boolean } = {})
     const manager = session.inner?.sessionManager;
     if (!manager) continue;
     const header = manager.getHeader();
-    const entries = manager.getEntries();
-    const messages = entries.filter((entry): entry is SessionMessageEntry => entry.type === "message");
-    const firstUserMessage = messages.find((entry) => entry.message.role === "user" && !isBlankUserMessage(entry.message));
+    const id = header?.id ?? session.sessionId;
+    if (options.listed?.has(id)) continue;
     const sessionFile = manager.getSessionFile() ?? session.sessionFile;
     const persisted = Boolean(sessionFile && existsSync(sessionFile));
-    const subagent = readSubagentRun(entries, header?.id ?? session.sessionId, sessionFile ?? "");
-    const side = subagent ? null : readSideRelation(entries);
+    const running = session.isRunning();
+    const key = [id, manager.getEntryCount(), manager.getLeafId(), manager.getSessionName(), sessionFile, persisted, running].join("\0");
+    let cached = runtimeRows.get(manager);
+    if (cached?.key !== key) {
+      cached = { key, ...readRuntimeRow(session, manager, header, id, sessionFile, persisted, running) };
+      runtimeRows.set(manager, cached);
+    }
 
     // An ensure_session call creates an idle, empty runtime while the composer
     // loads commands. Do not leak it into history before a prompt is accepted.
-    if (!persisted && !options.includeTransient && (!session.isRunning() || !firstUserMessage)) continue;
-
-    const created = header?.timestamp
-      ?? entries[0]?.timestamp
-      ?? new Date().toISOString();
-    const headerTimestamp = new Date(created).getTime();
-    let lastActivityMs = Number.isNaN(headerTimestamp) ? Date.now() : headerTimestamp;
-    for (const message of messages) {
-      const activityMs = runtimeMessageActivityMs(message);
-      if (activityMs !== undefined) lastActivityMs = Math.max(lastActivityMs, activityMs);
-    }
-
-    sessions.push({
-      path: sessionFile ?? "",
-      id: header?.id ?? session.sessionId,
-      cwd: header?.cwd ?? session.cwd,
-      name: manager.getSessionName(),
-      created,
-      modified: new Date(lastActivityMs).toISOString(),
-      messageCount: messages.length,
-      firstMessage: catalogFirstMessage(firstUserMessage ? runtimeMessageText(firstUserMessage) || "(no messages)" : "(no messages)"),
-      ...(subagent ? {
-        parentSessionId: subagent.parentSessionId,
-        relation: {
-          kind: "subagent" as const,
-          parentSessionId: subagent.parentSessionId,
-          profile: subagent.profile,
-          description: subagent.description,
-          status: session.isRunning() ? "running" as const : subagent.status,
-        },
-      } : side ? {
-        parentSessionId: side.parentSessionId,
-        relation: { kind: "side" as const, ...side },
-      } : {}),
-      transient: !persisted,
-    });
+    if (!persisted && !options.includeTransient && (!running || !cached.prompted)) continue;
+    sessions.push(cached.row);
   }
   return sessions;
+}
+
+type RuntimeSessionManager = NonNullable<AgentSessionWrapperImpl["inner"]>["sessionManager"];
+
+function readRuntimeRow(
+  session: AgentSessionWrapperImpl,
+  manager: RuntimeSessionManager,
+  header: ReturnType<RuntimeSessionManager["getHeader"]>,
+  id: string,
+  sessionFile: string | undefined,
+  persisted: boolean,
+  running: boolean,
+): { row: SessionInfo; prompted: boolean } {
+  const entries = manager.getEntries();
+  const messages = entries.filter((entry): entry is SessionMessageEntry => entry.type === "message");
+  const firstUserMessage = messages.find((entry) => entry.message.role === "user" && !isBlankUserMessage(entry.message));
+  const subagent = readSubagentRun(entries, id, sessionFile ?? "");
+  const side = subagent ? null : readSideRelation(entries);
+
+  const created = header?.timestamp
+    ?? entries[0]?.timestamp
+    ?? new Date().toISOString();
+  const headerTimestamp = new Date(created).getTime();
+  let lastActivityMs = Number.isNaN(headerTimestamp) ? Date.now() : headerTimestamp;
+  for (const message of messages) {
+    const activityMs = runtimeMessageActivityMs(message);
+    if (activityMs !== undefined) lastActivityMs = Math.max(lastActivityMs, activityMs);
+  }
+
+  const row: SessionInfo = {
+    path: sessionFile ?? "",
+    id,
+    cwd: header?.cwd ?? session.cwd,
+    name: manager.getSessionName(),
+    created,
+    modified: new Date(lastActivityMs).toISOString(),
+    messageCount: messages.length,
+    firstMessage: catalogFirstMessage(firstUserMessage ? runtimeMessageText(firstUserMessage) || "(no messages)" : "(no messages)"),
+    ...(subagent ? {
+      parentSessionId: subagent.parentSessionId,
+      relation: {
+        kind: "subagent" as const,
+        parentSessionId: subagent.parentSessionId,
+        profile: subagent.profile,
+        description: subagent.description,
+        status: running ? "running" as const : subagent.status,
+      },
+    } : side ? {
+      parentSessionId: side.parentSessionId,
+      relation: { kind: "side" as const, ...side },
+    } : {}),
+    transient: !persisted,
+  };
+  return { row, prompted: Boolean(firstUserMessage) };
 }
 
 export function hasBusyRpcSessionForCwd(cwd: string): boolean {
@@ -911,15 +963,22 @@ export function startRpcSession(
   const inflight = locks.get(sessionId);
   if (inflight) return inflight;
 
+  const closingWait = closingRpcSessionWait(sessionId);
+  if (closingWait) {
+    // Concurrent starts share this lock, then the one start that follows it.
+    const waiting: Promise<{ session: AgentSessionWrapperImpl; realSessionId: string }> = closingWait.then(() => {
+      if (locks.get(sessionId) === waiting) locks.delete(sessionId);
+      return startRpcSession(sessionId, sessionFile, cwd, options);
+    });
+    locks.set(sessionId, waiting);
+    return waiting;
+  }
+
   const releaseLock = () => { if (locks.get(sessionId) === started) locks.delete(sessionId); };
   // The outer finally covers the early returns inside startReservedRpcSession() (a wrapper
   // that appeared while probing, a wrapper that owned the id all along): those never reach
   // its startup finally, and a leaked lock would block every later caller of this session
   // (setRpcSessionTools waits on it and re-enters on every turn).
-  // A writable runtime is about to open this file: release the read-only preview now,
-  // before the first await, so a reader arriving during startup does not pin it.
-  if (sessionFile) invalidateSessionManagerCache(sessionFile);
-
   const started: Promise<{ session: AgentSessionWrapperImpl; realSessionId: string }> =
     startReservedRpcSession(sessionId, sessionFile, cwd, options, releaseLock)
       .finally(() => { releaseLock(); });
@@ -934,6 +993,46 @@ async function startReservedRpcSession(
   options: RpcSessionStartOptions,
   releaseLock: () => void,
 ): Promise<{ session: AgentSessionWrapperImpl; realSessionId: string }> {
+  // Open the manager before the first await: the page's read during this start reads it
+  // (getStartingSessionManager) and a start writes through the manager a read just parsed.
+  // A missing file is checked after the ownership gates, which refuse a claimed id first.
+  let sessionManager: SessionManager | undefined;
+  if (sessionFile) {
+    if (existsSync(sessionFile)) {
+      // The page's read of the session usually parsed the file just now: write through that
+      // manager rather than parse it again. The read cache gives it up either way.
+      sessionManager = takeSessionManager(sessionFile) ?? SessionManager.open(sessionFile, undefined);
+    }
+  } else {
+    if (!cwd) throw new Error("cwd is required for a new session");
+    // Pre-generate the session id instead of letting pi assign one AFTER the
+    // AgentSession exists. Extension-facing hooks (collectAgentTools →
+    // agentTools, dispatchAgentSession) need one consistent id, but for new
+    // sessions the caller passes a one-time key (`__new__<uuid>`) that pi
+    // never adopts — the id only becomes real after createAgentSessionFromServices.
+    // Pre-generating it here means every hook sees the same id before and
+    // after creation. randomUUID (v4) is fine: file names sort by their
+    // timestamp prefix; the id is only a same-timestamp tiebreaker.
+    // A reserved session (a real id another instance may append to later) is force-flushed:
+    // create() is lazy, so one that never receives a prompt leaves no file, and the later
+    // cross-instance append recreates it headerless (2026-12-13 orphan 75e9cc6e). A one-shot
+    // `__…` key is local: its file lands with the first message, as pi's lazy create intends.
+    sessionManager = SessionManager.create(cwd, undefined, { id: randomUUID() });
+    if (sessionId && !sessionId.startsWith("__")) {
+      try {
+        (sessionManager as unknown as { _rewriteFile?: () => void })._rewriteFile?.();
+        (sessionManager as unknown as { flushed?: boolean }).flushed = true;
+      } catch (e) {
+        console.warn("[rpc] reserved-session force-flush to disk failed (continuing):", e instanceof Error ? e.message : e);
+      }
+    }
+  }
+  const startingManagers = getStartingManagers();
+  const forgetStartingManager = () => {
+    if (sessionManager && startingManagers.get(sessionId) === sessionManager) startingManagers.delete(sessionId);
+  };
+  if (sessionFile && sessionManager) startingManagers.set(sessionId, sessionManager);
+  try {
   // E18: a placeholder file is an external-session anchor (header + session_info
   // only). Opening it with the local pi runtime would create a second writer and
   // pollute the external session with pi messages. auto-name / fork / start must
@@ -1003,6 +1102,14 @@ async function startReservedRpcSession(
     }
   }
 
+  if (!sessionManager) {
+    // A shutdown hook can delete the file while this start waits for disposal.
+    // SDK open() creates a fresh session for a missing path, so check after the wait.
+    invalidateSessionPathCache(sessionId);
+    invalidateSessionListCache();
+    throw refusal("Session not found", 404);
+  }
+  const sm: SessionManager = sessionManager;
   const requestedToolNames = options.toolNames === undefined
     ? undefined
     : validateSessionToolSelection(options.toolNames);
@@ -1012,13 +1119,7 @@ async function startReservedRpcSession(
   // replacement opens the same path.
   const registry = getRegistry();
   const existing = registry.get(sessionId);
-  if (existing?.isAlive()) return { session: existing, realSessionId: sessionId };
-  const closingWait = closingRpcSessionWait(sessionId);
-  if (closingWait) {
-    await closingWait;
-    const registeredWhileClosing = registry.get(sessionId);
-    if (registeredWhileClosing?.isAlive()) return { session: registeredWhileClosing, realSessionId: sessionId };
-  }
+  if (existing?.isAlive()) { forgetStartingManager(); return { session: existing, realSessionId: sessionId }; }
 
   // ── Pre-broadcast running (old sessions light up "running" the moment
   //    startup begins, 2026-09-12) ──
@@ -1044,48 +1145,11 @@ async function startReservedRpcSession(
     notifyRunningChange();
   }
 
-  let sessionManager: SessionManager;
-  if (sessionFile) {
-    // A shutdown hook can delete the file while this start waits for disposal.
-    // SDK open() creates a fresh session for a missing path, so check after that wait.
-    if (!existsSync(sessionFile)) {
-      invalidateSessionPathCache(sessionId);
-      invalidateSessionListCache();
-      throw refusal("Session not found", 404);
-    }
-    // Release the read-only preview before parsing a separate writable copy.
-    // Existing readers keep their snapshot until they finish.
-    invalidateSessionManagerCache(sessionFile);
-    sessionManager = SessionManager.open(sessionFile, undefined);
-  } else {
-    if (!cwd) throw new Error("cwd is required for a new session");
-    // Pre-generate the session id instead of letting pi assign one AFTER the
-    // AgentSession exists. Extension-facing hooks (collectAgentTools →
-    // agentTools, dispatchAgentSession) need one consistent id, but for new
-    // sessions the caller passes a one-time key (`__new__<uuid>`) that pi
-    // never adopts — the id only becomes real after createAgentSessionFromServices.
-    // Pre-generating it here means every hook sees the same id before and
-    // after creation. randomUUID (v4) is fine: file names sort by their
-    // timestamp prefix; the id is only a same-timestamp tiebreaker.
-    // A reserved session (a real id another instance may append to later) is force-flushed:
-    // create() is lazy, so one that never receives a prompt leaves no file, and the later
-    // cross-instance append recreates it headerless (2026-12-13 orphan 75e9cc6e). A one-shot
-    // `__…` key is local: its file lands with the first message, as pi's lazy create intends.
-    sessionManager = SessionManager.create(cwd, undefined, { id: randomUUID() });
-    if (sessionId && !sessionId.startsWith("__")) {
-      try {
-        (sessionManager as unknown as { _rewriteFile?: () => void })._rewriteFile?.();
-        (sessionManager as unknown as { flushed?: boolean }).flushed = true;
-      } catch (e) {
-        console.warn("[rpc] reserved-session force-flush to disk failed (continuing):", e instanceof Error ? e.message : e);
-      }
-    }
-  }
   // The file's header id is authoritative for every hook below (the caller's
   // key may be a temp `__new__…` key), so read the id back from the manager.
-  const sessionManagerId = sessionManager.getSessionId();
-  const sessionCwd = sessionManager.getCwd();
-  const sessionEntries = sessionManager.getEntries();
+  const smId = sm.getSessionId();
+  const sessionCwd = sm.getCwd();
+  const sessionEntries = sm.getEntries();
   const hasPersistedSubagentSnapshot = sessionFile && hasSubagentResourceSnapshot(sessionEntries);
   const subagentResources = sessionFile
     ? readSubagentSessionResources(sessionEntries)
@@ -1104,7 +1168,7 @@ async function startReservedRpcSession(
     : readSessionToolSelection(sessionEntries);
   const pinnedToolNames = subagentResources?.tools ?? persistedToolNames ?? requestedToolNames;
   if (!subagentResources && persistedToolNames === undefined && requestedToolNames !== undefined) {
-    appendSessionToolSelection(sessionManager, requestedToolNames);
+    appendSessionToolSelection(sm, requestedToolNames);
   }
   const subagentLoadsResources = Boolean(
     subagentResources?.loadExtensions || subagentResources?.loadSkills || subagentResources?.codemode || subagentResources?.mcp,
@@ -1115,7 +1179,7 @@ async function startReservedRpcSession(
   if (isSideChat && !readSideRelation(sessionEntries)) throw new Error("Invalid side chat metadata");
   const sideChatTools = isSideChat && !chatOnly;
   const sideSystemMessages = sideChatTools
-    ? sessionManager.getBranch().flatMap((entry) => (
+    ? sm.getBranch().flatMap((entry) => (
         entry.type === "message" && entry.message.role === "system" ? [entry.message] : []
       ))
     : [];
@@ -1126,7 +1190,7 @@ async function startReservedRpcSession(
   // New-session draft-row pre-broadcast (2026-09-12): sm:session-created used
   // to publish only after startup completed (the IIFE tail) — the sidebar
   // tree's draft row waited for the whole startup (extensions/agent process/
-  // history loading; seconds to tens of seconds). sessionManagerId is
+  // history loading; seconds to tens of seconds). smId is
   // available synchronously once pre-generated by SessionManager.create
   // (= inner.sessionId after startup; see the Pre-generate comment above), so
   // broadcasting at the very start → the frontend records the pendingDraft
@@ -1136,7 +1200,7 @@ async function startReservedRpcSession(
   // connected window (the frontend's onSessionCreatedFrame is idempotent;
   // duplicate frames are harmless).
   if (isNewSession) {
-    notifySessionCreated(sessionManagerId, sessionCwd, "start");
+    notifySessionCreated(smId, sessionCwd, "start");
   }
   const starting = (async () => {
     // Some extensions access the SDK's global theme even outside the terminal UI.
@@ -1191,7 +1255,7 @@ async function startReservedRpcSession(
     const exactSystemPromptExtension = createExactSystemPromptExtension(() => exactSystemPromptRef.current?.());
     // codemode, tool-search, and mcp, as the pi CLI loads them, and the host that decides
     // which MCP servers the session connects (ADR 0006).
-    const commandEnvironment = () => sessionCommandEnvironment(agentDir, sessionManager.getSessionId());
+    const commandEnvironment = () => sessionCommandEnvironment(agentDir, sm.getSessionId());
     const builtins = subagentResources || chatOnly || sideChatTools
       ? undefined
       : await createPiWebBuiltinExtensions({ agentDir, commandEnvironment });
@@ -1316,7 +1380,7 @@ async function startReservedRpcSession(
     // into tool-closure identities (agentKey) that never match the id later
     // used by dispatchAgentSession/onAgentSettled.
     const extAgentTools: ToolDefinition[] = (() => {
-      try { return getExtRegistry().collectAgentToolsWith({ sessionId: sessionManagerId, cwd: sessionCwd }, options.enableExtTools); } catch (e) { console.error("[pi-web] collectAgentTools failed:", e instanceof Error ? e.message : e); return []; }
+      try { return getExtRegistry().collectAgentToolsWith({ sessionId: smId, cwd: sessionCwd }, options.enableExtTools); } catch (e) { console.error("[pi-web] collectAgentTools failed:", e instanceof Error ? e.message : e); return []; }
     })();
     const enabledModels = services.settingsManager.getEnabledModels();
     const scope = filterDisabledFromScope(await resolveVisibleModels(services.modelRuntime, enabledModels));
@@ -1342,7 +1406,7 @@ async function startReservedRpcSession(
     const defaultModel = defaultProvider && defaultModelId
       ? { provider: defaultProvider, modelId: defaultModelId }
       : undefined;
-    const branch = sessionManager.getBranch();
+    const branch = sm.getBranch();
     // System messages carry the prompt and tool loadout, not a conversation.
     const hasExistingMessages = branch.some((entry) => entry.type === "message" && entry.message.role !== "system");
     const savedModel = hasExistingMessages
@@ -1403,7 +1467,7 @@ async function startReservedRpcSession(
       : undefined;
     const { session: inner, modelFallbackMessage } = await createAgentSessionFromServices({
       services,
-      sessionManager,
+      sessionManager: sm,
       ...(startupModel ? { model: startupModel } : {}),
       ...(initial?.thinkingLevel ? { thinkingLevel: initial.thinkingLevel } : {}),
       ...(scope.scopedModels.length > 0 ? { scopedModels: [...scope.scopedModels] } : {}),
@@ -1521,6 +1585,7 @@ async function startReservedRpcSession(
       if (subLead && subLead.role === "system") subLead.content = options.subagent.systemPrompt;
     }
     const realSessionId = inner.sessionId as string;
+    forgetStartingManager();
     const realSessionFile = inner.sessionFile as string | undefined;
     if (realSessionFile) cacheSessionPath(realSessionId, realSessionFile);
     // 代际守卫：本 wrapper 已被替换时不得注销继任者（registerRpcWrapper 的
@@ -1601,6 +1666,7 @@ async function startReservedRpcSession(
     return { session: wrapper, realSessionId };
   })().finally(() => {
     releaseLock();
+    forgetStartingManager();
     forgetStartRegisteredId(sessionId);
     finishStartingSession();
     // Startup-outcome finalizing broadcast: on success the wrapper is
@@ -1612,6 +1678,10 @@ async function startReservedRpcSession(
   });
 
   return starting;
+  } catch (error) {
+    forgetStartingManager();
+    throw error;
+  }
 }
 
 // ── Fork-local: running-state SSE primary channel infrastructure (upstream v0.8.11 removed this channel; our sidebar relies on it with slow polling as fallback, hence restored) ──

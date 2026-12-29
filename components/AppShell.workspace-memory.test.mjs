@@ -67,7 +67,8 @@ test("all active-session transitions share one persistence effect", () => {
 test("keeps chat scroll positions in page memory by session id", () => {
   assert.match(source, /useRef\(new Map<string, ChatScrollPosition>\(\)\)/);
   assert.match(source, /sessionScrollPositionsRef\.current\.set\(sessionId, position\)/);
-  assert.match(source, /initialScrollPosition=\{selectedSession \? sessionScrollPositionsRef\.current\.get\(selectedSession\.id\) \?\? null : null\}/);
+  assert.match(source, /sessionScrollPositionsRef\.current\.get\(selectedSessionId\) \?\? null/);
+  assert.match(source, /initialScrollPosition=\{initialScrollPosition\}/);
   assert.match(source, /onScrollPositionChange=\{handleSessionScrollPositionChange\}/);
   assert.doesNotMatch(source, /localStorage[^\n]*sessionScroll/i);
 });
@@ -141,7 +142,7 @@ test("New restores the draft after session navigation and workspace auto-restore
         newSessionCwd: cwd,
         newSessionDraftId: "initial",
         selectedSession: null,
-        sessionCatalog: [],
+        sessionCatalog: [], sessionCatalogRef: { current: [] },
         sessionKey: 0, initialSessionId: null, initialSessionRestored: true,
         initialSessionIdRef: { current: null }, initialSessionRestoredRef: { current: true },
         useRef: (v) => ({ current: v }),
@@ -270,7 +271,7 @@ test("New in another project adopts it up front and parks the composer's draft",
     newSessionCwd: "/p1",
     newSessionDraftId: "first",
     selectedSession: null,
-    sessionCatalog: [],
+    sessionCatalog: [], sessionCatalogRef: { current: [] },
     sessionKey: 0, initialSessionId: null, initialSessionRestored: true,
         initialSessionIdRef: { current: null }, initialSessionRestoredRef: { current: true },
         useRef: (v) => ({ current: v }),
@@ -375,7 +376,7 @@ test("the composer's bar moves the fresh composer's draft and model picks instea
     newSessionCwd: "/p1",
     newSessionDraftId: "first",
     selectedSession: null,
-    sessionCatalog: [],
+    sessionCatalog: [], sessionCatalogRef: { current: [] },
     sessionKey: 0, initialSessionId: null, initialSessionRestored: true,
         initialSessionIdRef: { current: null }, initialSessionRestoredRef: { current: true },
         useRef: (v) => ({ current: v }),
@@ -496,7 +497,7 @@ test("a new session puts the caret in the fresh composer on desktop only (#1313)
     newSessionCwd: "/p1",
     newSessionDraftId: "first",
     selectedSession: null,
-    sessionCatalog: [],
+    sessionCatalog: [], sessionCatalogRef: { current: [] },
     sessionKey: 0,
     // 合并适配：上游 5a2f991b 在 handleCwdChange 里加了初始恢复期的短路读。
     initialSessionId: null, initialSessionRestored: true,

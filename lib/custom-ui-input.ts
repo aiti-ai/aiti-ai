@@ -1,4 +1,4 @@
-import { sendAgentCommand } from "./agent-client";
+import { sendAgentCommand } from "./agent-client.ts";
 
 /** What the page hands an open custom UI: a key for its component, its web card's message or answer. */
 export type CustomUiInput =

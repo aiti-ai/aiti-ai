@@ -336,7 +336,7 @@ node_modules/.bin/tsc --noEmit
 npm run lint
 ```
 
-Do not run `next build` or `npm run build` during normal development. It writes to `.next/` and can interfere with the development server; leave builds for release work.
+`npm run build` replaces the production build in `.next/`. Do not run it in a checkout whose `npm start` server is running.
 
 The bundled extension tier is this fork's main addition: read [docs/extensions.md](./docs/extensions.md) for the package contract (source tiers, `piWeb` manifest, slots, services, data tiers, build and deploy) and [docs/fork-divergences.md](./docs/fork-divergences.md) for intentional differences from upstream. Before starting a feature, read [CONTRIBUTING.md](./CONTRIBUTING.md) for scope and the pull request checklist. More: [Documentation index](./docs/index.md), [Internationalization](./docs/i18n.md).
 

@@ -1,5 +1,7 @@
 # Extension host & slots (fork)
 
+Files: `lib/ext/**`, `lib/ext-ui-store.ts`, `components/ExtSlots.tsx`, `app/api/extensions/**`, `extensions/service-tunnels/**`.
+
 The extension system is aiti-ai's main addition on top of upstream pi-web: extensions install into `~/.pi/web/extensions/<id>/` and get server hooks, UI slots and an api dispatch surface. The upstream compatibility principle (AGENTS.md, Architecture) still governs: pi CLI extensions must behave the same here; fix display problems in the web client.
 
 The developer-facing contract — source tiers, the `piWeb` manifest, the server/client split, slots and services, the three data tiers, the shared library and the deploy/reload loop — is [docs/extensions.md](../extensions.md). This note is the host-internals view (what `lib/ext/` does).

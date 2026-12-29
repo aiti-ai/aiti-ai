@@ -183,7 +183,7 @@ type TopbarItemId = string;
 import { onExtClientServiceChange } from "./ExtSlots.tsx";
 import { isExtBootSettled, onExtBootSettled, isExtIdleSettled, onExtIdleSettled, isExtIdleStarted, onExtIdleStarted } from "@/lib/ext-boot-signal";
 import { useAudio } from "@/hooks/useAudio";
-import { noteSessionNavigation, prefetchSessionView } from "@/lib/session-view-prefetch";
+import { SELECT_WAIT_MS, noteSessionNavigation, prefetchSessionView, selectWhenSessionViewReady, whenSessionViewReady } from "@/lib/session-view-prefetch";
 import { copyText } from "@/lib/clipboard";
 import { getDraftApi } from "@/lib/composer/draft-api";
 import { newSessionDraftKeyFor, parkedNewSessionDraftKey } from "@/lib/draft-store";
@@ -512,9 +512,6 @@ const NO_LONG_LIVED_UI_TABS: readonly LongLivedUiTabInfo[] = [];
 const noLongLivedUiTabs = () => NO_LONG_LIVED_UI_TABS;
 const subscribeNowhere = () => () => {};
 
-/** No toolbar feed to watch (no chat shown, or another session's): its state is the empty one. */
-const subscribeToNothing = () => () => {};
-
 /** E5.3: System/Tools panels are runtime-only — show a dormant-state placeholder. */
 function ColdPanelPlaceholder({ title, starting, onStart, onClose }: {
   title: string; starting: boolean; onStart: () => void; onClose: () => void;
@@ -645,6 +642,9 @@ export function AppShell({ extSlotDeclarations }: { extSlotDeclarations?: Record
   const selectedSessionRef = useRef(selectedSession);
   selectedSessionRef.current = selectedSession;
   const [sessionCatalog, setSessionCatalog] = useState<SessionInfo[]>([]);
+  // For callbacks the sidebar holds: a new list must not hand it new callbacks (it is memo()).
+  const sessionCatalogRef = useRef(sessionCatalog);
+  sessionCatalogRef.current = sessionCatalog;
   const [catalogLoaded, setCatalogLoaded] = useState(false);
   const handleSessionsChange = useCallback((sessions: SessionInfo[]) => {
     setSessionCatalog(sessions);
@@ -1055,7 +1055,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     systemPrompt, systemTools, systemInfoLoading,
     sessionStats, contextUsage, hasTurns,
   } = useSyncExternalStore(
-    toolbarFeed?.subscribe ?? subscribeToNothing,
+    toolbarFeed?.subscribe ?? subscribeNowhere,
     () => toolbarFeed?.getState() ?? EMPTY_CHAT_TOOLBAR_STATE,
     () => EMPTY_CHAT_TOOLBAR_STATE,
   );
@@ -2129,8 +2129,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     };
     // Fast path: the sidebar already delivered the catalogue — restore
     // without waiting on a fresh /api/sessions round trip.
-    if (sessionCatalog.length > 0) {
-      adopt({ sessions: sessionCatalog });
+    if (sessionCatalogRef.current.length > 0) {
+      adopt({ sessions: sessionCatalogRef.current });
       return;
     }
     // Shared list network layer (coalescing + 3s TTL + ETag/304): this fallback
@@ -2140,7 +2140,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       .catch(() => {
         // Network hiccup: keep the remembered session for a later retry.
       });
-  }, [router, sessionCatalog]);
+  }, [router]);
 
   /** The last user pick: its project key and cwd. The sidebar's cwd notification for
    *  that pick must not be read as a user project switch (that path tears the just
@@ -3583,6 +3583,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     setActiveFileTabId(tab.id);
   }, []);
 
+  // The switcher and strip make the same main-chat pick as a sidebar row.
+  const handleSelectAgent = (session: SessionInfo) => {
+    const select = () => handleSelectSession(session);
+    if (session.id === selectedSession?.id) select();
+    else selectWhenSessionViewReady(session.id, select, SELECT_WAIT_MS, Date.parse(session.modified));
+  };
+
   // Subagent work opens in a right-panel tab instead of hijacking the main chat.
   const handleOpenSubagentTab = useCallback((sessionId: string, label: string, side?: boolean) => {
     setAgentTabs((prev) => prev.some((tab) => tab.sessionId === sessionId)
@@ -3607,8 +3614,58 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       return;
     }
     if (isMobile) setActiveTopPanel(null);
-    handleOpenSubagentTab(sessionId, label, side);
+    if (side) handleOpenSubagentTab(sessionId, label, true);
+    else handleViewSubagent(sessionId, label);
   };
+
+  // Leave the current panel in place during the read. A newer pick, closing
+  // the panel or leaving the family must not let a late read reopen it.
+  const pendingAgentTab = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => { pendingAgentTab.current = null; }, [activeFileTabId, rightPanelOpen, sideTabOwner, fileWorkspaceGeneration]);
+  const panelRef = rightPanelResizer.panelRef;
+  const agentButton = useRef<{ button: HTMLButtonElement; top: number } | null>(null);
+  const handleViewSubagent = useCallback((sessionId: string, label: string, button?: HTMLButtonElement) => {
+    const open = () => {
+      if (pendingAgentTab.current !== open) return;
+      pendingAgentTab.current = null;
+      if (sessionId === selectedSessionRef.current?.id) return;
+      if (button?.isConnected && panelRef.current?.classList.contains("right-panel-closed")) {
+        agentButton.current = { button, top: button.getBoundingClientRect().top };
+      }
+      handleOpenSubagentTab(sessionId, label);
+    };
+    pendingAgentTab.current = open;
+    whenSessionViewReady(sessionId, open);
+  }, [handleOpenSubagentTab, panelRef]);
+
+  // The split panel narrows the chat as it opens. Keep the pressed card in
+  // place as text above it wraps, unless the reader has scrolled meanwhile.
+  useLayoutEffect(() => {
+    const anchor = agentButton.current;
+    agentButton.current = null;
+    const panel = panelRef.current;
+    const chat = anchor?.button.closest<HTMLElement>("[data-chat-scroll]");
+    if (!anchor || !panel || !chat) return;
+    let scrollTop = chat.scrollTop;
+    const hold = () => {
+      if (!anchor.button.isConnected || chat.scrollTop !== scrollTop) return;
+      chat.scrollTop += anchor.button.getBoundingClientRect().top - anchor.top;
+      scrollTop = chat.scrollTop;
+    };
+    hold();
+    const transitions = panel.getAnimations();
+    if (!transitions.length || typeof ResizeObserver === "undefined") return;
+    // Chromium's own scroll anchoring moves the chat too, which hold() would take for the reader.
+    chat.style.overflowAnchor = "none";
+    const observer = new ResizeObserver(hold);
+    observer.observe(chat);
+    const stop = () => {
+      observer.disconnect();
+      chat.style.overflowAnchor = "";
+    };
+    void Promise.allSettled(transitions.map((t) => t.finished)).then(stop);
+    return stop;
+  }, [panelRef, rightPanelOpen]);
 
   // A side chat's tab belongs to its parent's panel: opened here while the main
   // chat shows that family, else saved with the parent, where the restore effect
@@ -3630,6 +3687,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // parent opens with the side chat's tab, as the Agents switcher's tab button
   // shows it.
   const handleSelectSideChat = useCallback((session: SessionInfo) => {
+    const sessionCatalog = sessionCatalogRef.current;
     const target = sideChatHit(session, sessionCatalog, translate("agentSwitcher.sideChat"));
     const parent = target ? sessionCatalog.find((item) => item.id === target.parentSessionId) : undefined;
     // The search can read a list newer than this page's, which the running poll
@@ -3638,7 +3696,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // The side chat is listed at once: a tab restore keeps only listed sessions.
     setSessionCatalog((prev) => (prev.some((item) => item.id === session.id) ? prev : [session, ...prev]));
     if (!openSideChatTab(session, target.label)) handleSelectSession(parent);
-  }, [handleSelectSession, openSideChatTab, sessionCatalog, translate]);
+  }, [handleSelectSession, openSideChatTab, translate]);
 
   // `/side` landed (hooks/useAgentSession): open the forked chat's tab, seed
   // its composer when the command carried a prompt, and refresh the list so
@@ -4317,6 +4375,12 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     ? (newSessionWorkspaceOptions.find((option) => option.root === freshWorkspaceRoot)?.key ?? freshWorkspaceRoot)
     : null;
   const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
+  // Read where the chat mounts: positions saved while it scrolls must not re-render it (memo()).
+  const initialScrollPosition = useMemo(
+    () => (selectedSessionId ? sessionScrollPositionsRef.current.get(selectedSessionId) ?? null : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sessionKey: a remount reads it again
+    [selectedSessionId, sessionKey],
+  );
   const sessionSwipe = useSessionSwipe(
     isMobile && !sidebarOpen && !rightPanelOpen && !activeTopPanel && !moreOpen && !panelMoreOpen && !mobileMinimapOpen && !settingsSection,
     () => {
@@ -7185,7 +7249,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               session={selectedSession}
               searchTarget={searchTarget?.sessionId === selectedSession?.id ? searchTarget : null}
               onSearchTargetHandled={handleSearchTargetHandled}
-              initialScrollPosition={selectedSession ? sessionScrollPositionsRef.current.get(selectedSession.id) ?? null : null}
+              initialScrollPosition={initialScrollPosition}
               onScrollPositionChange={handleSessionScrollPositionChange}
               sessionRunning={Boolean(selectedSession && runningSessionIds.has(selectedSession.id))}
               newSessionCwd={targetNewSessionCwd}
@@ -7239,7 +7303,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               onOpenFile={handleOpenLinkedFile}
               onRevealFile={handleRevealFile}
               onFilesUploaded={handleExplorerRefresh}
-              onOpenSubagent={handleOpenSubagentTab}
+              onOpenSubagent={handleViewSubagent}
               soundEnabled={soundEnabled}
               onSoundToggle={onSoundToggle}
               playDoneSound={playDoneSound}
@@ -7597,6 +7661,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
             <SessionChatPanel
               key={activeAgentTab.sessionId}
               sessionId={activeAgentTab.sessionId}
+              subagentSessions={activeAgentTab.side ? undefined : sessionCatalog}
               onSessionEnded={handleSessionEnded}
               running={runningSessionIds.has(activeAgentTab.sessionId)}
               initialPrompt={sideChatPrompts[activeAgentTab.sessionId]}
@@ -7609,7 +7674,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               modelsRefreshKey={modelsRefreshKey}
               onOpenFile={handleOpenLinkedFile}
               onRevealFile={handleRevealFile}
-              onOpenSubagent={handleOpenSubagentTab}
+              onOpenSubagent={handleViewSubagent}
               onSessionForked={(newSessionId, session) => {
                 if (isMobile) setRightPanelOpen(false);
                 handleSessionForked(newSessionId, session);

@@ -7,6 +7,7 @@ import { exitOnServiceStop, exitWithLauncher, ignoreClosedOutput, STOP_SIGNALS }
 import { join } from "node:path";
 import { defaultAgentDir } from "@/lib/pi-agent-dir";
 import { repairSessionHeaders } from "@/lib/session-file-header";
+import { closeAllStreamHubs } from "@/lib/stream-hub";
 
 export function registerNodeInstrumentation(): void {
   // Before anything else: a dead stdout or stderr must not become an
@@ -38,7 +39,10 @@ export function registerNodeInstrumentation(): void {
   // exitOnServiceStop() replays it as the SIGTERM Next's cleanup listens for and
   // bounds the whole stop: one connection that never ends cannot hold the
   // process past its deadline.
-  const shutdownStreams = () => closeAllAgentEventStreams();
+  const shutdownStreams = () => {
+    closeAllAgentEventStreams();
+    closeAllStreamHubs();
+  };
   for (const signal of STOP_SIGNALS) process.on(signal, shutdownStreams);
   exitOnServiceStop();
 
