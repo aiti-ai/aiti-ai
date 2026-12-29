@@ -29,8 +29,10 @@ let piCommands: ReturnType<typeof createPiCommands> | null = null;
 let dirCfg = "";
 let dirCache = "";
 
-// 终端流订阅保活（停推）：type → 最后心跳时刻。前端 15s POST /alive；超 45s 未刷新的
-// type 在 publish 包装里停推（页面/面板关闭后源头即断）。未报活过的 type 乐观推。
+// Legacy client heartbeat (fallback only): type -> last heartbeat timestamp. Current clients
+// no longer POST /alive; subscriber existence is decided by aiti-event-bus presence (the SSE
+// topic whitelist). The 45s /alive cutoff only applies when the bus has no presence service
+// (types that never reported alive stay optimistic).
 const aliveMap = new Map<string, number>();
 const ALIVE_TIMEOUT_MS = 45_000;
 
@@ -1148,12 +1150,17 @@ export default {
               try { l({ sessionId: type.slice(4), code: d.code ?? null, signal: d.signal ?? null, durationMs: d.durationMs, cmd: d.cmd, source: d.source, cwd: d.cwd, cancelled: d.cancelled === true }); } catch {}
             }
           }
-          const last = aliveMap.get(type);
-          if (last !== undefined && Date.now() - last > ALIVE_TIMEOUT_MS) return; // legacy client stopped heartbeating
-          // Presence gate: no SSE whitelist coverage and no fresh legacy /alive => stop pushing.
-          // Old event-bus without presence service keeps the legacy optimistic behavior.
+          // Presence gate. With a live presence service the SSE topic whitelist is authoritative:
+          // no legacy /alive entry may mute a topic that has a live subscriber (a stale entry
+          // from a pre-upgrade client must not permanently drop frames).
           const presence = serviceGet("aiti-event-bus.presence");
-          if (presence && typeof presence.hasSubscriber === "function" && presence.hasSubscriber(type) === false && last === undefined) return;
+          if (presence && typeof presence.hasSubscriber === "function") {
+            if (presence.hasSubscriber(type) === false) return;
+          } else {
+            // Old event-bus without presence service: keep the legacy /alive contract.
+            const last = aliveMap.get(type);
+            if (last !== undefined && Date.now() - last > ALIVE_TIMEOUT_MS) return;
+          }
           (serviceGet("aiti-event-bus.publish-local") ?? serviceGet("aiti-event-bus.publish"))?.publish?.(type, data);
         } catch {}
       };

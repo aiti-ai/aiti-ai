@@ -19,9 +19,16 @@
  *   host→client  { t:"hello", pid, cols, rows, journalBytes, journalFrames }
  *                { t:"exit", code, signal, durationMs }
  *                { t:"spawn_error", message }
- *                { t:"superseded" }            (a newer client took over)
- *   client→host  { t:"resize", cols, rows }
+ *                { t:"busy", owner }          (another live instance owns the session)
+ *                { t:"superseded" }            (a newer claim by the same owner took over)
+ *   client→host  { t:"claim", owner }         (must be the first frame on a new socket)
+ *                { t:"resize", cols, rows }
  *                { t:"kill", signal? }
+ *
+ * Ownership: dev and prod pi-web instances share the detach root, and each instance
+ * reattaches on extension reload. A new socket only becomes the client after a claim; a
+ * claim from a different owner is refused with { t:"busy" } while the current client stays
+ * attached. This prevents one instance from silently stealing the other's terminal.
  *
  * Kept dependency-free on purpose: it must run under a plain `node`, with node-pty
  * resolved from the path recorded in the launch config.
@@ -93,9 +100,10 @@ function main() {
   }
 
   let client = null;
+  let clientOwner = null;
   function writeClient(buf) {
     if (!client) return;
-    if (client.writableLength > CLIENT_BUFFER_LIMIT) { try { client.destroy(); } catch (e) {} client = null; return; }
+    if (client.writableLength > CLIENT_BUFFER_LIMIT) { try { client.destroy(); } catch (e) {} client = null; clientOwner = null; return; }
     try { client.write(buf); } catch (e) { /* close handler cleans up */ }
   }
 
@@ -123,7 +131,7 @@ function main() {
   }
   function finish() {
     if (client) {
-      const sock = client; client = null;
+      const sock = client; client = null; clientOwner = null;
       try { sock.end(function () { shutdown(0); }); } catch (e) { shutdown(0); }
       setTimeout(function () { shutdown(0); }, 2000).unref();
       return;
@@ -132,10 +140,7 @@ function main() {
     lingerTimer.unref();
   }
 
-  function onControl(payload) {
-    let f = null;
-    try { f = JSON.parse(payload.toString("utf8")); } catch (e) { return; }
-    if (!f) return;
+  function onControl(f) {
     if (f.t === "resize" && pty) {
       const cols = Math.max(2, Math.min(1000, Number(f.cols) || 0));
       const rows = Math.max(2, Math.min(1000, Number(f.rows) || 0));
@@ -151,13 +156,26 @@ function main() {
     }
   }
 
-  function attach(sock) {
+  function handleClaim(sock, owner) {
+    if (client && client !== sock && clientOwner && owner && clientOwner !== owner) {
+      // Another live instance owns this session: refuse without disturbing its connection.
+      try { sock.write(control({ t: "busy", owner: clientOwner })); } catch (e) {}
+      try { sock.end(); } catch (e) {}
+      return false;
+    }
     if (client && client !== sock) {
       const prev = client; client = null;
       try { prev.write(control({ t: "superseded" })); } catch (e) {}
       try { prev.end(); } catch (e) {}
     }
     client = sock;
+    clientOwner = owner || null;
+    sendHandshake(sock);
+    return true;
+  }
+
+  function attach(sock) {
+    let claimed = false;
     let pending = Buffer.alloc(0);
     sock.on("data", function (chunk) {
       pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
@@ -170,14 +188,27 @@ function main() {
         if (pending.length < end) break;
         const payload = pending.subarray(offset + 5, end);
         offset = end;
-        if (channel === CH_INPUT) { if (pty && !exitInfo) { try { pty.write(payload.toString("utf8")); } catch (e) {} } }
-        else if (channel === CH_CTRL) onControl(payload);
+        if (channel === CH_CTRL) {
+          let f = null;
+          try { f = JSON.parse(payload.toString("utf8")); } catch (e) { /* ignore */ }
+          if (!claimed) {
+            // The first frame must be a claim; until then the socket is only a candidate and
+            // must not displace the current owner (single-owner guard vs multi-instance races).
+            if (f && f.t === "claim") {
+              claimed = handleClaim(sock, typeof f.owner === "string" ? f.owner : "");
+              if (!claimed) return;
+            }
+            continue;
+          }
+          if (f && client === sock) onControl(f);
+        } else if (channel === CH_INPUT) {
+          if (claimed && client === sock && pty && !exitInfo) { try { pty.write(payload.toString("utf8")); } catch (e) {} }
+        }
       }
       if (offset) pending = pending.subarray(offset);
     });
-    sock.on("error", function () { if (client === sock) client = null; });
-    sock.on("close", function () { if (client === sock) client = null; });
-    sendHandshake(sock);
+    sock.on("error", function () { if (client === sock) { client = null; clientOwner = null; } });
+    sock.on("close", function () { if (client === sock) { client = null; clientOwner = null; } });
   }
 
   // ---- spawn the PTY -----------------------------------------------------

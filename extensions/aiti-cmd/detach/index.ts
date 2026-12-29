@@ -64,6 +64,10 @@ export type HostEntry = {
   /** Runner-side session source ("shell" terminal vs one-shot command) — restored on reattach
    *  so pool accounting/audit stay correct across reloads. Missing on pre-source entries. */
   source?: string;
+  /** pi-web process pid that created or last claimed this session. dev and prod share the
+   *  detach root; a session whose owner pid is still alive belongs to that instance and must
+   *  not be reattached (stolen) by the other one. Missing on entries written by older builds. */
+  ownerPid?: number;
   socket: string;
   ready: string;
   log: string;
@@ -76,6 +80,32 @@ export type HostEntry = {
 
 export function detachRoot(): string {
   return process.env.AITI_CMD_HOST_DIR || join(agentDir(), "aiti-cmd-host");
+}
+
+/** Token identifying this pi-web process in the pty-host claim protocol: dev and prod
+ *  instances have different pids; an extension reload inside one instance keeps the pid. */
+function hostOwnerToken(): string {
+  return String(process.pid);
+}
+
+/** Control frame (ch3) used by clients to claim a host socket. */
+function ctrlFrame(obj: unknown): Buffer {
+  const payload = Buffer.from(JSON.stringify(obj), "utf8");
+  const header = Buffer.allocUnsafe(5);
+  header.writeUInt8(3, 0);
+  header.writeUInt32BE(payload.length, 1);
+  return Buffer.concat([header, payload]);
+}
+
+/** True when a registry entry belongs to another pi-web process that is still alive.
+ *  Exported for tests; the liveness probe is injectable so tests need no real process. */
+export function ownedByOtherLiveInstance(
+  entry: Pick<HostEntry, "ownerPid">,
+  selfPid: number = process.pid,
+  isAlive: (pid: number) => boolean = pidAlive,
+): boolean {
+  const p = entry.ownerPid;
+  return typeof p === "number" && p > 0 && p !== selfPid && isAlive(p);
 }
 const registryDir = () => join(detachRoot(), "registry");
 const runDir = () => join(detachRoot(), "run");
@@ -261,6 +291,7 @@ export async function spawnHost(opts: SpawnHostOptions): Promise<HostEntry> {
     ready,
     log,
     runner: probe.kind,
+    ownerPid: process.pid,
     createdAt: Date.now(),
   };
 
@@ -322,7 +353,7 @@ export async function spawnHost(opts: SpawnHostOptions): Promise<HostEntry> {
       const hello = await new Promise<{ pid?: number; wrapperPid?: number }>((resolve, reject) => {
         const sock = connect(socket);
         const timer = setTimeout(() => { try { sock.destroy(); } catch (_e) {} reject(new Error("hello timeout")); }, 1200);
-        sock.once("connect", () => { /* wait for the hello frame */ });
+        sock.once("connect", () => { try { sock.write(ctrlFrame({ t: "claim", owner: hostOwnerToken() })); } catch (_e) { /* wait for hello */ } });
         sock.once("error", (err) => { clearTimeout(timer); reject(err); });
         // Do not keep this probe socket: we only need the pid backfill. Read one frame.
         let buf = Buffer.alloc(0);
@@ -363,6 +394,7 @@ export type HostHandlers = {
   onData: (text: string) => void;
   onExit: (msg: { code: number | null; signal: string | null; durationMs?: number }) => void;
   onSuperseded?: () => void;
+  onBusy?: (owner?: string) => void;
   onClose?: () => void;
   onError?: (err: Error) => void;
 };
@@ -374,7 +406,10 @@ export function attachHost(entry: HostEntry, handlers: HostHandlers) {
   let closed = false;
   const close = () => { if (!closed) { closed = true; try { sock.destroy(); } catch (_e) { /* ignore */ } } };
 
-  sock.on("connect", () => { /* frames follow */ });
+  // Claim ownership before the host will send hello / accept input. Older hosts ignore the
+  // unknown control frame and attach immediately (compatible); newer hosts refuse a foreign
+  // live owner with { t:"busy" } instead of silently superseding it.
+  sock.once("connect", () => { try { sock.write(ctrlFrame({ t: "claim", owner: hostOwnerToken() })); } catch { /* close handler cleans up */ } });
   // Socket encoding is never set → frames arrive as Buffers (typed string|Buffer by @types/node).
   sock.on("data", (chunk: Buffer) => {
     pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
@@ -393,6 +428,7 @@ export function attachHost(entry: HostEntry, handlers: HostHandlers) {
           if (msg.t === "hello") handlers.onHello?.(msg as never);
           else if (msg.t === "exit") handlers.onExit({ code: (msg.code as number) ?? null, signal: (msg.signal as string) ?? null, durationMs: msg.durationMs as number });
           else if (msg.t === "superseded") handlers.onSuperseded?.();
+          else if (msg.t === "busy") { handlers.onBusy?.(typeof msg.owner === "string" ? msg.owner : undefined); close(); }
           else if (msg.t === "spawn_error") handlers.onError?.(new Error(String(msg.message || "spawn failed")));
         } catch (_e) { /* malformed control */ }
       }

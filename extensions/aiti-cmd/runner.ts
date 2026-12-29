@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { whichBin } from "@aiti-ai/ext-shared/exec-async";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
 import { randomBytes } from "node:crypto";
-import { attachHost, entryProcessesAlive, killEntryProcesses, listEntries, probeDetach, pruneEntries, removeEntry, spawnHost, writeEntry, type HostEntry } from "./detach/index.ts";
+import { attachHost, entryProcessesAlive, killEntryProcesses, listEntries, ownedByOtherLiveInstance, probeDetach, pruneEntries, removeEntry, spawnHost, writeEntry, type HostEntry } from "./detach/index.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { homedir } from "node:os";
@@ -740,6 +740,10 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
     let n = 0;
     for (const e of listEntries()) {
       if (sessions.has(e.sid)) continue;
+      // Shared detach root (dev + prod): a session owned by another live instance stays
+      // attached there. Claiming it would supersede that instance's socket and freeze its
+      // terminal (input silently dropped, output routed here) — the classic cross-instance steal.
+      if (ownedByOtherLiveInstance(e)) continue;
       const s: RunSession = {
         id: e.sid, pty: null, cmd: e.cmd, cwd: e.cwd, name: undefined,
         // entries written before HostEntry.source existed were shell terminals only — keep that default
@@ -768,7 +772,11 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
       const ok = await new Promise<boolean>((resolve) => {
         const timer = setTimeout(() => resolve(false), 2000);
         try {
-          s.host = attachHost(e, { ...handlers, onHello: () => { clearTimeout(timer); resolve(true); } });
+          s.host = attachHost(e, {
+            ...handlers,
+            onHello: () => { clearTimeout(timer); resolve(true); },
+            onBusy: () => { clearTimeout(timer); resolve(false); },
+          });
         } catch { clearTimeout(timer); resolve(false); }
       });
       if (!ok || s.status === "exit") {
@@ -779,6 +787,12 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
         // never kill live processes here (reattach has no ownership over them).
         try { if (!entryProcessesAlive(e)) removeEntry(e.sid); } catch {}
         continue;
+      }
+      // Claim stamped: other instances sharing the detach root will skip this entry while
+      // this process stays alive.
+      if (e.ownerPid !== process.pid) {
+        e.ownerPid = process.pid;
+        try { writeEntry(e); } catch { /* metadata only: claim still valid in-memory */ }
       }
       sessions.set(s.id, s);
       n++;
