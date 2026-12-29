@@ -138,11 +138,17 @@ type ParkedPrompt = {
   delivering?: boolean;
 };
 
-/** What Recall and Stop hand back to the composer: the texts by queue, and the queued and parked prompts' images. */
+/** What Recall (and a backend that still recalls on Stop) hands back to the composer: the texts by queue, and the images. */
 type RecalledPrompts = {
   steering: string[];
   followUp: string[];
   images?: Array<{ data: string; mimeType: string }>;
+};
+/** A queued entry Stop carries across the abort: pi's live queue (mirrored payloads) or a parked prompt. */
+type StoppedQueueEntry = {
+  entry: QueueEntry;
+  /** Parked behind a compaction: it never ran pi's input hooks, so re-seating takes inner.steer/followUp. */
+  parked: boolean;
 };
 /** `sessionName`: the live session's own title (its newest `session_info`), read without a disk scan; `outcome`: the fork's run outcome for the completion push. */
 type AgentRunCompleteListener = (sessionId: string, sessionName: string | undefined, outcome?: SessionLastRun) => void;
@@ -352,6 +358,25 @@ const COMMANDS_ALLOWED_DURING_SESSION_REPLACEMENT = new Set([
   "custom_ui_result",
   "custom_ui_message",
   "custom_ui_inputs",
+]);
+/** Commands that touch the queue (or start/join a run): they wait for Stop's queue hand-off to finish. */
+const STOP_QUEUE_GATED_COMMANDS = new Set([
+  "abort",
+  "prompt",
+  "steer",
+  "follow_up",
+  "clear_queue",
+  "move_queue",
+  "convert_queue_item",
+  "recall_queue_item",
+  "requeue_at",
+  "remove_queue_item",
+  "restore_trash_item",
+  "purge_trash",
+  "resolve_recovery",
+  "import_queue",
+  "stage_recovery",
+  "continue_queue",
 ]);
 
 /**
@@ -637,6 +662,11 @@ export class AgentSessionWrapper {
   private queueMirror: QueueEntry[] = [];
   private queueRecovery: QueueEntry[] = [];
   private queueTrash: QueueEntry[] = [];
+  // Stop keeps the queue (fork behavior): the live queue and the parked prompts are snapshotted
+  // and re-seated after the abort. While that hand-off runs, queue_update events are neither
+  // mirrored nor broadcast, and commands that touch the queue wait on this gate.
+  private stopQueueFrozen = false;
+  private stopQueueRestore: Promise<void> | null = null;
   /** Image hints for upcoming queue rows: keyed by the text they belong to, so a hint
    *  cannot be consumed by an unrelated entry. A reorder/remove re-inject leaves hints
    *  of its own behind (the reconciled entries already exist by text), and blind FIFO
@@ -1061,10 +1091,12 @@ export class AgentSessionWrapper {
         this.pendingParallelToolCalls.clear();
       }
       if (event.type === "queue_update") {
-        this.reconcileQueue(
-          (event as { steering?: string[] }).steering,
-          (event as { followUp?: string[] }).followUp,
-        );
+        if (!this.stopQueueFrozen) {
+          this.reconcileQueue(
+            (event as { steering?: string[] }).steering,
+            (event as { followUp?: string[] }).followUp,
+          );
+        }
       }
       // A name from setSessionName(), an extension's included: a title generated
       // in the background lands after the run's agent_end, a command's with no
@@ -1125,16 +1157,20 @@ export class AgentSessionWrapper {
         ? liveToolExecutionEvent(event as ServerAgentEvent, this.activeToolEvents.size > 0
           || (!this.inner.agent.signal?.aborted && this.pendingParallelToolCalls.size > 0))
         : event;
-      this.emit(
-        liveEvent.type === "message_end" ? this.withTranscriptNotices(liveEvent)
-          : liveEvent.type === "agent_settled" ? this.withSubagentsActive(this.withRunFailed(liveEvent))
-            // pi's queue_update reports text only: forward the merged view (pi's queue
-            // + parked prompts) with authoritative attachment flags instead, so queue
-            // rows mark image-carrying entries at once (same projection as get_state).
-            : liveEvent.type === "queue_update"
-              ? { type: "queue_update", ...this.mergedQueuedMessages(), ...this.getQueueAttachmentView() } as AgentEvent
-              : liveEvent,
-      );
+      // Stop's queue hand-off withholds the intermediate queue_update events of the
+      // clear/re-seat round trip; one final projection goes out when the restore ends.
+      if (liveEvent.type !== "queue_update" || !this.stopQueueFrozen) {
+        this.emit(
+          liveEvent.type === "message_end" ? this.withTranscriptNotices(liveEvent)
+            : liveEvent.type === "agent_settled" ? this.withSubagentsActive(this.withRunFailed(liveEvent))
+              // pi's queue_update reports text only: forward the merged view (pi's queue
+              // + parked prompts) with authoritative attachment flags instead, so queue
+              // rows mark image-carrying entries at once (same projection as get_state).
+              : liveEvent.type === "queue_update"
+                ? { type: "queue_update", ...this.mergedQueuedMessages(), ...this.getQueueAttachmentView() } as AgentEvent
+                : liveEvent,
+        );
+      }
       if (event.type === "message_end") this.announceMessageEntry(event.message);
       if (event.type === "agent_settled") this.notifyAgentRunCompleteIfIdle();
       // After the compaction_start itself: pi 1.8 settles a compacted-over prompt's promise
@@ -1685,12 +1721,20 @@ export class AgentSessionWrapper {
     return images;
   }
 
+  /** pi's live queue texts (empty when a test double omits the queue readers). */
+  private liveQueueMessages(): { steering: string[]; followUp: string[] } {
+    const steering = typeof this.inner.getSteeringMessages === "function" ? this.inner.getSteeringMessages() : [];
+    const followUp = typeof this.inner.getFollowUpMessages === "function" ? this.inner.getFollowUpMessages() : [];
+    return { steering: [...steering], followUp: [...followUp] };
+  }
+
   /** pi's own queue plus the prompts parked during compaction, as the TUI's `getAllQueuedMessages()`. */
   private mergedQueuedMessages(): { steering: string[]; followUp: string[] } {
     const parked = this.parkedQueueMessages(this.parkedDuringCompaction);
+    const live = this.liveQueueMessages();
     return {
-      steering: [...this.inner.getSteeringMessages(), ...parked.steering],
-      followUp: [...this.inner.getFollowUpMessages(), ...parked.followUp],
+      steering: [...live.steering, ...parked.steering],
+      followUp: [...live.followUp, ...parked.followUp],
     };
   }
 
@@ -1706,8 +1750,78 @@ export class AgentSessionWrapper {
     this.emitQueueUpdate();
   }
 
+  /** Queue commands wait for Stop's in-flight queue hand-off (see STOP_QUEUE_GATED_COMMANDS). */
+  private async waitForStopQueueRestore(): Promise<void> {
+    while (this.stopQueueRestore) await this.stopQueueRestore;
+  }
+
   /**
-   * Take every parked prompt back (Recall, Stop), those a flush has not handed to
+   * Snapshot for Stop's queue hand-off: pi's live queue (payloads from the mirror) plus
+   * prompts parked behind a compaction, in queue-view order (steer group, followUp group).
+   */
+  private snapshotQueueForStop(): { steering: StoppedQueueEntry[]; followUp: StoppedQueueEntry[] } {
+    const take = (kind: QueueKind, texts: readonly string[]): StoppedQueueEntry[] => {
+      const used = new Set<QueueEntry>();
+      return texts.map((text) => {
+        const match = this.queueMirror.find((entry) => entry.kind === kind && entry.text === text && !used.has(entry));
+        if (match) {
+          used.add(match);
+          return { entry: match, parked: false };
+        }
+        return { entry: createQueueEntry(kind, text), parked: false };
+      });
+    };
+    const parkedKind = (entry: ParkedPrompt): QueueKind => entry.streamingBehavior === "followUp" ? "followUp" : "steer";
+    const parkedOf = (kind: QueueKind): StoppedQueueEntry[] => this.parkedDuringCompaction
+      .filter((entry) => parkedKind(entry) === kind)
+      .map((entry) => ({ entry: createQueueEntry(kind, entry.message, entry.images), parked: true }));
+    const live = this.liveQueueMessages();
+    return {
+      steering: [...take("steer", live.steering), ...parkedOf("steer")],
+      followUp: [...take("followUp", live.followUp), ...parkedOf("followUp")],
+    };
+  }
+
+  /**
+   * Re-seat Stop's snapshot into pi's live queue after the abort settled. Entries that fail
+   * move to queueRecovery (the recovery dialog) instead of being dropped.
+   */
+  private async restoreStoppedQueue(
+    snapshot: { steering: StoppedQueueEntry[]; followUp: StoppedQueueEntry[] },
+  ): Promise<{ steering: QueueEntry[]; followUp: QueueEntry[] }> {
+    const restored: { steering: QueueEntry[]; followUp: QueueEntry[] } = { steering: [], followUp: [] };
+    const restoreOne = async ({ entry, parked }: StoppedQueueEntry): Promise<void> => {
+      const kind: "steer" | "followUp" = entry.kind === "followUp" ? "followUp" : "steer";
+      try {
+        // Live entries already ran pi's input hooks / template expansion when they were queued:
+        // re-seat them through the internal queue push (when present) so those hooks do not run
+        // twice. Parked prompts never reached them, so they take the public path (as the
+        // compaction flush would have). The mirror keeps the images by entry identity (aligned
+        // to live texts in the caller), so no image hint is needed here.
+        const inner = this.inner as unknown as {
+          _queueSteer?: (text: string, images?: QueueImage[]) => Promise<void>;
+          _queueFollowUp?: (text: string, images?: QueueImage[]) => Promise<void>;
+        };
+        const direct = parked ? undefined : (kind === "steer" ? inner._queueSteer : inner._queueFollowUp);
+        if (direct) await direct.call(this.inner, entry.text, entry.images);
+        else if (kind === "steer") await this.inner.steer(entry.text, entry.images);
+        else await this.inner.followUp(entry.text, entry.images);
+        restored[kind === "steer" ? "steering" : "followUp"].push(entry);
+      } catch (error) {
+        console.error(
+          `[pi-web] Stop could not re-seat a queued ${kind} entry (kept for recovery):`,
+          error instanceof Error ? error.message : error,
+        );
+        this.queueRecovery.push(entry);
+      }
+    };
+    for (const item of snapshot.steering) await restoreOne(item);
+    for (const item of snapshot.followUp) await restoreOne(item);
+    return restored;
+  }
+
+  /**
+   * Take every parked prompt back (Recall), those a flush has not handed to
    * the SDK yet included: their admissions settle, the texts and images return to
    * the composer.
    */
@@ -2590,6 +2704,7 @@ export class AgentSessionWrapper {
       if (type === "prompt" && !existsSync(this.cwd)) {
         throw cwdMissingError(this.cwd);
       }
+      if (STOP_QUEUE_GATED_COMMANDS.has(type) && this.stopQueueRestore) await this.waitForStopQueueRestore();
 
       switch (type) {
       case "prompt": {
@@ -2836,30 +2951,74 @@ export class AgentSessionWrapper {
         this.resetIdleTimer();
         // Stop must unwind extension commands that have not started the agent yet.
         this.ui.stopExtensionUi(new DOMException("Extension UI cancelled by Stop", "AbortError"));
-        // A prompt still waiting for MCP servers is withdrawn before it starts a run.
-        if (this.mcpPromptWait) {
-          const wait = this.mcpPromptWait;
-          wait.controller.abort();
-          await wait.done;
-        }
-        // pi's TUI clears every queue before it aborts (Esc, `restoreQueuedMessagesToEditor`)
-        // and puts the texts in the editor: left queued, a steer the stopped run would
-        // take at its next turn boundary was still sent, and the rest went out with the
-        // next prompt. Prompts parked behind a compaction come back too: Stop ends the
-        // compaction, whose end would send them.
-        const agentImages = this.queuedAgentImages();
-        const cleared = this.inner.clearQueue();
-        const recalled = this.recallParkedPrompts();
+        let releaseStopQueueRestore = () => {};
+        this.stopQueueRestore = new Promise<void>((resolve) => { releaseStopQueueRestore = resolve; });
+        let abortError: unknown;
+        let restored: { steering: QueueEntry[]; followUp: QueueEntry[] } = { steering: [], followUp: [] };
+        let clearedQueue = false;
         try {
-          await this.withFinalIdleReset(() => this.inner.abort());
-          const steering = [...cleared.steering, ...recalled.steering];
-          const followUp = [...cleared.followUp, ...recalled.followUp];
-          if (!steering.length && !followUp.length) return null;
-          const images = [...agentImages, ...(recalled.images ?? [])];
-          return { steering, followUp, ...(images.length ? { images } : {}) };
+          // A prompt still waiting for MCP servers is withdrawn before it starts a run.
+          if (this.mcpPromptWait) {
+            const wait = this.mcpPromptWait;
+            wait.controller.abort();
+            await wait.done;
+          }
+          // Stop keeps the queue (fork behavior; upstream #1576 cleared it into the composer):
+          // the live queue and the prompts parked behind a compaction are snapshotted, cleared
+          // so the stopped run cannot take a steer at its next turn boundary (nor a
+          // compaction_end flush drive parked prompts), then re-seated once the abort settled.
+          // Rows, order, kinds and images survive; the page's composer is left alone.
+          const snapshot = this.snapshotQueueForStop();
+          this.stopQueueFrozen = true;
+          try {
+            try {
+              this.inner.clearQueue();
+              clearedQueue = true;
+            } catch (error) {
+              abortError = error;
+            }
+            if (clearedQueue) {
+              // Take the parked prompts out before the abort: compaction_end would otherwise
+              // flush them into a run Stop just cancelled. They come back as queued entries below.
+              const parked = this.parkedDuringCompaction;
+              this.parkedDuringCompaction = [];
+              for (const entry of parked) entry.settle();
+              // A plain prompt's client waits for prompt_done; nothing ran.
+              if (parked.some((entry) => entry.streamingBehavior === undefined)) this.emit({ type: "prompt_done", aborted: true });
+              try {
+                await this.withFinalIdleReset(() => this.inner.abort());
+              } catch (error) {
+                abortError = abortError ?? error;
+              }
+              restored = await this.restoreStoppedQueue(snapshot);
+            }
+          } finally {
+            const live = this.liveQueueMessages();
+            if (clearedQueue) {
+              // Keep the restored entries as the mirror's identities (ids/payloads), aligned with
+              // the live texts a public re-seat may have expanded, then reconcile and broadcast once.
+              const align = (entries: QueueEntry[], texts: string[]): QueueEntry[] =>
+                entries.map((entry, index) => {
+                  const text = texts[index];
+                  return text !== undefined && text !== entry.text ? { ...entry, text } : entry;
+                });
+              this.queueMirror = [
+                ...align(restored.steering, live.steering),
+                ...align(restored.followUp, live.followUp),
+              ];
+            }
+            this.pendingQueueHints = { steer: [], followUp: [], composer: [] };
+            this.reconcileQueue(live.steering, live.followUp);
+            this.stopQueueFrozen = false;
+            this.emitQueueUpdate();
+          }
         } finally {
           this.releaseForcedShutdownOnceStopped();
+          this.stopQueueRestore = null;
+          releaseStopQueueRestore();
         }
+        if (abortError) throw abortError;
+        return null;
       }
 
       case "get_state": {

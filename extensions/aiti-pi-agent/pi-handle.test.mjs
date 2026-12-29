@@ -1375,9 +1375,11 @@ test("compaction parking: Recall returns parked texts and images, and a plain pr
   assert.equal(child.frames().filter((f) => f.type === "prompt").length, 1, "nothing flushes after Recall");
 });
 
-test("compaction parking: Stop takes parked prompts back and compaction_end does not deliver them", async () => {
+test("compaction parking: Stop keeps the parked prompt queued and compaction_end does not deliver it", async () => {
   const child = fakeChild();
   const h = createHandleForTest(PI_SPEC, "t-compaction-abort", child);
+  const events = [];
+  h.subscribe((e) => events.push(e));
   feed(h, { type: "compaction_start", reason: "manual" });
   await later();
   const p = h.prompt("held", { streamingBehavior: "followUp" });
@@ -1395,12 +1397,88 @@ test("compaction parking: Stop takes parked prompts back and compaction_end does
   const abortFrame = child.frames().find((f) => f.type === "abort");
   assert.ok(abortFrame, "abort reaches the child");
   feedResponse(h, abortFrame.id, {});
-  const recalled = await aborting;
-  assert.deepEqual(recalled.followUp, ["held"], "Stop returns the parked prompt to the composer");
+  await later();
+  const reinject = child.frames().find((f) => f.type === "follow_up");
+  assert.ok(reinject, "Stop re-seats the parked prompt into the child queue");
+  assert.equal(reinject.message, "held");
+  feed(h, { type: "queue_update", steering: [], followUp: ["held"] });
+  feedResponse(h, reinject.id, { disposition: "queued" });
+  assert.equal(await aborting, undefined, "Stop returns nothing for the composer");
 
   feed(h, { type: "compaction_end", reason: "manual", result: {}, aborted: true, willRetry: false });
   await later();
-  assert.equal(child.frames().filter((f) => f.type === "prompt").length, 1, "Stop must not deliver the recalled prompt");
+  assert.equal(child.frames().filter((f) => f.type === "prompt").length, 1, "Stop must not deliver the kept prompt");
+  const list = await h.queueManage({ action: "list" });
+  assert.deepEqual(list.followUp, ["held"]);
+  assert.deepEqual(list.followUpHasImages, [false]);
+  assert.ok(events.filter((e) => e.type === "queue_update").every((e) => e.steering.length + e.followUp.length > 0),
+    "the clear/re-seat round trip is withheld; the page only sees the final queue snapshot");
+});
+
+test("Stop keeps the child queue (texts and images) and does not start a run", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "t-stop-keep-queue", child);
+  const events = [];
+  h.subscribe((e) => events.push(e));
+  const steerImg = { type: "image", data: "aGk=", mimeType: "image/png" };
+  const followImg = { type: "image", data: "eHg=", mimeType: "image/jpeg" };
+  const p1 = h.prompt("s1", { images: [steerImg], streamingBehavior: "steer" });
+  await later();
+  const f1 = child.frames().find((f) => f.type === "prompt");
+  feed(h, { type: "queue_update", steering: ["s1"], followUp: [] });
+  feedResponse(h, f1.id, { disposition: "queued" });
+  assert.deepEqual(await p1, { queued: true });
+  const p2 = h.prompt("f1", { images: [followImg], streamingBehavior: "followUp" });
+  await later();
+  const f2 = child.frames().filter((f) => f.type === "prompt")[1];
+  feed(h, { type: "queue_update", steering: ["s1"], followUp: ["f1"] });
+  feedResponse(h, f2.id, { disposition: "queued" });
+  assert.deepEqual(await p2, { queued: true });
+
+  events.length = 0;
+  const aborting = h.abort();
+  await later();
+  const clearFrame = child.frames().find((f) => f.type === "clear_queue");
+  assert.ok(clearFrame, "abort clears the child queue first");
+  feed(h, { type: "queue_update", steering: [], followUp: [] });
+  feedResponse(h, clearFrame.id, { steering: ["s1"], followUp: ["f1"] });
+  await later();
+  const abortFrame = child.frames().find((f) => f.type === "abort");
+  assert.ok(abortFrame, "abort reaches the child");
+  feedResponse(h, abortFrame.id, {});
+  await later();
+  const steerFrame = child.frames().find((f) => f.type === "steer");
+  assert.ok(steerFrame, "the kept steer goes back into the child queue");
+  assert.equal(steerFrame.message, "s1");
+  assert.deepEqual(steerFrame.images, [steerImg]);
+  feed(h, { type: "queue_update", steering: ["s1"], followUp: [] });
+  feedResponse(h, steerFrame.id, { disposition: "queued" });
+  await later();
+  const followFrame = child.frames().find((f) => f.type === "follow_up");
+  assert.ok(followFrame, "the kept follow-up goes back into the child queue");
+  assert.equal(followFrame.message, "f1");
+  assert.deepEqual(followFrame.images, [followImg]);
+  feed(h, { type: "queue_update", steering: ["s1"], followUp: ["f1"] });
+  feedResponse(h, followFrame.id, { disposition: "queued" });
+  assert.equal(await aborting, undefined, "Stop returns nothing for the composer");
+  await later();
+
+  assert.equal(child.frames().filter((f) => f.type === "prompt").length, 2, "Stop starts no new run");
+  const list = await h.queueManage({ action: "list" });
+  assert.deepEqual(list.steering, ["s1"]);
+  assert.deepEqual(list.followUp, ["f1"]);
+  assert.deepEqual(list.steeringHasImages, [true]);
+  assert.deepEqual(list.followUpHasImages, [true]);
+  const exported = await h.queueExport();
+  const exportedImages = exported.live.map((e) => [e.kind, e.text, e.images]);
+  assert.deepEqual(exportedImages, [
+    ["steer", "s1", [steerImg]],
+    ["followUp", "f1", [followImg]],
+  ]);
+  const updates = events.filter((e) => e.type === "queue_update");
+  assert.ok(updates.length > 0);
+  assert.ok(updates.every((e) => e.steering.length + e.followUp.length > 0),
+    "the clear/re-seat round trip is withheld; the page only sees the final queue snapshot");
 });
 
 test("compaction parking: a refusal after compaction_end probes state and flushes immediately", async () => {

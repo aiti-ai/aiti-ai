@@ -603,6 +603,11 @@ export class PiSpawnHandle extends RpcChildHost {
   /** Compaction state from the child's compaction_start/end frames (and warm-up get_state). */
   private compacting = false;
   private flushingParked = false;
+  // Stop keeps the queue (fork behavior): while the child queue is cleared and re-seated, a
+  // queue_update frame feeds the mirror but is not shown until one final view goes out, and
+  // queue mutations / new prompts wait on the in-flight hand-off.
+  private stopQueueFrozen = false;
+  private stopQueueRestore: Promise<void> | null = null;
 
   constructor(spec: PiForkSpec, id: string, child: ChildProcess, cwd = "") {
     super(child);
@@ -942,7 +947,8 @@ export class PiSpawnHandle extends RpcChildHost {
       // Enrich the text-only frame with the mirror's attachment flags and the prompts
       // parked during compaction (pi-web core's queue_update projection): the frontend
       // marks image-carrying rows at once and shows parked rows beside the child queue.
-      this.emit({ ...msg, ...this.queueView() });
+      // Stop's queue hand-off withholds the intermediate frames; one final view goes out.
+      if (!this.stopQueueFrozen) this.emit({ ...msg, ...this.queueView() });
       return;
     }
     this.emit(msg);
@@ -1163,6 +1169,7 @@ export class PiSpawnHandle extends RpcChildHost {
     text: string,
     options?: { images?: unknown[]; streamingBehavior?: string },
   ): Promise<void | { queued: true }> {
+    if (this.stopQueueRestore) await this.waitForStopQueueRestore();
     try {
       return await this.sendPromptFrame(text, options);
     } catch (error) {
@@ -1183,27 +1190,106 @@ export class PiSpawnHandle extends RpcChildHost {
     }
   }
 
-  async abort(): Promise<{ steering: string[]; followUp: string[]; images?: Array<{ data: string; mimeType: string }> } | void> {
-    // Take the parked prompts back before aborting: compaction_end would otherwise
-    // flush them into a run Stop just cancelled (parity with the in-process wrapper).
-    const recalled = this.recallParkedPrompts();
-    let cleared: RemoteQueueManageResult | undefined;
+  /** Queue commands / prompts wait for Stop's in-flight queue hand-off. */
+  private async waitForStopQueueRestore(): Promise<void> {
+    while (this.stopQueueRestore) await this.stopQueueRestore;
+  }
+
+  /** Re-inject one queued entry into the child after Stop (keeps its images via an image hint). */
+  private async injectQueuedEntry(entry: {
+    kind: "steer" | "followUp";
+    text: string;
+    images?: Array<{ type: "image"; data: string; mimeType: string }>;
+  }): Promise<void> {
+    const hint = entry.images?.length ? this.rq.hintImages(entry.kind, entry.images, entry.text) : undefined;
     try {
-      cleared = await this.rq.queueManage({ action: "clear" });
-    } catch {
-      cleared = undefined;
+      const res = await this.request<{ disposition?: string }>(
+        {
+          type: entry.kind === "steer" ? "steer" : "follow_up",
+          message: entry.text,
+          ...(entry.images?.length ? { images: entry.images } : {}),
+        },
+        { timeoutMs: RPC_CTRL_TIMEOUT_MS },
+      );
+      if (res?.disposition !== "queued" && hint) this.rq.dropHint(entry.kind, hint);
+    } catch (error) {
+      if (hint) this.rq.dropHint(entry.kind, hint);
+      throw error;
     }
+  }
+
+  async abort(): Promise<void> {
+    if (this.stopQueueRestore) await this.waitForStopQueueRestore();
+    let releaseStopQueueRestore = () => {};
+    this.stopQueueRestore = new Promise<void>((resolve) => { releaseStopQueueRestore = resolve; });
+    // Stop keeps the queue (fork behavior): snapshot the child's mirrored queue and the
+    // prompts parked behind a compaction, clear both so the stopped run cannot take a steer
+    // at its turn boundary (nor compaction_end flush the parked ones), abort, then re-seat the
+    // entries in the child's queue. Rows, order, kinds and images survive; transient
+    // queue_update frames of the round trip are withheld (one final view goes out).
+    type ReSeat = {
+      kind: "steer" | "followUp";
+      text: string;
+      images?: Array<{ type: "image"; data: string; mimeType: string }>;
+    };
+    let abortError: unknown;
+    const live = this.rq.exportEntries().live as Array<{
+      kind: "steer" | "followUp";
+      text: string;
+      images?: Array<{ type: "image"; data: string; mimeType: string }>;
+    }>;
+    const liveOf = (kind: "steer" | "followUp"): ReSeat[] => live
+      .filter((entry) => entry.kind === kind)
+      .map((entry) => {
+        const images = normalizePromptImages(entry.images);
+        return { kind, text: entry.text, ...(images.length ? { images } : {}) };
+      });
+    const parked = this.parkedDuringCompaction;
+    this.parkedDuringCompaction = [];
+    if (parked.some((entry) => entry.plain === true)) this.emit({ type: "prompt_done", aborted: true });
+    const parkedOf = (kind: "steer" | "followUp"): ReSeat[] => parked
+      .filter((entry) => parkedPromptKind(entry) === kind)
+      .map((entry) => {
+        const images = normalizePromptImages(entry.images);
+        return { kind, text: entry.text, ...(images.length ? { images } : {}) };
+      });
+    const liveEntries = [...liveOf("steer"), ...liveOf("followUp")];
+    const parkedEntries = [...parkedOf("steer"), ...parkedOf("followUp")];
+    let cleared = false;
+    this.stopQueueFrozen = true;
     try {
-      await this.request({ type: "abort" }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });
+      try {
+        await this.rq.queueManage({ action: "clear" });
+        cleared = true;
+      } catch (error) {
+        console.error("[aiti-pi-agent] Stop could not clear the child queue before abort:", error instanceof Error ? error.message : error);
+      }
+      try {
+        await this.request({ type: "abort" }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });
+      } catch (error) {
+        abortError = error;
+      }
+      // A failed clear leaves the live entries in the child queue: re-injecting them would
+      // duplicate them. Parked entries were only held here, so they still go back.
+      const restore = cleared ? [...liveEntries, ...parkedEntries] : parkedEntries;
+      for (const entry of restore) {
+        try {
+          await this.injectQueuedEntry(entry);
+        } catch (error) {
+          console.error(
+            `[aiti-pi-agent] Stop could not re-seat a queued ${entry.kind} entry:`,
+            error instanceof Error ? error.message : String(error),
+          );
+          this.emit({ type: "prompt_error", errorMessage: error instanceof Error ? error.message : String(error) });
+        }
+      }
     } finally {
+      this.stopQueueFrozen = false;
       this.emitQueueUpdate();
+      this.stopQueueRestore = null;
+      releaseStopQueueRestore();
     }
-    const steering = [...(cleared?.steering ?? []), ...(recalled?.steering ?? [])];
-    const followUp = [...(cleared?.followUp ?? []), ...(recalled?.followUp ?? [])];
-    const images = [...(cleared?.images ?? []), ...(recalled?.images ?? [])]
-      .map(({ data, mimeType }) => ({ data, mimeType }));
-    if (steering.length === 0 && followUp.length === 0 && images.length === 0) return;
-    return { steering, followUp, ...(images.length ? { images } : {}) };
+    if (abortError) throw abortError;
   }
 
   /**
@@ -1416,6 +1502,7 @@ export class PiSpawnHandle extends RpcChildHost {
   }
 
   async steer(text: string, images?: unknown[]): Promise<void> {
+    if (this.stopQueueRestore) await this.waitForStopQueueRestore();
     const hint = images?.length ? this.rq.hintImages("steer", images, text) : undefined;
     try {
       const res = await this.request<{ disposition?: string }>(
@@ -1431,6 +1518,7 @@ export class PiSpawnHandle extends RpcChildHost {
   }
 
   async followUp(text: string, images?: unknown[]): Promise<void> {
+    if (this.stopQueueRestore) await this.waitForStopQueueRestore();
     const hint = images?.length ? this.rq.hintImages("followUp", images, text) : undefined;
     try {
       const res = await this.request<{ disposition?: string }>(
@@ -1451,6 +1539,7 @@ export class PiSpawnHandle extends RpcChildHost {
    * removed like the child queue; only the child-side entries go through RPC clear/re-inject.
    */
   queueManage = async (req: RemoteQueueManageReq): Promise<RemoteQueueManageResult> => {
+    if (this.stopQueueRestore) await this.waitForStopQueueRestore();
     const mergedView = (): RemoteQueueManageResult => this.queueView();
     const withMergedView = (result: RemoteQueueManageResult): RemoteQueueManageResult => ({ ...result, ...mergedView() });
     switch (req.action) {

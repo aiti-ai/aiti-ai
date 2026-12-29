@@ -635,7 +635,7 @@ type UnconfirmedSend = {
   /** A slash command: an extension command or template need not become that user message. */
   command: boolean;
 };
-/** `clear_queue` and `abort`: queued texts and images. */
+/** `clear_queue`, and a backend that still recalls queued prompts on `abort` (legacy): texts and images. */
 type RecalledPrompts = { steering?: string[]; followUp?: string[]; images?: Array<{ data: string; mimeType: string }> };
 type SlashCommandsResponse = {
   commands?: SlashCommandInfo[];
@@ -4215,7 +4215,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [agentRunning, heldBashResult, loadSession]);
 
 
-  /** Recall's and Stop's queued texts and images, back in the composer. */
+  /** Recall's queued texts and images back in the composer (also a legacy backend's Stop recall). */
   const restoreRecalledPrompts = useCallback((recalled: RecalledPrompts | null | undefined) => {
     const text = [...(recalled?.steering ?? []), ...(recalled?.followUp ?? [])].join("\n\n");
     if (recalled?.images?.length) restoreSubmission(text, recalled.images, composerDraftKey);
@@ -4237,8 +4237,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return;
     }
     try {
-      // Stop takes the queued messages back for the composer, as Esc does in pi's TUI,
-      // with the prompts parked behind a compaction (and their images), as Recall does.
+      // pi sessions (in-process and spawn) keep the queue on Stop and answer null: the rows
+      // stay in the panel and the composer is untouched. A backend that still recalls queued
+      // prompts on Stop returns them here (legacy fallback) — clear locally and restore them.
       const recalled = await sendAgentCommand<RecalledPrompts | null>(sid, { type: "abort" });
       // The server's queue_update only reaches us while SSE is connected; clear locally too.
       if (recalled) setQueuedMessages({ steering: [], followUp: [] });

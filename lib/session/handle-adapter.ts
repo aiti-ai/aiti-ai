@@ -876,8 +876,8 @@ export class HandleSessionAdapter implements WrappedSessionLike {
         return null;
 
       case "abort": {
-        // A backend may return the queued (and, for pi spawn, compaction-parked) prompts
-        // it took back so the composer can restore them, as the in-process wrapper does.
+        // pi backends keep the queue on Stop and return nothing; a backend that still recalls
+        // queued prompts returns them so the composer can restore them (legacy path).
         const recalled = await h.abort();
         return (recalled as unknown) ?? null;
       }
