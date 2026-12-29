@@ -32,7 +32,7 @@ npx skills add aiti-ai/aiti-ai --skill ppt-deck -a claude-code
 PowerPoint。
 
 - **可编辑 PPTX**（默认）：`dom-to-pptx` 转成原生文本框 / 形状 / 表格。
-- **图片版 PPTX**（`--image`）：逐页整图截图（Puppeteer + PptxGenJS），像素级保真。
+- **图片版 PPTX**（`--image`）：逐页整图截图（Playwright + PptxGenJS），像素级保真。
 - **往返回导**：`import.mjs` 把现有 `.pptx` 转回可编辑 HTML；隐藏页与页面背景保留。
 - **附加能力**：结构 lint（`validate.mjs`）、PNG 预览（`preview.mjs`）、内嵌逐页旁白
   （`[[pause 1.5]]`、时长、录音、ASR 字幕）、经 Video Studio 导出 MP4、静态站点发布
@@ -43,8 +43,8 @@ smoke）、`references/design-guide.md` 与 `references/conversion-whitelist.md`
 的 CSS）、`demo/slides.html`（已验证的 4 页 demo）+ `demo/screenshots/`（预览 PNG）+
 `demo/README.md`，以及独立的 `@aiti-ai/ppt-deck` npm 包。
 
-**依赖**：Node.js；在 skill 目录里 `npm install`（或直接用 npm 包）；一个 Chrome/Chromium
-（puppeteer 会自动下载，也可设 `PUPPETEER_EXECUTABLE_PATH` 复用本机浏览器）。
+**依赖**：Node.js；在 skill 目录里 `npm install`（或直接用 npm 包）；一个 Chromium 浏览器（通过 Playwright 1.63.0 ——
+与 Video Studio 共用同一份 Playwright 包和 `~/.cache/ms-playwright` 浏览器缓存，无需另装浏览器）。
 
 **示例**：[`demo/slides.html`](./ppt-deck/demo/README.md) →
 [`demo/screenshots/01-title.png`](./ppt-deck/demo/screenshots/01-title.png)。

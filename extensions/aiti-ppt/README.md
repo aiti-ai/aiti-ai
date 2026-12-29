@@ -1,11 +1,16 @@
 # aiti-ppt
 
-HTML deck ⇄ PowerPoint, inside pi-web.
+HTML-first presentations inside pi-web: edit, preview, present, and export PDF / PPTX / video.
+
+**Why HTML-first?** In the AI era, a presentation's first reader is increasingly an AI — and HTML is the format AI reads and writes best, as well as the richest presentation surface: structure, style and content live in one file, with native support for typography, vector graphics, layout, motion, audio, video and interaction, backed by the world's engineering momentum on the web platform. Our goal is to remove PowerPoint from the authoring workflow: HTML is the single source file you maintain; editing, previewing and presenting all happen in the browser, while PDF and PPTX (formatted or image) and video (via Video Studio) are exported on demand — all outputs, not the center of the workflow.
 
 - Preview a `*.ppt.html` deck one slide at a time, or present it full screen
   (keyboard, wheel, notes, autoplay).
 - Export an editable PPTX (native text/shapes/tables) or a high-fidelity image
   PPTX; import a PPTX back into editable HTML.
+- Export PDF in two modes: **formatted** (selectable text, vectors and links via
+  Chromium print-to-PDF) or **image** (one full-slide PNG per page, highest
+  fidelity); hidden slides are skipped in both modes.
 - Per-slide narration: text with break points (`[[pause 1.5]]`), total duration,
   recorded audio (ASR can turn it into subtitles).
 - Optional AI repair after import/export: both files are handed to the chat agent
@@ -35,6 +40,10 @@ HTML deck ⇄ PowerPoint, inside pi-web.
 - Lazy multi-page loading: a streaming index splits `*.ppt.html` into byte-range
   slide chunks (image CSS vars resolved per chunk); preview/presentation fetch
   only the current page window and the raw source editor loads on demand.
+- Deck format: every `.ppt.html` keeps the byte-0 `<!-- aiti-ppt-deck:1 -->`
+  marker and a versioned AI authoring note (`<!-- aiti-ppt-deck-ai:1 ... -->`)
+  right after `<!DOCTYPE html>` pointing to the full spec at
+  <https://aiti.pw/guide/ppt-html-spec.html>.
 
 ## Requirements
 
@@ -48,7 +57,10 @@ this order:
 4. `~/.pi/agent/skills/ppt-deck` (installed skill)
 
 Video export additionally needs Video Studio, and TTS/ASR use the
-`aiti-ai-speek` / `aiti-ai-input` services when available.
+`aiti-ai-speek` / `aiti-ai-input` services when available. Preview, validation,
+PDF/PPTX rendering all use the toolkit's Playwright 1.63.0 Chromium — the same
+Playwright package and `~/.cache/ms-playwright` browser cache as Video Studio
+(no separate Puppeteer/Chrome install).
 
 ## Install
 

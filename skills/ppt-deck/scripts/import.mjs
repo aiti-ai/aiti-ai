@@ -24,6 +24,7 @@ import { pptxToHtml } from "@jvmr/pptx-to-html";
 // pptxtojson has no usable CJS/ESM root export (UMD exports nothing); its ESM build is the entry.
 import { parse as parsePptxJson } from "pptxtojson/dist/index.js";
 import { parseArgs, withExt, pptxFillToCss } from "./lib.mjs";
+import { deckMarkerLine, deckAiHintBlock } from "./deck-header.mjs";
 import { renderSlide, slideSupported, collectImageRefBoxes, slideHasFill } from "./render-slides.mjs";
 import sharp from "sharp";
 
@@ -735,8 +736,9 @@ const writeStr = (str) => {
   outBytes += b.length;
 };
 
-writeStr(`<!-- aiti-ppt-deck:1 -->
+writeStr(`${deckMarkerLine()}
 <!DOCTYPE html>
+${deckAiHintBlock()}
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">

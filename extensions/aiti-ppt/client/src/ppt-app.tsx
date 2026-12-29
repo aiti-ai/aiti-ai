@@ -486,7 +486,17 @@ function ensureStyles(): void {
   document.head.appendChild(el);
 }
 
+const DECK_AI_HINT = `<!-- aiti-ppt-deck-ai:1
+  AI authoring note: this is a .ppt.html slide deck (aiti-ppt v1). Each slide is one .slide
+  block, fixed 1920x1080 px (or the imported native size), position:relative; overflow:hidden.
+  Use fixed-px layout, real text elements and data-pptx-notes="..." for speaker notes.
+  Images: https (CORS) or data: URI. Narration: aiti-ppt-narration JSON block.
+  Keep this note and the byte-0 deck marker; leave the data-aiti-player block untouched.
+  Full spec: https://aiti.pw/guide/ppt-html-spec.html
+-->`;
+
 const SAMPLE = `<!DOCTYPE html>
+${DECK_AI_HINT}
 <html lang="zh-CN"><head><meta charset="utf-8"><style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: "Noto Sans CJK SC", "Microsoft YaHei", Arial, sans-serif; }
@@ -505,6 +515,7 @@ type Status = { skill: { dir: string; source: string } | null; versions: Record<
 type TemplateMeta = { id: string; name: string; nameEn?: string; description?: string; descriptionEn?: string; tags?: string[]; tagsEn?: string[]; scheme?: string; palette?: Record<string, string>; slideCount?: number; layouts?: string[]; source?: { repo?: string; license?: string } };
 
 const BLANK_DECK_HTML = `<!DOCTYPE html>
+${DECK_AI_HINT}
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
@@ -526,6 +537,7 @@ const BLANK_DECK_HTML = `<!DOCTYPE html>
 </body>
 </html>`;
 const BLANK_DECK_HTML_EN = `<!DOCTYPE html>
+${DECK_AI_HINT}
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -838,6 +850,10 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const [videoBusy, setVideoBusy] = useState(false);
   const [videoMsg, setVideoMsg] = useState("");
   const [videoResult, setVideoResult] = useState<{ path: string } | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfMode, setPdfMode] = useState<"formatted" | "image">("formatted");
+  const [pdfMsg, setPdfMsg] = useState("");
+  const [pdfResult, setPdfResult] = useState<{ path: string; mode?: string } | null>(null);
   const [pubTarget, setPubTarget] = useState<"local" | "github-pages" | "edgeone">("local");
   const [exportOpts, setExportOpts] = useState<ExportOptions>(readExportOptions);
   const [exportOptsMsg, setExportOptsMsg] = useState("");
@@ -2944,6 +2960,24 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     }
   }
 
+  async function exportPdf() {
+    setPdfBusy(true);
+    setPdfMsg("");
+    setPdfResult(null);
+    try {
+      const target = deckPath || (await persistDeck());
+      if (!target) throw new Error("需要工作区来保存项目文件");
+      const r = await fetch(apiUrl(API + "/export-pdf"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPath: target, mode: pdfMode }) });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      setPdfResult({ path: String(d.path || d.output || ""), mode: String(d.mode || pdfMode) });
+    } catch (e) {
+      setPdfMsg("PDF 导出失败：" + ((e as Error).message || e));
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
   async function publishDeck(deploy: boolean) {
     setPubBusy(true);
     setPubMsg("");
@@ -3081,12 +3115,12 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       >
         <div className="ppt-shell">
         <div className="ppt-head" data-ext-float-drag="1">
-          <span className="ppt-title">PPT 导出</span>
-          <span className="ppt-sub">HTML ⇄ PPTX · 可编辑 / 高保真图片</span>
+          <span className="ppt-title">HTML 演示</span>
+          <span className="ppt-sub">HTML 原生 · 编辑 / 预览 / 演示 / 导出 PPTX · PDF · 视频</span>
           {onClose ? <button className="ppt-x" aria-label="关闭" title="关闭" onClick={onClose}>✕</button> : null}
         </div>
 
-        <div className="ppt-mobile-tabs" role="tablist" aria-label="PPT 面板">
+        <div className="ppt-mobile-tabs" role="tablist" aria-label="HTML 演示面板">
           {embedded ? null : (
             <button type="button" role="tab" aria-selected={mobileTab === "lib"} className={"ppt-mtab" + (mobileTab === "lib" ? " on" : "")} onClick={() => setMobileTab("lib")}>演示库</button>
           )}
@@ -3208,6 +3242,11 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
           <button className="ppt-btn primary" disabled={exporting || (!lazy && !html.trim())} onClick={exportDeck}>
             {exporting ? <><span className="ppt-spin" /> 导出中…</> : "导出 PPTX"}
           </button>
+          <select className="ppt-sel" value={pdfMode} onChange={(e: any) => setPdfMode((e.target as HTMLSelectElement).value as "formatted" | "image")} title="PDF 导出模式" aria-label="PDF 导出模式">
+            <option value="formatted">带格式 PDF（文本/矢量）</option>
+            <option value="image">图片版 PDF（高保真）</option>
+          </select>
+          <button className="ppt-btn" disabled={pdfBusy || (!lazy && !html.trim())} onClick={exportPdf}>{pdfBusy ? "导出 PDF 中…" : "导出 PDF"}</button>
           <button className="ppt-btn" disabled={videoBusy} onClick={exportVideo}>{videoBusy ? "导出视频中…" : "导出视频"}</button>
           <button className="ppt-btn" onClick={openPlayerLibrary}>播放器库</button>
           <button className="ppt-btn" disabled={pubBusy} onClick={() => { setExportOptsMsg(""); setPublishDialogOpen(true); }}>
@@ -3325,6 +3364,15 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         </div>
 
         <div className="ppt-foot">
+          {pdfResult ? (
+            <span className="ppt-pubres">
+              <span className="ppt-msg ok">PDF 已导出{pdfResult.mode === "image" ? "（图片版）" : "（带格式）"}</span>
+              <button type="button" className="ppt-linkbtn" title="在文件面板打开所在目录" onClick={() => openFolderInApp(dirnameOfPath(pdfResult.path))}>{pdfResult.path}</button>
+              <button type="button" className="ppt-btn" onClick={() => openFile(pdfResult.path)}>打开 PDF</button>
+              <button type="button" className="ppt-btn" title="在文件面板打开所在目录" onClick={() => openFolderInApp(dirnameOfPath(pdfResult.path))}>打开目录</button>
+            </span>
+          ) : null}
+          {pdfMsg ? <span className="ppt-msg err">{pdfMsg}</span> : null}
           {videoResult ? (
             <span className="ppt-pubres">
               <span className="ppt-msg ok">视频已生成</span>

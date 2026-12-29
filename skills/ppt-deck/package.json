@@ -1,13 +1,14 @@
 {
   "name": "@aiti-ai/ppt-deck",
-  "version": "0.1.6",
+  "version": "0.1.8",
   "type": "module",
-  "description": "AI-authored HTML presentation deck toolkit: validate, preview, and export to editable (dom-to-pptx) or high-fidelity image PPTX (PptxGenJS).",
+  "description": "AI-authored HTML presentation deck toolkit: validate, preview, and export to PDF (formatted or image), editable/image PPTX, video and static sites.",
   "files": [
     "SKILL.md",
     "README.md",
     "references",
     "scripts",
+    "vendor",
     "demo/slides.html"
   ],
   "scripts": {
@@ -15,16 +16,17 @@
     "preview": "node scripts/preview.mjs demo/slides.html --out /tmp/ppt-deck-preview",
     "export": "node scripts/export.mjs demo/slides.html -o /tmp/ppt-deck-demo.pptx",
     "export:image": "node scripts/export.mjs demo/slides.html --image -o /tmp/ppt-deck-demo-image.pptx",
+    "export:pdf": "node scripts/export-pdf.mjs demo/slides.html -o /tmp/ppt-deck-demo.pdf",
+    "export:pdf:image": "node scripts/export-pdf.mjs demo/slides.html --image -o /tmp/ppt-deck-demo-image.pdf",
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
     "@jvmr/pptx-to-html": "^1.1.3",
-    "dom-to-pptx": "^2.1.3",
     "jsdom": "^27.4.0",
     "jszip": "^3.10.1",
     "pptxgenjs": "^4.0.1",
     "pptxtojson": "^3.0.3",
-    "puppeteer": "^25.1.0",
+    "playwright": "1.63.0",
     "sharp": "^0.35.6"
   },
   "repository": {

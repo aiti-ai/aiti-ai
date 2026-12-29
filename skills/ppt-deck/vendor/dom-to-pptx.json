@@ -1,0 +1,8 @@
+{
+  "name": "dom-to-pptx",
+  "version": "2.1.3",
+  "license": "MIT",
+  "source": "https://www.npmjs.com/package/dom-to-pptx/v/2.1.3",
+  "bundle": "dom-to-pptx.bundle.js",
+  "note": "Browser bundle vendored so editable PPTX export does not pull dom-to-pptx's hard Puppeteer dependency; see vendor/README.md for the audit and license text in dom-to-pptx.LICENSE."
+}

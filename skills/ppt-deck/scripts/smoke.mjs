@@ -43,6 +43,9 @@ try {
   const imgFill = pptxFillToCss({ type: "image", value: { base64: "data:image/png;base64,AAAA" } });
   check("fill->css: image", /url\("data:image\/png;base64,AAAA"\)/.test(imgFill?.backgroundImage || ""), imgFill?.backgroundImage);
 
+  const demoSource = readFileSync(DEMO, "utf8");
+  check("demo: deck marker + AI hint header", demoSource.startsWith("<!-- aiti-ppt-deck:1 -->\n<!DOCTYPE html>\n<!-- aiti-ppt-deck-ai:1"));
+
   const v = run("validate.mjs", [DEMO, "--json"]);
   check("validate: demo passes", v.ok && v.slides === 4, `${v.slides} slides, ${v.errors} errors, ${v.warnings} warnings`);
 
@@ -59,6 +62,8 @@ try {
   check("import PPTX: background injected", imported.backgrounds >= 1, `${imported.backgrounds} slide(s)`);
   const importedHtmlText = readFileSync(importedHtml, "utf8");
   check("import PPTX: slide background style", /class="slide"[^>]*background-(color|image)/.test(importedHtmlText));
+  check("import PPTX: deck marker + AI hint header", importedHtmlText.startsWith("<!-- aiti-ppt-deck:1 -->\n<!DOCTYPE html>\n<!-- aiti-ppt-deck-ai:1"));
+  check("import PPTX: AI hint links the full spec", importedHtmlText.includes("https://aiti.pw/guide/ppt-html-spec.html"));
   const roundTrip = run("export.mjs", [importedHtml, "--json", "-o", path.join(dir, "round-trip.pptx")]);
   check("round trip: slide count", roundTrip.slides === 4, String(roundTrip.slides));
   check("round trip: text preserved", roundTrip.textRuns > 0, `${roundTrip.textRuns} text runs`);
@@ -88,8 +93,15 @@ try {
   check("export image: slide count", image.slides === 4, String(image.slides));
   check("export image: full-slide pictures", image.pictures === 4, `${image.pictures} picture(s)`);
 
+  const pdfFormatted = run("export-pdf.mjs", [DEMO, "-o", path.join(dir, "demo-formatted.pdf"), "--json"]);
+  check("pdf formatted: pages", pdfFormatted.ok && pdfFormatted.mode === "formatted" && pdfFormatted.pages === 4, `${pdfFormatted.pages} pages`);
+  check("pdf formatted: selectable text fonts", /\/Type\s*\/Font\b/.test(readFileSync(pdfFormatted.output, "latin1")));
+  const pdfImage = run("export-pdf.mjs", [DEMO, "--image", "-o", path.join(dir, "demo-image.pdf"), "--json"]);
+  check("pdf image: pages", pdfImage.ok && pdfImage.mode === "image" && pdfImage.pages === 4, `${pdfImage.pages} pages`);
+  check("pdf image: raster pages", !/\/Type\s*\/Font\b/.test(readFileSync(pdfImage.output, "latin1")));
+
   // dom-to-pptx bundle patch: keep an unmodified data-URL image at its source size
-  const bundlePath = path.join(ROOT, "node_modules", "dom-to-pptx", "dist", "dom-to-pptx.bundle.js");
+  const bundlePath = path.join(ROOT, "vendor", "dom-to-pptx.bundle.js");
   const patched = patchDomToPptxBundleSource(readFileSync(bundlePath, "utf8"));
   check("bundle patch applies", patched.patched, `scale=${patched.scalePatched} fastPath=${patched.fastPathPatched}`);
 

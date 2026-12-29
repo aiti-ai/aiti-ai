@@ -32,7 +32,7 @@ Author a 16:9 presentation deck as **plain HTML/CSS** (one `<section class="slid
 1920×1080 by default) and convert it to PowerPoint.
 
 - **Editable PPTX** (default): native text boxes, shapes and tables via `dom-to-pptx`.
-- **Image PPTX** (`--image`): one full-slide screenshot per slide (Puppeteer + PptxGenJS) for
+- **Image PPTX** (`--image`): one full-slide screenshot per slide (Playwright + PptxGenJS) for
   pixel-perfect visuals.
 - **Round trip**: `import.mjs` turns an existing `.pptx` back into editable HTML; hidden slides
   and slide backgrounds survive.
@@ -48,7 +48,7 @@ degraded / blocked CSS), `demo/slides.html` (verified 4-slide demo) with `demo/s
 (preview PNGs) and `demo/README.md`, plus the standalone `@aiti-ai/ppt-deck` package.
 
 **Requirements**: Node.js, `npm install` in the skill directory (or use the npm package), and a
-Chrome/Chromium build (puppeteer downloads one; set `PUPPETEER_EXECUTABLE_PATH` to reuse yours).
+Chromium build via Playwright 1.63.0 — the same Playwright package and `~/.cache/ms-playwright` browser cache used by Video Studio.
 
 **Examples**: [`demo/slides.html`](./ppt-deck/demo/README.md) →
 [`demo/screenshots/01-title.png`](./ppt-deck/demo/screenshots/01-title.png).

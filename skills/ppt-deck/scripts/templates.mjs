@@ -15,6 +15,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { withDeckHeader } from "./deck-header.mjs";
 
 const DEFAULT_BASE = "https://aiti.pw/ppt-templates";
 const ID_RE = /^[a-z0-9][a-z0-9-]{1,48}$/;
@@ -201,7 +202,7 @@ export function writeTemplate(tpl, { out, designOut } = {}) {
   if (out) {
     const target = path.resolve(out);
     mkdirSync(path.dirname(target), { recursive: true });
-    copyFileSync(tpl.htmlPath, target);
+    writeFileSync(target, withDeckHeader(readFileSync(tpl.htmlPath, "utf8")));
     written.html = target;
   }
   if (designOut) {

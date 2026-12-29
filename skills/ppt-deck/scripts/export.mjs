@@ -4,7 +4,7 @@
  *
  * Two modes:
  *   editable (default)  native text boxes / shapes / tables via dom-to-pptx
- *   image (--image)     one full-slide screenshot per slide via Puppeteer + PptxGenJS
+ *   image (--image)     one full-slide screenshot per slide via Playwright + PptxGenJS
  *
  * After conversion the PPTX is reopened and inspected (slide count, text runs,
  * pictures, media size) so a silent empty export fails loudly.
@@ -21,10 +21,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import puppeteer from "puppeteer";
 import JSZip from "jszip";
 import PptxGenJS from "pptxgenjs";
-import { openDeck, deckFileUrl, parseArgs, num, fmtBytes, withExt, patchDomToPptxBundleSource } from "./lib.mjs";
+import { openDeck, launchBrowser, deckFileUrl, parseArgs, num, fmtBytes, withExt, patchDomToPptxBundleSource } from "./lib.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -78,11 +77,13 @@ const browserHeight = num(args["browser-height"], box.h);
 const widthIn = num(args.width, 10);
 const heightIn = num(args.height, (widthIn * box.h) / box.w);
 
-const D2P_BUNDLE = path.join(ROOT, "node_modules", "dom-to-pptx", "dist", "dom-to-pptx.bundle.js");
+// Vendored browser bundle (see vendor/README.md): the upstream dom-to-pptx npm package
+// hard-depends on Puppeteer, which would add a second browser stack next to Playwright.
+const D2P_BUNDLE = path.join(ROOT, "vendor", "dom-to-pptx.bundle.js");
 
-/** Inject a patched copy of the dom-to-pptx bundle (never modifies the package). */
+/** Inject a patched copy of the vendored dom-to-pptx browser bundle. */
 function patchedDomToPptxBundle() {
-  if (!existsSync(D2P_BUNDLE)) throw new Error(`dom-to-pptx is not installed (${D2P_BUNDLE}); run npm install in ${ROOT}`);
+  if (!existsSync(D2P_BUNDLE)) throw new Error(`vendored dom-to-pptx bundle is missing (${D2P_BUNDLE})`);
   const r = patchDomToPptxBundleSource(readFileSync(D2P_BUNDLE, "utf8"));
   if (!r.patched) {
     console.error(`warning: dom-to-pptx bundle patch did not fully apply (scale=${r.scalePatched}, fastPath=${r.fastPathPatched}); export may use 2x PNG rasters`);
@@ -96,11 +97,13 @@ async function runEditable() {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "ppt-deck-d2p-"));
   const bundleFile = path.join(tmpDir, "bundle.js");
   writeFileSync(bundleFile, bundle);
-  const browser = await puppeteer.launch({ headless: true, protocolTimeout: 900000 });
+  const browser = await launchBrowser();
   try {
-    const page = await browser.newPage();
-    await page.setViewport({ width: browserWidth, height: browserHeight });
-    await page.goto(deckFileUrl(html), { waitUntil: "networkidle0", timeout: 300000 });
+    const context = await browser.newContext({ viewport: { width: browserWidth, height: browserHeight }, deviceScaleFactor: 1 });
+    context.setDefaultTimeout(900000);
+    const page = await context.newPage();
+    await page.goto(deckFileUrl(html), { waitUntil: "networkidle", timeout: 300000 });
+    await page.evaluate(async () => { if (document.fonts?.ready) await document.fonts.ready; return true; });
     await page.addScriptTag({ path: bundleFile });
     const hasLib = await page.evaluate(() => typeof window.domToPptx !== "undefined");
     if (!hasLib) throw new Error("dom-to-pptx bundle failed to load in the page");
@@ -114,7 +117,7 @@ async function runEditable() {
       height: heightIn,
       includePseudoElements: !args["no-pseudo"],
     };
-    await page.evaluate(async (sel, opts) => {
+    await page.evaluate(async ({ sel, opts }) => {
       let o = opts;
       if (o && o._templateEncoding === "base64" && typeof o.template === "string") {
         const binary = atob(o.template);
@@ -128,18 +131,18 @@ async function runEditable() {
       const blob = await window.domToPptx.exportToPptx(targets, { ...o, skipDownload: true });
       window.__pptDeckBlob = blob;
       return blob.size;
-    }, selector, pptxOpts);
+    }, { sel: selector, opts: pptxOpts });
     const size = await page.evaluate(() => window.__pptDeckBlob.size);
     const CHUNK = 6 * 1024 * 1024;
     const parts = [];
     for (let offset = 0; offset < size; offset += CHUNK) {
-      const b64 = await page.evaluate(async (off, len) => {
+      const b64 = await page.evaluate(async ({ off, len }) => {
         const buf = new Uint8Array(await window.__pptDeckBlob.slice(off, off + len).arrayBuffer());
         let bin = "";
         const step = 0x8000;
         for (let i = 0; i < buf.length; i += step) bin += String.fromCharCode.apply(null, buf.subarray(i, i + step));
         return btoa(bin);
-      }, offset, CHUNK);
+      }, { off: offset, len: CHUNK });
       parts.push(Buffer.from(b64, "base64"));
     }
     writeFileSync(out, Buffer.concat(parts));

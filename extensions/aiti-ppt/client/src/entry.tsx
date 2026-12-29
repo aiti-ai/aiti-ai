@@ -36,11 +36,11 @@ function ToolbarButton() {
   return (
     <button
       type="button"
-      title="HTML 演示 → PPTX"
+      title="HTML 演示 · 编辑 / 预览 / 演示 / 导出"
       onClick={() => setPanelOpen(true)}
       style={{ display: "flex", alignItems: "center", justifyContent: "center", height: 32, padding: "0 10px", background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 12, fontWeight: 600 }}
     >
-      PPT
+      演示
     </button>
   );
 }
@@ -91,8 +91,8 @@ export default function register(ctx: Record<string, any>) {
     id: "aiti-ppt-deck",
     render: PptFileView,
     meta: {
-      label: "PPT",
-      title: "aiti-ppt: PPT deck",
+      label: "演示",
+      title: "aiti-ppt: HTML presentation",
       // Specific viewer wins over aiti-editor's generic text takeover: FileViewer picks
       // the first matching item and meta.order sorts ahead of manifest listing order.
       order: -10,

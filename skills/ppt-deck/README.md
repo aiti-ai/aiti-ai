@@ -1,12 +1,28 @@
 # ppt-deck
 
-AI-authored HTML presentation decks, converted to PowerPoint.
+AI-authored HTML presentation decks, exported to PDF, PowerPoint (PPTX), video and static sites.
+
+**Why HTML-first?** In the AI era, a presentation's first reader is increasingly an AI — and HTML is the format AI reads and writes best, as well as the richest presentation surface: structure, style and content live in one file, with native support for typography, vector graphics, layout, motion, audio, video and interaction, backed by the world's engineering momentum on the web platform. Our goal is to remove PowerPoint from the authoring workflow: HTML is the single source file you maintain; editing, previewing and presenting all happen in the browser, while PDF and PPTX (formatted or image) and video (via Video Studio) are exported on demand — all outputs, not the center of the workflow.
 
 - **Input**: one HTML file with 16:9 `.slide` sections (1920x1080 by default).
-- **Editable output**: native PowerPoint text boxes, shapes and tables via
-  [`dom-to-pptx`](https://www.npmjs.com/package/dom-to-pptx) (MIT).
-- **Image output**: one full-slide screenshot per slide (Puppeteer + PptxGenJS)
+- **Editable output**: native PowerPoint text boxes, shapes and tables via the
+  vendored [`dom-to-pptx`](https://www.npmjs.com/package/dom-to-pptx) 2.1.3 browser bundle (MIT; `vendor/dom-to-pptx.bundle.js`).
+- **Image output**: one full-slide screenshot per slide (Playwright + PptxGenJS)
   for pixel-perfect visuals that do not need to be edited.
+- **PDF output**: `scripts/export-pdf.mjs` offers two modes — `formatted` (default,
+  Chromium print-to-PDF: selectable text, vectors and links) and `image` (`--image`,
+  one full-slide PNG per page for maximum fidelity). Hidden slides are skipped.
+
+## Why `dom-to-pptx` is vendored (not an npm dependency)
+
+Upstream `dom-to-pptx@2.1.3` declares `puppeteer ^25.1.0` and
+`@puppeteer/browsers` as hard dependencies for its Node CLI/exporter, even though
+its browser bundle is a standalone client-side library. Installing it from npm
+would fetch Puppeteer and its own Chrome (~/.cache/puppeteer) alongside the
+Playwright Chromium we already share with Video Studio. Upstream has no clean
+browser-only package (checked 2026-12-29), so we vendor the MIT browser bundle
+with its license and metadata; full audit, alternatives and update steps are in
+[`vendor/README.md`](vendor/README.md).
 
 The `aiti-ppt` pi-web extension is a UI on top of this toolkit: it previews the
 deck, plays it slide by slide, and calls `scripts/export.mjs` server-side. A deck
@@ -27,11 +43,13 @@ Working from this checkout instead:
 
 ```bash
 cd skills/ppt-deck
-npm install          # dom-to-pptx, jszip, pptxgenjs, puppeteer, ...
+npm install          # jszip, pptxgenjs, playwright, ...
 ```
 
-A Chrome/Chromium build is required. Puppeteer downloads one on install; to use
-an existing browser set `PUPPETEER_EXECUTABLE_PATH=/path/to/chrome`.
+A Chromium build is required through `playwright` 1.63.0 — the **same Playwright
+package and browser cache (`~/.cache/ms-playwright`) used by Video Studio**, so no
+second browser stack is needed. Run `npx playwright install chromium` if the
+browser build is missing.
 
 ## Usage
 
@@ -54,6 +72,12 @@ node scripts/export.mjs deck.html -o deck.pptx
 
 # high-fidelity image PPTX
 node scripts/export.mjs deck.html --image -o deck-image.pptx
+
+# PDF (default formatted: selectable text/vectors/links)
+node scripts/export-pdf.mjs deck.html -o deck.pdf
+
+# PDF (image: full-slide screenshots, highest fidelity, text not selectable)
+node scripts/export-pdf.mjs deck.html --image -o deck-image.pdf
 
 # apply an existing PowerPoint template (editable mode)
 node scripts/export.mjs deck.html -o deck.pptx --template corp.pptx --base-layout "Title Slide"
@@ -82,6 +106,7 @@ Dimensions are inches: `--width 10 --height 5.625` is 16:9. Other options:
 
 - `demo/slides.html` — verified 4-slide demo (title / bullets / cards / table); preview renders live
   in `demo/screenshots/`, and `demo/README.md` walks through validate → preview → export → import
+- Format spec: [.ppt.html spec](https://aiti.pw/guide/ppt-html-spec.html) · [English](https://aiti.pw/en/guide/ppt-html-spec.html)
 - Authoring guide: `SKILL.md` · references: `references/design-guide.md`, `references/conversion-whitelist.md`
 - Extension page: [中文](https://aiti.pw/extensions/aiti-ppt.html) · [English](https://aiti.pw/en/extensions/aiti-ppt.html)
 - npm package: <https://www.npmjs.com/package/@aiti-ai/ppt-deck>
@@ -101,7 +126,9 @@ scripts/import.mjs              PPTX -> HTML via @jvmr/pptx-to-html (+ jsdom in 
 scripts/narration.mjs           embedded narration: pause markers, durations, generate/read/write
 scripts/video.mjs               MP4 through Video Studio (project + media scene + record)
 scripts/publish.mjs             interactive static site (voice toggle, speed control) + GitHub Pages / EdgeOne adapters
-scripts/export.mjs              editable / image export + output self-check
+scripts/export.mjs              editable / image PPTX export + output self-check
+scripts/export-pdf.mjs          formatted / image PDF export (Chromium, skips hidden slides)
+vendor/dom-to-pptx.bundle.js    vendored dom-to-pptx 2.1.3 browser bundle (MIT)
 scripts/smoke.mjs                end-to-end self test (includes the round trip)
 demo/slides.html                4-slide verified demo
 demo/screenshots/              preview PNGs of the 4 demo slides
@@ -126,6 +153,9 @@ demo/README.md                 demo walkthrough + docs links
   box; export embeds original images instead of 2x PNG rasters.
 - Local fonts are not embedded; use fonts available on the target machine or a
   CORS web font.
+- PDF `formatted` mode relies on Chromium print (selectable text/vector/links;
+  unusual print CSS may still be simplified); `--image` mode is raster-only
+  (highest fidelity, text not selectable). Both skip hidden slides.
 - A list usually becomes one text box (editable, but not one box per bullet).
 - Charts are not converted natively - draw them with divs/SVG or embed an image.
 - `position: fixed/sticky`, viewport units, transforms and blend modes are not

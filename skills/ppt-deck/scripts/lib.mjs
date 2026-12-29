@@ -3,7 +3,7 @@
  */
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import puppeteer from "puppeteer";
+import { chromium } from "playwright";
 
 /**
  * Minimal argv parser.
@@ -40,13 +40,19 @@ export function deckFileUrl(htmlPath, { staticMode = true } = {}) {
   return staticMode ? base + "?static=1" : base;
 }
 
+/** Launch Playwright Chromium (same Playwright/browser cache as Video Studio). */
+export async function launchBrowser(options = {}) {
+  return chromium.launch({ headless: true, ...options });
+}
+
 /** Launch a headless browser and open a local HTML deck. */
 export async function openDeck(htmlPath, { width = 1920, height = 1080, staticMode = true } = {}) {
-  const browser = await puppeteer.launch({ headless: true });
-  const page = await browser.newPage();
-  await page.setViewport({ width, height, deviceScaleFactor: 1 });
-  await page.goto(deckFileUrl(htmlPath, { staticMode }), { waitUntil: "networkidle0" });
-  return { browser, page };
+  const browser = await launchBrowser();
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  await page.goto(deckFileUrl(htmlPath, { staticMode }), { waitUntil: "networkidle" });
+  await page.evaluate(async () => { if (document.fonts?.ready) await document.fonts.ready; return true; });
+  return { browser, page, context };
 }
 
 /**

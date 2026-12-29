@@ -9,6 +9,8 @@ outputs:
 
 # ppt-authoring - write an HTML deck that exports to PPT
 
+**HTML-first:** In the AI era, HTML is the format AI reads and writes best and the richest presentation surface — structure, style and content in one file, with native support for typography, vector graphics, layout, motion and media, backed by the world's engineering momentum on the web platform. Remove PowerPoint from the authoring workflow: HTML is the single source file for editing, previewing and presenting; PDF and PPTX (formatted or image) and video (via Video Studio) are optional on-demand exports.
+
 Your HTML goes straight into the `aiti-ppt` panel: preview on the right, PPTX
 export at the bottom. Ask for topic, audience and slide count first; when that is
 clear, produce the complete HTML.
@@ -16,7 +18,16 @@ clear, produce the complete HTML.
 ## Required structure
 
 ```html
+<!-- aiti-ppt-deck:1 -->
 <!DOCTYPE html>
+<!-- aiti-ppt-deck-ai:1
+  AI authoring note: this is a .ppt.html slide deck (aiti-ppt v1). Each slide is one .slide
+  block, fixed 1920x1080 px (or the imported native size), position:relative; overflow:hidden.
+  Use fixed-px layout, real text elements and data-pptx-notes="..." for speaker notes.
+  Images: https (CORS) or data: URI. Narration: aiti-ppt-narration JSON block.
+  Keep this note and the byte-0 deck marker; leave the data-aiti-player block untouched.
+  Full spec: https://aiti.pw/guide/ppt-html-spec.html
+-->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -34,17 +45,18 @@ clear, produce the complete HTML.
 
 ## Rules
 
-1. One `.slide` per page, fixed `1920x1080`, `position: relative; overflow: hidden`.
-2. Fixed px layout only: no `vw/vh`, no `transform: translate/scale/skew`.
-3. Put text in real text elements (`h1~h6 / p / li / td / span`).
-4. One idea per slide. Body 36-44px, title 64-76px, footer >= 24px.
-5. At most 4 bullets per slide; never stack 3+ cards vertically.
-6. Images: `https://...` (CORS) or `data:image/...;base64,...`. The panel only
+1. Keep `<!-- aiti-ppt-deck:1 -->` on line 1 (byte 0) and the AI authoring note `<!-- aiti-ppt-deck-ai:1 ... -->` right after `<!DOCTYPE html>`; full spec: <https://aiti.pw/guide/ppt-html-spec.html>.
+2. One `.slide` per page, fixed `1920x1080`, `position: relative; overflow: hidden`.
+3. Fixed px layout only: no `vw/vh`, no `transform: translate/scale/skew`.
+4. Put text in real text elements (`h1~h6 / p / li / td / span`).
+5. One idea per slide. Body 36-44px, title 64-76px, footer >= 24px.
+6. At most 4 bullets per slide; never stack 3+ cards vertically.
+7. Images: `https://...` (CORS) or `data:image/...;base64,...`. The panel only
    receives HTML text, so local relative paths do not resolve there.
-7. Add `data-pptx-notes="..."` to slides that need narration.
-8. At most 5 color roles: base / surface / accent / text / muted.
-9. Lay out with `flex/grid`; at most one linear-gradient layer.
-10. Avoid `position: fixed/sticky`, `backdrop-filter`, `clip-path`,
+8. Add `data-pptx-notes="..."` to slides that need narration.
+9. At most 5 color roles: base / surface / accent / text / muted.
+10. Lay out with `flex/grid`; at most one linear-gradient layer.
+11. Avoid `position: fixed/sticky`, `backdrop-filter`, `clip-path`,
     `mix-blend-mode`, `conic-gradient`, inset shadows.
 
 ## Creating from a template

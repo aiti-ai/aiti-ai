@@ -12,13 +12,24 @@ outputs:
 
 # ppt-authoring · 写一份能导出 PPT 的 HTML 演示
 
+**HTML 优先：** AI 时代，HTML 是 AI 最擅长读写、也最具表现力的演示载体——结构、样式与内容同处一个文件，原生支持文字、矢量、布局、动效与媒体；全世界的工程投入都汇聚在 Web 平台。彻底移除 PPT 作为创作原点的依赖：HTML 是唯一源文件，编辑、预览、演示都在浏览器完成；带格式/图片版 PDF 与 PPTX、以及经 Video Studio 生成的视频都只是按需导出的输出格式。
+
 你产出的 HTML 会直接进 `aiti-ppt` 面板：右侧预览、底部导出 PPTX。写之前先问清
 主题、听众和页数；信息足够就直接产出完整 HTML。
 
 ## 硬性结构
 
 ```html
+<!-- aiti-ppt-deck:1 -->
 <!DOCTYPE html>
+<!-- aiti-ppt-deck-ai:1
+  AI authoring note: this is a .ppt.html slide deck (aiti-ppt v1). Each slide is one .slide
+  block, fixed 1920x1080 px (or the imported native size), position:relative; overflow:hidden.
+  Use fixed-px layout, real text elements and data-pptx-notes="..." for speaker notes.
+  Images: https (CORS) or data: URI. Narration: aiti-ppt-narration JSON block.
+  Keep this note and the byte-0 deck marker; leave the data-aiti-player block untouched.
+  Full spec: https://aiti.pw/guide/ppt-html-spec.html
+-->
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
@@ -36,16 +47,17 @@ outputs:
 
 ## 必须遵守
 
-1. 每页一个 `.slide`，固定 `1920x1080`，`position: relative; overflow: hidden`。
-2. 只用固定 px 布局；不要 `vw/vh`，不要 `transform: translate/scale/skew`。
-3. 文字放进 `h1~h6 / p / li / td / span` 等真实文本元素。
-4. 每页一个重点；正文 36–44px，标题 64–76px，页脚不小于 24px。
-5. 一页最多 4 个要点；不要竖着堆 3 张以上卡片。
-6. 图片用 `https://…`（带 CORS）或 `data:image/...;base64,...`；面板只拿到 HTML 文本，本地相对路径在面板里不生效。
-7. 演讲页加 `data-pptx-notes="..."`。
-8. 颜色最多 5 个角色：底色 / 卡片 / 强调色 / 主文字 / 次文字。
-9. 用 `flex/grid` 排版；渐变只用一层 linear-gradient。
-10. 不要用 `position: fixed/sticky`、`backdrop-filter`、`clip-path`、`mix-blend-mode`、`conic-gradient`、内阴影。
+1. 第一行保留 `<!-- aiti-ppt-deck:1 -->`（byte 0），`<!DOCTYPE html>` 之后保留给 AI 的格式提示注释 `<!-- aiti-ppt-deck-ai:1 ... -->`；完整规范见 <https://aiti.pw/guide/ppt-html-spec.html>。
+2. 每页一个 `.slide`，固定 `1920x1080`，`position: relative; overflow: hidden`。
+3. 只用固定 px 布局；不要 `vw/vh`，不要 `transform: translate/scale/skew`。
+4. 文字放进 `h1~h6 / p / li / td / span` 等真实文本元素。
+5. 每页一个重点；正文 36–44px，标题 64–76px，页脚不小于 24px。
+6. 一页最多 4 个要点；不要竖着堆 3 张以上卡片。
+7. 图片用 `https://…`（带 CORS）或 `data:image/...;base64,...`；面板只拿到 HTML 文本，本地相对路径在面板里不生效。
+8. 演讲页加 `data-pptx-notes="..."`。
+9. 颜色最多 5 个角色：底色 / 卡片 / 强调色 / 主文字 / 次文字。
+10. 用 `flex/grid` 排版；渐变只用一层 linear-gradient。
+11. 不要用 `position: fixed/sticky`、`backdrop-filter`、`clip-path`、`mix-blend-mode`、`conic-gradient`、内阴影。
 
 ## 从模板创建
 

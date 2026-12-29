@@ -17,7 +17,7 @@ image-mode export embeds.
 
 ```bash
 cd skills/ppt-deck        # or the installed @aiti-ai/ppt-deck package
-npm install               # first time only (puppeteer downloads Chrome)
+npm install               # first time only (Playwright Chromium, shared with Video Studio)
 node scripts/validate.mjs demo/slides.html
 node scripts/preview.mjs demo/slides.html --out /tmp/ppt-deck-preview
 node scripts/export.mjs demo/slides.html -o /tmp/ppt-deck-demo.pptx

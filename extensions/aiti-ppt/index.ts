@@ -3,7 +3,7 @@
  *
  * Two export modes (delegated to the canonical toolkit at <repo>/skills/ppt-deck):
  *   - editable (default): dom-to-pptx -> native text boxes, shapes, tables
- *   - image: Puppeteer screenshots -> one full-slide picture per slide (PptxGenJS)
+ *   - image: Playwright Chromium screenshots -> one full-slide picture per slide (PptxGenJS)
  *
  * The extension is only a UI + process boundary: it writes the uploaded HTML to a
  * temp dir, spawns `scripts/export.mjs` as a child process (never blocks the host
@@ -20,7 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
-import { indexDeckFile, readDeckRange, readDeckRegion, resolveSlideVars, patchDeckNarration, patchDeckSlide, withDeckMarker, hasDeckMarker } from "./deck-index.ts";
+import { indexDeckFile, readDeckRange, readDeckRegion, resolveSlideVars, patchDeckNarration, patchDeckSlide, withDeckMarker, withDeckHeader, hasDeckMarker } from "./deck-index.ts";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -50,6 +50,21 @@ function resolveSkillDir(): SkillLocation | null {
     if (dir && existsSync(path.join(dir, "scripts", "export.mjs"))) return { dir, source };
   }
   return null;
+}
+
+function vendoredDomToPptxVersion(skillDir: string): string | null {
+  try {
+    const meta = JSON.parse(readFileSync(path.join(skillDir, "vendor", "dom-to-pptx.json"), "utf8")) as { version?: string };
+    return meta.version || null;
+  } catch { return null; }
+}
+
+function playwrightCacheDir(): string {
+  const override = String(process.env.PLAYWRIGHT_BROWSERS_PATH || "").trim();
+  if (override) return override;
+  if (process.platform === "darwin") return path.join(os.homedir(), "Library", "Caches", "ms-playwright");
+  if (process.platform === "win32") return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "ms-playwright");
+  return path.join(os.homedir(), ".cache", "ms-playwright");
 }
 
 function depVersion(dir: string, name: string): string | null {
@@ -451,13 +466,13 @@ async function synthesizeSpeech(ctx: any, body: {
 
 export default {
   id: "aiti-ppt",
-  name: "PPT 导出（HTML → PPTX）",
+  name: "HTML 演示（编辑 · 放映 · 导出 PDF / PPTX / 视频）",
   icon: "icon.svg",
   client: "dist/aiti-ppt.mjs",
 
   ai: {
     manage: true,
-    intro: "帮用户把 HTML 演示（.slide 区块）导出成 PPTX（可编辑版或高保真图片版），也能把现有 PPTX 导入成可编辑 HTML 再导出；支持从模板库（按需拉取）选择模板新建演示，或用自然语言让 AI 按模板/空白起草演示 HTML（aiti-ppt）",
+    intro: "帮用户用 HTML 优先的方式做演示：编辑、预览、放映 HTML deck，按需导出带格式/图片版 PDF、可编辑/图片版 PPTX、视频或静态站点；也能把现有 PPTX 导入成可编辑 HTML 再导出，支持模板库新建或让 AI 按模板/空白起草 HTML（aiti-ppt）",
     skills: "skills",
   },
 
@@ -467,29 +482,29 @@ export default {
       { id: "aiti-ppt-open", label: "i18n:ppt.open.label", title: "i18n:ppt.open.title", icon: "icons/monitor.svg", feature: "behavior.showToolbar" },
     ],
     pages: [{ id: "aiti-ppt-panel", label: "i18n:it.aiti-ppt-panel.label" }],
-    fileViewer: [{ id: "aiti-ppt-deck", label: "PPT" }],
+    fileViewer: [{ id: "aiti-ppt-deck", label: "演示" }],
     i18n: {
       "zh-CN": {
-        "ppt.open.label": "PPT",
-        "ppt.open.title": "HTML 演示 → PPTX",
-        "it.aiti-ppt-panel.label": "PPT 导出",
-        "ext.displayName": "PPT 导出",
-        "feat.behavior.showToolbar": "顶部工具条显示「PPT」按钮",
+        "ppt.open.label": "演示",
+        "ppt.open.title": "HTML 演示 · 编辑 / 预览 / 演示 / 导出",
+        "it.aiti-ppt-panel.label": "HTML 演示",
+        "ext.displayName": "HTML 演示",
+        "feat.behavior.showToolbar": "顶部工具条显示「演示」按钮",
         "feat.behavior.showToolbar.desc": "默认隐藏：面板从扩展管理器「打开」进入；打开后顶部工具条常显按钮",
       },
       en: {
-        "ppt.open.label": "PPT",
-        "ppt.open.title": "HTML deck → PPTX",
-        "it.aiti-ppt-panel.label": "PPT Export",
-        "ext.displayName": "PPT Export",
-        "feat.behavior.showToolbar": "Show the \"PPT\" toolbar button",
+        "ppt.open.label": "Slides",
+        "ppt.open.title": "HTML presentation · edit / preview / present / export",
+        "it.aiti-ppt-panel.label": "HTML Presentations",
+        "ext.displayName": "HTML Presentations",
+        "feat.behavior.showToolbar": "Show the \"Slides\" toolbar button",
         "feat.behavior.showToolbar.desc": "Hidden by default: open the panel from the extension manager; a persistent toolbar button appears once opened",
       },
     },
   },
 
   features: [
-    { id: "behavior.showToolbar", label: "顶部工具条显示「PPT」按钮", group: "UI", description: "默认隐藏：面板从扩展管理器「打开」进入；打开后顶部工具条常显按钮", default: false },
+    { id: "behavior.showToolbar", label: "顶部工具条显示「演示」按钮", group: "UI", description: "默认隐藏：面板从扩展管理器「打开」进入；打开后顶部工具条常显按钮", default: false },
   ],
 
   server: {
@@ -503,7 +518,7 @@ export default {
         return json({
           ok: true,
           skill,
-          versions: skill ? { domToPptx: depVersion(skill.dir, "dom-to-pptx"), pptxgenjs: depVersion(skill.dir, "pptxgenjs"), puppeteer: depVersion(skill.dir, "puppeteer") } : null,
+          versions: skill ? { domToPptx: vendoredDomToPptxVersion(skill.dir), pptxgenjs: depVersion(skill.dir, "pptxgenjs"), playwright: depVersion(skill.dir, "playwright") } : null,
           node: process.version,
           cwd: process.cwd(),
         });
@@ -731,7 +746,7 @@ export default {
           const stem = bare.replace(/[^\w.\u4e00-\u9fff-]+/g, "-").replace(/^-+|-+$/g, "") || `deck-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}`;
           let file = path.join(cwd, stem + ".ppt.html");
           if (existsSync(file)) file = path.join(cwd, `${stem}-${Date.now()}.ppt.html`);
-          writeFileSync(file, withDeckMarker(tpl.html));
+          writeFileSync(file, withDeckHeader(tpl.html));
           return json({
             ok: true,
             path: file,
@@ -777,7 +792,8 @@ export default {
         const mode = body?.mode === "image" ? "image" : "editable";
         const skill = resolveSkillDir();
         if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found (set AITI_PPT_SKILL_DIR or install skills/ppt-deck)" }, 503);
-        if (!depVersion(skill.dir, "dom-to-pptx")) return json({ ok: false, error: `dependencies missing in ${skill.dir}; run npm install there` }, 503);
+        if (!depVersion(skill.dir, "playwright") || !depVersion(skill.dir, "pptxgenjs")) return json({ ok: false, error: `dependencies missing in ${skill.dir}; run npm install there` }, 503);
+        if (!existsSync(path.join(skill.dir, "vendor", "dom-to-pptx.bundle.js"))) return json({ ok: false, error: `vendored dom-to-pptx bundle missing in ${skill.dir}` }, 503);
 
         pruneArtifacts();
         const workDir = mkdtempSync(path.join(os.tmpdir(), "aiti-ppt-"));
@@ -920,7 +936,7 @@ export default {
         const stem = bare.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || `deck-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}`;
         let file = path.join(cwd, stem + ".ppt.html");
         if (existsSync(file)) file = path.join(cwd, `${stem}-${Date.now()}.ppt.html`);
-        writeFileSync(file, withDeckMarker(html));
+        writeFileSync(file, withDeckHeader(html));
         return json({ ok: true, path: file });
       }
 
@@ -1069,7 +1085,7 @@ export default {
         const html = typeof body?.html === "string" ? body.html : "";
         if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
         if (!html.trim()) return json({ ok: false, error: "html is required" }, 400);
-        writeFileSync(file, withDeckMarker(html));
+        writeFileSync(file, withDeckHeader(html));
         return json({ ok: true, path: file, mtime: statSync(file).mtimeMs });
       }
 
@@ -1329,6 +1345,30 @@ export default {
         }
       }
 
+      // POST /export-pdf { deckPath, mode? ("formatted"|"image"), outDir? } -> write <stem>.pdf next to the deck or into outDir
+      if (p[0] === "export-pdf" && p.length === 1 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; mode?: unknown; outDir?: unknown };
+        const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
+        if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
+        const outDirPick = resolveOutDir(body?.outDir);
+        if (outDirPick.error) return json({ ok: false, error: outDirPick.error }, 400);
+        const mode = body?.mode === "image" ? "image" : "formatted";
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        if (!depVersion(skill.dir, "playwright")) return json({ ok: false, error: `playwright dependency missing in ${skill.dir}; run npm install there` }, 503);
+        const stem = path.basename(deckPath).replace(/\.ppt\.html$/i, "");
+        const outPath = outDirPick.dir ? path.join(outDirPick.dir, stem + ".pdf") : deckPath.replace(/\.ppt\.html$/i, ".pdf");
+        let run: ExportRun;
+        try {
+          run = await runScript(skill.dir, "export-pdf.mjs", [deckPath, "-o", outPath, "--mode", mode, "--json"], 300_000);
+        } catch (e) {
+          return json({ ok: false, error: "failed to start PDF export: " + ((e as Error)?.message || e) }, 500);
+        }
+        const summary = parseSummary(run.stdout);
+        if (run.code !== 0) return json({ ok: false, error: (run.stderr || run.stdout || `pdf export exited ${run.code}`).slice(-4000), summary }, 500);
+        return json({ ok: true, path: outPath, output: outPath, mode, size: statSync(outPath).size, summary });
+      }
+
       // POST /publish { deckPath, target, deploy?, repo?, voice?: boolean, tts?: {...}, outDir?: string, player?: string, playerAccent?: string, playerTheme?: string }
       // -> static site (+ optional push/deploy). voice=true (default) synthesizes missing
       // narration audio into the deck assets so the published site carries its own speech;
@@ -1554,7 +1594,7 @@ export default {
           toolkit: !!skill,
           tts: !!ctx.services?.get?.("aiti-ai-speek.tts"),
           asr: !!ctx.services?.get?.("aiti-ai-input.asr"),
-          chrome: which("google-chrome") || which("chromium") || existsSync(path.join(os.homedir(), ".cache", "puppeteer")),
+          chrome: which("google-chrome") || which("chromium") || existsSync(playwrightCacheDir()),
           ffmpeg: which("ffmpeg"),
           videoStudio,
           edgeone: which("edgeone"),

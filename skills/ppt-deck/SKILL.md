@@ -1,10 +1,12 @@
 ---
 name: ppt-deck
-title: Build an HTML presentation deck and export it to PPTX / 用 HTML 做演示并导出 PPTX
-description: Author a 16:9 HTML slide deck (1920x1080 .slide sections) and convert it to PowerPoint. Use when the user asks for a PPT/PPTX/slides/deck/keynote. The toolkit validates structure, renders preview PNGs, and exports either an editable PPTX (native text/shapes/tables via dom-to-pptx) or a pixel-perfect image PPTX. 当用户要 PPT / 幻灯片 / 演示文稿时使用：先写 HTML 演示，再导出可编辑或图片版 PPTX。
+title: Build an HTML presentation deck and export PDF / PPTX / video / site / 用 HTML 做演示并按需导出
+description: Author a 16:9 HTML slide deck (1920x1080 .slide sections) and export it to PDF, PowerPoint (PPTX), video or a static site. Use when the user asks for a PPT/PPTX/PDF/slides/deck/keynote. The toolkit validates structure, renders preview PNGs, and exports formatted/image PDF, editable or image PPTX. 当用户要 PPT / PDF / 幻灯片 / 演示文稿时使用：先写 HTML 演示，再按需导出 PDF、可编辑或图片版 PPTX。
 ---
 
 # ppt-deck · HTML slides → PPTX
+
+**HTML-first:** HTML is the format AI reads and writes best and the richest presentation surface — structure, style and content in one file, with native support for typography, vector graphics, layout, motion, audio, video and interaction, backed by the world's engineering momentum on the web platform. Remove PowerPoint from the authoring workflow: HTML is the single source of truth for editing, previewing and presenting; PDF and PPTX (formatted or image) and video (via Video Studio) are optional exports, not the authoring tool.
 
 Write the deck as **plain HTML/CSS**, then convert. The converter measures the
 rendered DOM, so the browser layout is the source of truth.
@@ -23,6 +25,14 @@ One self-contained HTML file:
 ```html
 <!-- aiti-ppt-deck:1 -->
 <!DOCTYPE html>
+<!-- aiti-ppt-deck-ai:1
+  AI authoring note: this is a .ppt.html slide deck (aiti-ppt v1). Each slide is one .slide
+  block, fixed 1920x1080 px (or the imported native size), position:relative; overflow:hidden.
+  Use fixed-px layout, real text elements and data-pptx-notes="..." for speaker notes.
+  Images: https (CORS) or data: URI. Narration: aiti-ppt-narration JSON block.
+  Keep this note and the byte-0 deck marker; leave the data-aiti-player block untouched.
+  Full spec: https://aiti.pw/guide/ppt-html-spec.html
+-->
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
@@ -49,7 +59,7 @@ One self-contained HTML file:
 
 Rules:
 
-0. Start the file with the marker comment `<!-- aiti-ppt-deck:1 -->` on the very first line (byte 0), before `<!DOCTYPE html>`. pi-web-desktop uses it to recognize decks; legacy decks without it still open by file name.
+0. Start the file with the marker comment `<!-- aiti-ppt-deck:1 -->` on the very first line (byte 0), before `<!DOCTYPE html>`. pi-web-desktop uses it to recognize decks; legacy decks without it still open by file name. Immediately after `<!DOCTYPE html>` keep the versioned AI authoring note comment (`<!-- aiti-ppt-deck-ai:1 ... -->`) intact — it summarizes this contract and links the full spec at <https://aiti.pw/guide/ppt-html-spec.html>.
 1. Every slide is one `.slide` element, exactly `1920x1080` px (or the size the
    caller asked for). No shared wrapper that transforms the slides.
 2. `position: relative; overflow: hidden;` on every `.slide`.
@@ -101,6 +111,12 @@ node scripts/export.mjs deck.html -o deck.pptx
 
 # 4. high-fidelity image PPTX - one screenshot per slide, not editable
 node scripts/export.mjs deck.html --image -o deck-image.pptx
+
+# 4b. PDF - formatted (default: selectable text, vectors and links via Chromium print)
+node scripts/export-pdf.mjs deck.html -o deck.pdf
+
+# 4c. PDF - image (one full-slide PNG per page, highest fidelity, not selectable)
+node scripts/export-pdf.mjs deck.html --image -o deck-image.pdf
 
 # 5. apply an existing PowerPoint template (editable mode)
 node scripts/export.mjs deck.html -o deck.pptx --template corp.pptx --base-layout "Title Slide"
@@ -200,6 +216,12 @@ When the user picks a template:
 | Pixel-perfect visuals, complex CSS, gradients, charts-as-CSS | `--image` |
 | Corporate master/logo/footer | editable + `--template` |
 
+PDF export follows the same idea: the default `formatted` mode keeps selectable
+text, vectors and links (Chromium print-to-PDF); `--image` screenshots every
+slide for maximum fidelity (text is raster). Both modes skip
+`data-pptx-hidden="1"` slides and write one page per visible slide at the
+slide's native size (e.g. 1920x1080 px -> 1440x810 pt).
+
 Editable mode is a best-effort reconstruction: complex full-slide gradients may
 be rasterized, local fonts are not embedded, and one list usually becomes one
 text box. Run `preview.mjs` and compare before delivering. Round-tripped decks
@@ -244,6 +266,7 @@ time (`voice` option) and reuses cached clips in `<deck>.ppt.assets/`.
 
 - `demo/slides.html` — verified 4-slide demo (title / bullets / cards / table); `demo/screenshots/`
   holds its preview PNGs and `demo/README.md` walks through validate → preview → export → import.
+- Format spec: [.ppt.html spec](https://aiti.pw/guide/ppt-html-spec.html) · [English](https://aiti.pw/en/guide/ppt-html-spec.html)
 - Docs: [extension page](https://aiti.pw/extensions/aiti-ppt.html) ·
   [npm package](https://www.npmjs.com/package/@aiti-ai/ppt-deck)
 

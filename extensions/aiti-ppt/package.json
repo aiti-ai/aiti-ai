@@ -1,17 +1,17 @@
 {
   "name": "@aiti-ai/aiti-ppt",
-  "version": "0.1.9",
+  "version": "0.1.11",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
   },
   "type": "module",
-  "description": "HTML presentation deck to PPTX (editable or high-fidelity image) with in-browser preview, from pi-web.",
+  "description": "HTML-first presentation workbench for pi-web: edit, preview and present HTML decks, then export formatted/image PDF, editable/image PPTX, video or a static site.",
   "displayNameI18n": {
-    "en": "PPT Export"
+    "en": "HTML Presentations"
   },
   "descriptionI18n": {
-    "zh-CN": "HTML 演示 → PPTX（可编辑 / 图片双模式），带浏览器内预览与下载"
+    "zh-CN": "HTML 优先的演示工作台：编辑 / 预览 / 放映 HTML 演示，导出带格式或图片版 PDF、可编辑或图片版 PPTX、视频与静态站点"
   },
   "soul": "讲清楚一件事，比排满一页更重要。",
   "soulI18n": {
@@ -55,12 +55,11 @@
     "presentation",
     "slides",
     "html-to-pptx",
-    "pptx-to-html",
-    "dom-to-pptx"
+    "pptx-to-html"
   ],
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.53",
-    "@aiti-ai/ppt-deck": "^0.1.6"
+    "@aiti-ai/ppt-deck": "^0.1.8"
   },
   "devDependencies": {
     "vite": "^6.4.3"

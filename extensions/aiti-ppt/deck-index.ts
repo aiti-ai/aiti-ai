@@ -23,6 +23,9 @@ export interface VarSpan { start: number; end: number }
 
 export const DECK_MARKER_PREFIX = "<!-- aiti-ppt-deck:";
 export const DECK_MARKER_VERSION = 1;
+export const DECK_AI_HINT_PREFIX = "<!-- aiti-ppt-deck-ai:";
+export const DECK_AI_HINT_VERSION = 1;
+export const DECK_AI_HINT_SPEC_URL = "https://aiti.pw/guide/ppt-html-spec.html";
 
 /** Byte-0 marker line for `.ppt.html` files (P1b): an HTML comment, parsed as a comment by deck-index. */
 export function deckMarkerLine(version = DECK_MARKER_VERSION): string {
@@ -46,6 +49,32 @@ export function withDeckMarker(html: string, version = DECK_MARKER_VERSION): str
   if (s.charCodeAt(0) === 0xfeff) s = s.slice(1);
   if (s.startsWith(DECK_MARKER_PREFIX)) return s;
   return `${deckMarkerLine(version)}\n${s}`;
+}
+
+/** Versioned AI authoring note placed after the doctype; full spec is on aiti.pw. */
+export function deckAiHintBlock(version = DECK_AI_HINT_VERSION): string {
+  return `${DECK_AI_HINT_PREFIX}${version}
+  AI authoring note: this is a .ppt.html slide deck (aiti-ppt v1). Each slide is one .slide
+  block, fixed 1920x1080 px (or the imported native size), position:relative; overflow:hidden.
+  Use fixed-px layout, real text elements and data-pptx-notes="..." for speaker notes.
+  Images: https (CORS) or data: URI. Narration: aiti-ppt-narration JSON block.
+  Keep this note and the byte-0 deck marker; leave the data-aiti-player block untouched.
+  Full spec: ${DECK_AI_HINT_SPEC_URL}
+-->`;
+}
+
+/** Normalize a deck header: byte-0 marker + one current AI hint right after the doctype. */
+export function withDeckHeader(html: string, version = DECK_MARKER_VERSION): string {
+  let s = String(html ?? "");
+  if (s.charCodeAt(0) === 0xfeff) s = s.slice(1);
+  if (!s.startsWith(DECK_MARKER_PREFIX)) s = `${deckMarkerLine(version)}\n${s}`;
+  s = s.replace(/<!-- aiti-ppt-deck-ai:[\s\S]*?-->[ \t]*\r?\n?/g, "");
+  const hint = deckAiHintBlock();
+  const doctype = /<!DOCTYPE\s+html[^>]*>/i.exec(s);
+  // Fall back to the line after the byte-0 marker when the doctype is missing.
+  const at = doctype ? doctype.index + doctype[0].length : s.indexOf("-->") + 3;
+  const rest = s.slice(at).replace(/^\r?\n/, "");
+  return `${s.slice(0, at)}\n${hint}${rest ? `\n${rest}` : ""}`;
 }
 
 export interface DeckManifest {
