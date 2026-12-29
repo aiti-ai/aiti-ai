@@ -38,6 +38,8 @@ test("player library: list presets, view, create, update, duplicate, delete with
   const preset = await presetRes.json();
   assert.equal(presetRes.status, 200);
   assert.equal(preset.player.builtin, true);
+  assert.match(preset.baseCss, /#ppt-stage/);
+  assert.match(preset.baseJs, /Bespoke\.js|bespoke/);
 
   const cloneRes = await ext.server.api(req("players", "POST", { cloneFrom: "bespoke-paper" }), ctx(["players"]));
   const cloned = await cloneRes.json();
@@ -68,6 +70,8 @@ test("player library: list presets, view, create, update, duplicate, delete with
   const detail = await detailRes.json();
   assert.equal(detailRes.status, 200);
   assert.equal(detail.player.css.includes("#ff00aa"), true);
+  assert.ok(String(detail.baseCss || "").includes("var(--ppt-accent"));
+  assert.ok(String(detail.baseJs || "").length > 1000);
 
   const updRes = await ext.server.api(req("players/" + id, "PUT", {
     name: "My Neon Updated", engine: "classic", theme: "default", accent: "#123456", config: {}, js: "",

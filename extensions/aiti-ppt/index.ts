@@ -533,10 +533,19 @@ export default {
         try {
           const mod = await loadPlayerModule(skill.dir);
           const preset = (typeof mod.listPlayers === "function" ? mod.listPlayers() : []).find((x: any) => x.id === id);
-          if (preset) return json({ ok: true, player: { ...preset, builtin: true } });
+          if (preset) {
+            const rendered = mod.renderPlayer({ player: id, slidesHtml: "", slideCount: 0, hasVoice: false });
+            return json({ ok: true, player: { ...preset, builtin: true }, baseCss: rendered.css || "", baseJs: rendered.js || "" });
+          }
           const custom = readCustomPlayers(ctx).find((x) => x.id === id);
           if (!custom) return json({ ok: false, error: "player not found" }, 404);
-          return json({ ok: true, player: { ...custom, builtin: false } });
+          let baseCss = "", baseJs = "";
+          try {
+            const baseId = custom.engine === "bespoke" ? "bespoke-" + (custom.theme || "midnight") : "classic";
+            const rendered = mod.renderPlayer({ player: baseId, accent: custom.accent || undefined, config: custom.config || {}, slidesHtml: "", slideCount: 0, hasVoice: false });
+            baseCss = rendered.css || ""; baseJs = rendered.js || "";
+          } catch { /* keep empty base code for legacy/invalid entries */ }
+          return json({ ok: true, player: { ...custom, builtin: false }, baseCss, baseJs });
         } catch (e) {
           return json({ ok: false, error: (e as Error)?.message || String(e) }, 502);
         }

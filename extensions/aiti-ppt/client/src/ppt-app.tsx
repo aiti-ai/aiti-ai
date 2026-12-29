@@ -330,6 +330,11 @@ html.dark .ppt-pubbox { color-scheme: dark; }
 .ppt-plibta { width: 100%; box-sizing: border-box; min-height: 62px; border: 1px solid var(--border, #d8d8d8); border-radius: 7px; padding: 7px 9px; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--bg, #fff); color: var(--text, #1a1a1a); resize: vertical; }
 .ppt-plibmsg { font-size: 12px; color: #b54708; background: #fff7e6; border: 1px solid #f5d9a8; border-radius: 7px; padding: 7px 10px; }
 .ppt-plibactions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 6px; }
+.ppt-plibcodehead { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--text-muted, #64748b); margin-top: 4px; }
+.ppt-plibcodehead .ppt-btn { padding: 2px 8px; font-size: 11px; }
+.ppt-plibdetails { border: 1px solid var(--border, #e0e4ec); border-radius: 8px; padding: 8px 10px; background: var(--bg, #f8f9fb); }
+.ppt-plibdetails summary { cursor: pointer; font-size: 12px; color: var(--text-muted, #64748b); }
+.ppt-plibdetails[open] summary { margin-bottom: 4px; }
 .ppt-btn.danger { color: #fff; background: #dc2626; border-color: #dc2626; }
 @media (max-width: 760px) {
   .ppt-plibbody { flex-direction: column; }
@@ -830,6 +835,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const [playerLibMsg, setPlayerLibMsg] = useState("");
   const [playerLibDel, setPlayerLibDel] = useState("");
   const [playerLibLoaded, setPlayerLibLoaded] = useState(false);
+  const [playerBaseCode, setPlayerBaseCode] = useState<{ css: string; js: string } | null>(null);
   const [pubBusy, setPubBusy] = useState(false);
   const [pubMsg, setPubMsg] = useState("");
   const [pubResult, setPubResult] = useState<PubResult | null>(null);
@@ -967,11 +973,27 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       setPlayerLibLoading(false);
     }
   }
+  async function loadPlayerBaseCode(id: string) {
+    if (!id) { setPlayerBaseCode(null); return; }
+    try {
+      const r = await fetch(apiUrl(API + "/players/" + encodeURIComponent(id)));
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) { setPlayerBaseCode(null); return; }
+      setPlayerBaseCode({ css: String(d.baseCss || ""), js: String(d.baseJs || "") });
+    } catch { setPlayerBaseCode(null); }
+  }
+  async function copyPlayerCode(text: string, label: string) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text || ""); setPlayerLibMsg("已复制 " + label); }
+      else setPlayerLibMsg("当前环境不支持剪贴板");
+    } catch { setPlayerLibMsg("复制失败"); }
+  }
   function openPlayerLibrary() {
     setPlayerLibOpen(true);
     setPlayerLibMsg("");
     setPlayerLibError("");
     setPlayerLibDel("");
+    setPlayerBaseCode(null);
     void loadPlayers(exportOpts.player || "classic", true);
   }
   function selectPlayerEntry(p: PlayerEntry) {
@@ -1017,6 +1039,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         setPlayerLibSel(d.player.id);
         setPlayerLibNew(false);
         setPlayerDraft(draftFromPlayer(d.player));
+        void loadPlayerBaseCode(d.player.id);
       }
       setPlayerLibMsg(creating ? "已创建播放器" : "已保存修改");
     } catch (e) {
@@ -1041,6 +1064,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         setPlayerLibSel(d.player.id);
         setPlayerLibNew(false);
         setPlayerDraft(draftFromPlayer(d.player));
+        void loadPlayerBaseCode(d.player.id);
       }
       setPlayerLibMsg("已复制到我的播放器");
     } catch (e) {
@@ -1060,7 +1084,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       if (exportOpts.player === id) patchExportOptions({ player: "classic" });
       await loadPlayers("classic", false);
       const fallback = allPlayers().find((p) => p.id === "classic") || playerLib.presets[0];
-      if (fallback) { setPlayerLibSel(fallback.id); setPlayerLibNew(false); setPlayerDraft(draftFromPlayer(fallback)); }
+      if (fallback) { setPlayerLibSel(fallback.id); setPlayerLibNew(false); setPlayerDraft(draftFromPlayer(fallback)); void loadPlayerBaseCode(fallback.id); }
       setPlayerLibMsg("已删除播放器");
     } catch (e) {
       setPlayerLibMsg("删除失败：" + ((e as Error)?.message || e));
@@ -1851,6 +1875,10 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     if (publishDialogOpen && !playerLibOpen) void loadPlayers();
     else if (playerLibOpen && !playerLibLoaded) void loadPlayers(undefined, false);
   }, [publishDialogOpen, playerLibOpen]);
+  useEffect(() => {
+    if (playerLibOpen && playerLibSel && !playerLibNew) void loadPlayerBaseCode(playerLibSel);
+    else if (playerLibNew) setPlayerBaseCode(null);
+  }, [playerLibOpen, playerLibSel, playerLibNew]);
 
   // ---------- workspace / deck library ----------
   async function loadWorkspaces() {
@@ -3343,6 +3371,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
                       {!playerLibNew && selected ? <span className="ppt-muted">{selected.id}</span> : null}
                     </div>
                     {isPreset ? <div className="ppt-optssub">这是预置播放器，不能直接修改。点击「复制到我的播放器」创建一个可编辑副本。</div> : null}
+                    <div className="ppt-optssub">基础 CSS/JS 由引擎、主题、主色与配置自动生成（随保存生效）；自定义 CSS/JS 会追加在基础代码之后，留空也能正常播放。</div>
                     <label className="ppt-newfield"><span>名称</span><input value={playerDraft.name} disabled={isPreset || playerLibBusy} onChange={(e: any) => patchDraft({ name: (e.target as HTMLInputElement).value })} /></label>
                     <label className="ppt-newfield"><span>描述</span><input value={playerDraft.description} disabled={isPreset || playerLibBusy} onChange={(e: any) => patchDraft({ description: (e.target as HTMLInputElement).value })} /></label>
                     <div className="ppt-plibrow2">
@@ -3375,8 +3404,26 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
                         <label key={k}><input type="checkbox" checked={playerDraft.config[k] === undefined ? (k === 'hudAutoHide' || k === 'showTimer' || k === 'voice') : !!playerDraft.config[k]} disabled={isPreset || playerLibBusy} onChange={(e: any) => patchDraft({ config: { ...playerDraft.config, [k]: (e.target as HTMLInputElement).checked } })} /> {label}</label>
                       ))}
                     </div>
-                    <label className="ppt-newfield"><span>自定义 CSS（追加到播放器样式之后）</span><textarea className="ppt-plibta" spellCheck={false} value={playerDraft.css} disabled={isPreset || playerLibBusy} onChange={(e: any) => patchDraft({ css: (e.target as HTMLTextAreaElement).value })} placeholder="例如：:root { --ppt-accent: #ff6b6b; }" /></label>
-                    <label className="ppt-newfield"><span>自定义 JS（在播放器初始化之后执行）</span><textarea className="ppt-plibta" spellCheck={false} value={playerDraft.js} disabled={isPreset || playerLibBusy} onChange={(e: any) => patchDraft({ js: (e.target as HTMLTextAreaElement).value })} placeholder="例如：console.log(document.title);" /></label>
+                    {isPreset ? (
+                      <>
+                        <div className="ppt-plibcodehead"><span>基础 CSS（引擎自动生成 · 只读）</span><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerBaseCode?.css || "", "CSS")}>复制 CSS</button></div>
+                        <textarea className="ppt-plibta" readOnly value={playerBaseCode ? playerBaseCode.css : "加载中…"} />
+                        <div className="ppt-plibcodehead"><span>基础 JS（引擎自动生成 · 只读）</span><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerBaseCode?.js || "", "JS")}>复制 JS</button></div>
+                        <textarea className="ppt-plibta" readOnly value={playerBaseCode ? playerBaseCode.js : "加载中…"} />
+                      </>
+                    ) : (
+                      <>
+                        <label className="ppt-newfield"><span>自定义 CSS（追加覆盖，可留空）</span><textarea className="ppt-plibta" spellCheck={false} value={playerDraft.css} disabled={playerLibBusy} onChange={(e: any) => patchDraft({ css: (e.target as HTMLTextAreaElement).value })} placeholder="例如：:root { --ppt-accent: #ff6b6b; }" /></label>
+                        <label className="ppt-newfield"><span>自定义 JS（追加执行，可留空）</span><textarea className="ppt-plibta" spellCheck={false} value={playerDraft.js} disabled={playerLibBusy} onChange={(e: any) => patchDraft({ js: (e.target as HTMLTextAreaElement).value })} placeholder="例如：console.log(document.title);" /></label>
+                        <details className="ppt-plibdetails">
+                          <summary>查看基础 CSS / JS（引擎自动生成 · 只读）</summary>
+                          <div className="ppt-plibcodehead"><span>基础 CSS</span><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerBaseCode?.css || "", "基础 CSS")}>复制 CSS</button></div>
+                          <textarea className="ppt-plibta" readOnly value={playerBaseCode ? playerBaseCode.css : "加载中…"} />
+                          <div className="ppt-plibcodehead"><span>基础 JS</span><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerBaseCode?.js || "", "基础 JS")}>复制 JS</button></div>
+                          <textarea className="ppt-plibta" readOnly value={playerBaseCode ? playerBaseCode.js : "加载中…"} />
+                        </details>
+                      </>
+                    )}
                     {playerLibMsg ? <div className="ppt-plibmsg">{playerLibMsg}</div> : null}
                     <div className="ppt-plibactions">
                       {isPreset ? (
