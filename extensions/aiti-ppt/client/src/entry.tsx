@@ -93,6 +93,9 @@ export default function register(ctx: Record<string, any>) {
     meta: {
       label: "PPT",
       title: "aiti-ppt: PPT deck",
+      // Specific viewer wins over aiti-editor's generic text takeover: FileViewer picks
+      // the first matching item and meta.order sorts ahead of manifest listing order.
+      order: -10,
       match: (fp: string, opts: any) => (!opts || opts.kind !== "folder") && /\.ppt\.html$/i.test(String(fp || "")),
     },
   }]);
