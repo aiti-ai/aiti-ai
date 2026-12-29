@@ -151,6 +151,16 @@ export function getWorkspace(id: string): WorkspaceInfo | null {
   return w ? workspaceInfo(w) : null;
 }
 
+/** Find an already-registered workspace by its directory path (managed or external); null when unknown. */
+export function findWorkspaceByPath(inputPath: string): WorkspaceInfo | null {
+  ensureLoaded();
+  let path: string;
+  try { path = normalizePath(inputPath); } catch { return null; }
+  if (path === realpathSync(managedPath)) return managedWorkspace();
+  const w = external.find((x) => x.path === path);
+  return w ? workspaceInfo(w) : null;
+}
+
 function externalUnpinned(): StoredWorkspace[] {
   return external.filter((w) => !w.pinned);
 }

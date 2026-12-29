@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl, t, extSvc, renderSlot, getHostCtx } from "./host-shim";
 import { present, closePanel } from "@aiti-ai/ext-shared/ext-float-dock";
 import { uiConfirm, uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
-import { vsSnapshot, vsSet, VS_KEY, loadViewportPrefs, saveViewportPrefs, saveViewportPresets, type VsFace } from "./panel-store";
+import { vsSnapshot, vsSet, VS_KEY, loadViewportPrefs, saveViewportPrefs, saveViewportPresets, takePendingOpenProject, subscribePendingOpenProject, type VsFace } from "./panel-store";
 import { ScenePanel } from "./scene-panel";
 import { ExportPanel } from "./export-panel";
 import { RunsPanel, type RunRow } from "./runs-panel";
@@ -390,6 +390,29 @@ export function DemoStudioPanel(props?: { face?: VsFace; active?: boolean }): an
     setWorkspaces(ws);
     setCurrentWorkspaceId(String(d?.currentWorkspaceId || ""));
     setWorkspaceNotice(String(d?.notice || ""));
+    // Pending "open this project" request (scene.json editor stub / external openers):
+    // the project key may belong to a workspace that /open-file just registered, so it
+    // is applied against this fresh list instead of racing a second fetch.
+    let pendingRow: ProjectRow | null = null;
+    const pendingOpen = takePendingOpenProject();
+    if (pendingOpen) {
+      pendingRow = rows.find((p) => p.id === pendingOpen) || null;
+      if (!pendingRow) setSceneMsg({ kind: "error", text: `${translateUiText("工程未找到")}: ${pendingOpen}` });
+      else if (sceneDirty.current && pendingOpen !== projectIdRef.current) {
+        const ok = await uiConfirm({ message: translateUiText("当前 scene.json 有未保存修改，切换工程会丢失。继续？"), danger: true });
+        if (!ok) pendingRow = null;
+      }
+    }
+    if (pendingRow && pendingOpen) {
+      if (pendingRow.workspaceId) setActiveWorkspace(pendingRow.workspaceId);
+      projectIdRef.current = pendingOpen;
+      setProjectId(pendingOpen);
+      setPreview(null);
+      setMenuFor(null);
+      await loadScene(pendingOpen);
+      await refreshStatus(pendingOpen);
+      return;
+    }
     const preferredWs = d?.currentWorkspaceId && ws.some((w) => w.id === d.currentWorkspaceId)
       ? d.currentWorkspaceId
       : ws[0]?.id || "managed";
@@ -512,6 +535,14 @@ export function DemoStudioPanel(props?: { face?: VsFace; active?: boolean }): an
     await loadScene(id);
     await refreshStatus(id);
   };
+
+  // A queued project-open request (scene.json editor stub / external openers) refreshes
+  // the project list, which consumes the pending key once the fetch returns.
+  useEffect(() => {
+    if (!active) return;
+    const off = subscribePendingOpenProject(() => { void refreshProjects(); });
+    return off;
+  }, [active]);
 
   // event bus (zero polling)
   const subRef = useRef<{ off?: () => void }>({});

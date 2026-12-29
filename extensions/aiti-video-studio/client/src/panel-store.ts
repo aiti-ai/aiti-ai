@@ -107,3 +107,31 @@ export function saveViewportPrefs(viewport: string, w: number, h: number): void 
 export function saveViewportPresets(presets: string[]): void {
   try { localStorage.setItem(LS_VP_PRESETS, JSON.stringify(presets.slice(0, 8))); } catch { /* noop */ }
 }
+
+// ── pending "open project" request (scene.json stub / external openers) ──
+// The panel chunk mounts lazily; an open request that carries a project key must
+// survive until the panel is active and its project list has been refreshed.
+let pendingOpenProject = "";
+const pendingOpenListeners = new Set<() => void>();
+
+/** Queue a project key to open; notifies a mounted panel immediately when present. */
+export function setPendingOpenProject(id: string): void {
+  pendingOpenProject = String(id || "").trim();
+  if (!pendingOpenProject) return;
+  for (const fn of [...pendingOpenListeners]) {
+    try { fn(); } catch { /* noop */ }
+  }
+}
+
+/** Consume the queued open request (returns "" when none is pending). */
+export function takePendingOpenProject(): string {
+  const v = pendingOpenProject;
+  pendingOpenProject = "";
+  return v;
+}
+
+/** Subscribe to newly queued open requests (returns the unsubscribe fn). */
+export function subscribePendingOpenProject(fn: () => void): () => void {
+  pendingOpenListeners.add(fn);
+  return () => { pendingOpenListeners.delete(fn); };
+}

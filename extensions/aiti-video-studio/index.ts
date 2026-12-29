@@ -41,16 +41,16 @@
  * Events: job frames on topic "aiti-video-studio:jobs" via aiti-event-bus publish-local.
  * Data:   scene/runs → stateDir (irreplaceable); tts cache → cacheDir (rm-able).
  */
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { Readable } from "node:stream";
-import { join, dirname } from "node:path";
+import { basename, join, dirname } from "node:path";
 import {
   createProjectAt, createProjectFromTemplateAt, readSceneFile, writeSceneFile, listRuns, resolveRunDir,
   renameProjectAt, duplicateProjectAt, deleteProjectAt, deleteRunAt, cleanupRunsAt, cleanupTempAt, isValidProjectId,
 } from "./server/store.ts";
 import {
-  initWorkspaces, listWorkspaces, addWorkspace, updateWorkspace, removeWorkspace, ensureCurrentWorkspace,
-  listAllProjects, listProjectsInWorkspace, requireProject, getWorkspace, type ProjectInfo,
+  initWorkspaces, listWorkspaces, addWorkspace, updateWorkspace, removeWorkspace, ensureCurrentWorkspace, findWorkspaceByPath,
+  listAllProjects, listProjectsInWorkspace, requireProject, getWorkspace, MAX_UNPINNED, type ProjectInfo,
 } from "./server/workspaces.ts";
 import { TEMPLATES } from "./server/templates.ts";
 import { validateScene, defaultScene, type DemoScene } from "./server/scene.ts";
@@ -455,6 +455,53 @@ async function handleApi(
         const r = removeWorkspace(String(body.id || ""));
         return json({ ok: true, ...r, workspaces: workspaceListPayload() });
       } catch (e) { return json({ ok: false, error: String((e as Error).message || e) }, 400); }
+    }
+    if (route === "open-file" && req.method === "POST") {
+      // Resolve an arbitrary scene.json path (file-panel editor stub): the project is its
+      // directory and the workspace is that directory's parent (one-level project scan).
+      // Adds the workspace when missing, so the panel can open the project by its key.
+      const body = await readBody(req);
+      const raw = String(body.filePath || "").trim();
+      if (!raw) return json({ ok: false, error: "filePath required" }, 400);
+      let file: string;
+      let fst;
+      try { file = realpathSync(raw); fst = statSync(file); } catch { return json({ ok: false, error: `file not found: ${raw}` }, 400); }
+      if (!fst.isFile()) return json({ ok: false, error: "not a file" }, 400);
+      if (basename(file) !== "scene.json") return json({ ok: false, error: "not a scene.json file" }, 400);
+      let valid = true;
+      let errors: string[] = [];
+      try {
+        const v = validateScene(JSON.parse(readFileSync(file, "utf8")));
+        valid = v.ok;
+        errors = v.errors || [];
+      } catch (e) {
+        valid = false;
+        errors = [String((e as Error)?.message || e)];
+      }
+      const projectDir = dirname(file);
+      const workspaceDir = dirname(projectDir);
+      const dirId = basename(projectDir);
+      let ws = findWorkspaceByPath(workspaceDir);
+      let added = false;
+      if (!ws) {
+        try {
+          // Explicit file-open must not be blocked by the unpinned-workspace quota:
+          // add unpinned while there is room, otherwise pin the new workspace (pin bypasses the limit).
+          const unpinned = listWorkspaces().filter((w) => !w.system && !w.pinned).length;
+          ws = addWorkspace(workspaceDir, basename(workspaceDir), unpinned >= MAX_UNPINNED, false);
+          added = true;
+        } catch (e) {
+          return json({ ok: false, error: String((e as Error).message || e), code: "WORKSPACE_LIMIT" }, 400);
+        }
+      }
+      const id = ws.id === "managed" ? dirId : `${ws.id}/${dirId}`;
+      try { requireProject(id); } catch (e) {
+        return json({ ok: false, error: String((e as Error).message || e) }, 400);
+      }
+      return json({
+        ok: true, id, projectId: dirId, workspaceId: ws.id, workspaceName: ws.name, workspacePath: ws.path,
+        dirId, scenePath: file, added, valid, errors, workspaces: workspaceListPayload(),
+      });
     }
     if (route === "desktop/windows" && req.method === "GET") {
       try {

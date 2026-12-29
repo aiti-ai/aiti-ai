@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   initWorkspaces, listWorkspaces, listAllProjects, addWorkspace, updateWorkspace,
-  removeWorkspace, ensureCurrentWorkspace, resolveProject, requireProject, parseProjectKey,
+  removeWorkspace, ensureCurrentWorkspace, resolveProject, requireProject, parseProjectKey, findWorkspaceByPath,
   MAX_UNPINNED,
 } from "../server/workspaces.ts";
 
@@ -55,6 +55,18 @@ test("unpinned workspace limit is 3; pinning bypasses it", () => {
   assert.throws(() => updateWorkspace(ids[0], { pinned: false }), /at most 3 unpinned/);
   assert.equal(removeWorkspace(ids[0]).removed, true);
   assert.throws(() => removeWorkspace("managed"), /cannot be removed/);
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+test("findWorkspaceByPath matches registered paths only", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "vs-ws-"));
+  initWorkspaces({ configDir: join(tmp, "config"), stateDir: join(tmp, "state") });
+  const root = join(tmp, "root");
+  mkdirSync(root, { recursive: true });
+  assert.equal(findWorkspaceByPath(root), null);
+  const w = addWorkspace(root, "Root");
+  assert.equal(findWorkspaceByPath(root)?.id, w.id);
+  assert.equal(findWorkspaceByPath(join(tmp, "nope")), null);
   rmSync(tmp, { recursive: true, force: true });
 });
 

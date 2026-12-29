@@ -21,14 +21,19 @@ import { installGlobalInteraction } from "./global-interaction";
 import { installTranscribeWatch } from "./transcribe-watch";
 import { migrateLegacyStorage } from "./legacy-migration";
 import { VS_KEY, type VsFace } from "./panel-store";
-import { useGate, useGateSidebar, DockBody, present, declareDockZones, type DockZone } from "@aiti-ai/ext-shared/ext-float-dock";
+import { useGate, useGateSidebar, DockBody, declareDockZones, type DockZone } from "@aiti-ai/ext-shared/ext-float-dock";
+import { requestOpen } from "./open-api";
+import { registerSceneEditorProvider } from "./scene-editor-stub";
 
 const OPEN_EVENT = "aiti-video-studio:open";
 /** Full dockable position set (float ⇱ menu + TabBar ⇱ menu data). */
 const ZONES: DockZone[] = ["sidebar-explorer", "right-panel"];
 
-function requestOpen() {
-  try { present(VS_KEY, "open"); } catch { /* noop */ }
+/** Open event: optional detail.project / detail.projectId targets a project key. */
+function onOpenEvent(ev?: Event): void {
+  const d = (ev as CustomEvent | undefined)?.detail as { project?: unknown; projectId?: unknown } | undefined;
+  const target = typeof d?.project === "string" ? d.project : typeof d?.projectId === "string" ? d.projectId : undefined;
+  requestOpen(target);
 }
 
 type StudioPanelComponent = (props: { face?: VsFace; active?: boolean }) => any;
@@ -95,7 +100,7 @@ export default function register(ctx: Record<string, any>) {
 
   // All open entries funnel into the present state machine (module-level listener:
   // fires regardless of which face is mounted; present is idempotent).
-  try { window.addEventListener(OPEN_EVENT, requestOpen); } catch { /* noop */ }
+  try { window.addEventListener(OPEN_EVENT, onOpenEvent); } catch { /* noop */ }
 
   ctx.registerItems?.("toolbar", [{
     id: "aiti-video-studio-open",
@@ -113,8 +118,12 @@ export default function register(ctx: Record<string, any>) {
   ctx.registerItems?.("rightFileDock", [{ id: "aiti-video-studio-panel", render: RightDockFace, meta: { title: "i18n:vs.app.label" } }]);
   ctx.registerItems?.("sidebarExplorerDock", [{ id: "aiti-video-studio-panel", render: SidebarDockFace, meta: { title: "i18n:vs.app.label" } }]);
 
-  // services channel (dual-track with the event above; old hosts no-op)
-  try { ctx.registerExtService?.("aiti-video-studio.open", () => requestOpen()); } catch { /* optional */ }
+  // services channel (dual-track with the event above; old hosts no-op).
+  // Optional argument: a project key to open once the panel chunk mounts.
+  try { ctx.registerExtService?.("aiti-video-studio.open", (projectId?: unknown) => requestOpen(typeof projectId === "string" ? projectId : undefined)); } catch { /* optional */ }
+
+  // scene.json editor-tab provider (aiti-editor): summary + open in Video Studio / open JSON.
+  try { registerSceneEditorProvider(); } catch (e) { console.warn("[aiti-video-studio] scene editor provider registration failed:", e); }
 
   try { console.log("[aiti-video-studio] panel mounted (toolbar 🎬 → float / dock: right tab + sidebar block)"); } catch { /* noop */ }
 }
