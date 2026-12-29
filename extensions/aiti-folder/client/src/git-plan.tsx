@@ -46,7 +46,7 @@ export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () 
   return (
     <div onClick={(e) => { if (e.target === e.currentTarget && !bodyBusy && !sw.switching) p.onClose(); }}
       style={{ position: "fixed", inset: 0, zIndex: 900, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-      <div style={{ width: 430, maxWidth: "94vw", maxHeight: "84vh", display: "flex", flexDirection: "column", borderRadius: 10, background: "var(--bg)", border: "1px solid var(--border)", boxShadow: "0 14px 36px color-mix(in srgb, var(--text) 16%, transparent)", fontSize: 12 }}>
+      <div role="dialog" aria-modal="true" aria-label={ct("git.planTitle")} data-modal-dialog="1" tabIndex={-1} style={{ width: 430, maxWidth: "94vw", maxHeight: "84vh", display: "flex", flexDirection: "column", borderRadius: 10, background: "var(--bg)", border: "1px solid var(--border)", boxShadow: "0 14px 36px color-mix(in srgb, var(--text) 16%, transparent)", fontSize: 12 }}>
         {/* Title row, then the repo chip on its own row: the plan title is too long to share one. */}
         <div style={{ borderBottom: "1px solid var(--border)" }}>
           <div style={{ display: "flex", alignItems: "center", padding: "10px 12px 6px", fontWeight: 600, gap: 6 }}>
@@ -396,7 +396,7 @@ function CommitPlanBody(p: { root: string; refreshGit: () => void; onBusyChange:
               background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--accent)",
               cursor: busy || !groups || groups.length === 0 ? "not-allowed" : "pointer", opacity: busy || !groups || groups.length === 0 ? 0.6 : 1,
             }}>{busy ? "…" : ct("git.planExecute")}</button>
-            <button type="button" onClick={p.onClose} style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 7, fontSize: 11, padding: "0 12px", cursor: "pointer" }}>{ct("files.cancel")}</button>
+            <button type="button" onClick={p.onClose} data-modal-esc-close="1" style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 7, fontSize: 11, padding: "0 12px", cursor: "pointer" }}>{ct("files.cancel")}</button>
           </div>
         </div>
     </>

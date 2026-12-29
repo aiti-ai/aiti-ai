@@ -690,6 +690,7 @@ export function CommitDialog(p: {
           Key suffix v2: an instance persisted under the old (autoh) key would carry its small
           height over the new default, so the bump lets the initial height apply once. */}
       <div data-ext-float="1" data-ext-float-full="1"
+        role="dialog" aria-modal="true" aria-label={ct("git.commitTitle")} data-modal-dialog="1" data-ext-float-keepmask="1" tabIndex={-1}
         data-ext-float-key="aiti-folder.commit.v2" data-ext-float-w={380} data-ext-float-h={560} data-ext-float-min-h={360}
         onClick={(e) => e.stopPropagation()}
         style={{ width: 380, height: 560, maxWidth: "92vw", maxHeight: "80vh", display: "flex", flexDirection: "column", borderRadius: 10, background: "var(--bg)", border: "1px solid var(--border)", boxShadow: "0 14px 36px color-mix(in srgb, var(--text) 16%, transparent)", fontSize: 12 }}>
@@ -1001,7 +1002,7 @@ function CommitDialogBody(p: {
               flex: 1, height: 27, borderRadius: 7, fontSize: 11.5, fontWeight: 600, cursor: busy || (!message.trim() && !amend) || checked.size === 0 || Boolean(ruleBlocked) ? "not-allowed" : "pointer",
               background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--accent)", opacity: busy || (!message.trim() && !amend) || checked.size === 0 || Boolean(ruleBlocked) ? 0.6 : 1,
             }}>{busy ? "…" : ct("git.commitBtn")}</button>
-            <button type="button" onClick={p.onClose} style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 7, fontSize: 11, padding: "0 12px", cursor: "pointer" }}>{ct("files.cancel")}</button>
+            <button type="button" onClick={p.onClose} data-modal-esc-close="1" style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 7, fontSize: 11, padding: "0 12px", cursor: "pointer" }}>{ct("files.cancel")}</button>
           </div>
         </div>
     </>

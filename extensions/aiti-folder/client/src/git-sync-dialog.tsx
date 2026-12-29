@@ -287,6 +287,14 @@ export function SyncDialog(p: {
         <div key={side + i} style={{ ...graphLineStyle, opacity: 0.7 }}>{row.raw}</div>
       ) : (
         <div key={side + i} className="gitops-row" onClick={row.sha ? () => setSha(row.sha.slice(0, 7)) : undefined}
+          role={row.sha ? "button" : undefined}
+          tabIndex={row.sha ? 0 : undefined}
+          aria-label={row.sha ? `${row.sha.slice(0, 7)} ${row.subject || ""}`.trim() : undefined}
+          onKeyDown={row.sha ? (e) => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            e.preventDefault();
+            setSha(row.sha.slice(0, 7));
+          } : undefined}
           title={row.sha ? t("commitView") : undefined}
           style={{ ...graphLineStyle, cursor: row.sha ? "pointer" : "default", alignItems: "center" }}>
           <GraphLaneArt graph={row.graph} lanes={row.lanes} prevLanes={row.prevLanes}
@@ -313,6 +321,7 @@ export function SyncDialog(p: {
       {/* data-ext-float: aiti-float owns drag / resize / persistence; full = small screens
           (≤640px) fill the viewport — same contract as the commit dialog. */}
       <div data-ext-float="1" data-ext-float-full="1"
+        role="dialog" aria-modal="true" aria-label={title} data-modal-dialog="1" data-ext-float-keepmask="1" tabIndex={-1}
         data-ext-float-key="aiti-folder.sync.v1" data-ext-float-w={440} data-ext-float-h={540} data-ext-float-min-h={320}
         onClick={(e) => e.stopPropagation()}
         style={{ position: "relative", width: 440, height: 540, maxWidth: "92vw", maxHeight: "82vh", display: "flex", flexDirection: "column",
@@ -327,7 +336,7 @@ export function SyncDialog(p: {
             </span>
           ) : null}
           <span style={{ flex: 1 }} />
-          <button type="button" onClick={p.onClose} aria-label={ct("i18n.close")} title={ct("i18n.close")}
+          <button type="button" onClick={p.onClose} aria-label={ct("i18n.close")} title={ct("i18n.close")} data-modal-esc-close="1"
             style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 12, padding: "2px 4px" }}>✕</button>
         </div>
 
@@ -378,7 +387,7 @@ export function SyncDialog(p: {
           ) : null}
           {handoffNote ? <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>⚠ {handoffNote}</div> : null}
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" as const, justifyContent: "flex-end" }}>
-            <button type="button" disabled={busy} onClick={p.onClose}
+            <button type="button" disabled={busy} onClick={p.onClose} data-modal-esc-close="1"
               style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 7, fontSize: 11, padding: "0 12px", height: 27, cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.6 : 1 }}>
               {ct("files.cancel")}
             </button>
