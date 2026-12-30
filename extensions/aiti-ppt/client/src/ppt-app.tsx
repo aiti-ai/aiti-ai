@@ -211,7 +211,10 @@ html.dark .ppt-pubbox { color-scheme: dark; }
   max-width: none; max-height: none; transform: rotate(-90deg); transform-origin: top left; overflow: hidden;
 }
 .ppt-present:focus { outline: none; }
-.ppt-present-top { height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--ppt-p-panel, #11141b); border-bottom: 1px solid var(--ppt-p-border, #232a36); flex-shrink: 0; }
+.ppt-present-top { position: absolute; top: 0; left: 0; right: 0; z-index: 7; height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: color-mix(in srgb, var(--ppt-p-panel, #11141b) 90%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-bottom: 1px solid var(--ppt-p-border, #232a36); scrollbar-width: none; -ms-overflow-style: none; }
+.ppt-present-top::-webkit-scrollbar { display: none; }
+/* Controls overlay the stage instead of shrinking it: full-screen slides stay centered
+   (no asymmetric top gap when chrome is hidden) and use the full viewport height. */
 .ppt-present-count { font-size: 12px; color: var(--ppt-p-muted, #9aa4b2); font-variant-numeric: tabular-nums; }
 .ppt-present-hint { font-size: 11.5px; color: var(--ppt-p-muted, #68717f); }
 .ppt-present-hint-touch { display: none; }
@@ -270,8 +273,9 @@ html.dark .ppt-pubbox { color-scheme: dark; }
 .ppt-voice-mini { font-size: 11px; color: #8b96a5; line-height: 1.45; }
 .ppt-voice-mini.warn { color: #fbbf24; }
 .ppt-voice-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ppt-progress { height: 3px; background: var(--ppt-p-border, #232a36); flex-shrink: 0; }
+.ppt-progress { position: absolute; top: 0; left: 0; right: 0; z-index: 8; height: 3px; background: var(--ppt-p-border, #232a36); pointer-events: none; }
 .ppt-progress > div { height: 100%; background: var(--ppt-p-accent, #4f8cff); transition: width .25s ease; }
+.ppt-present-stage { margin-top: 0; }
 .ppt-airow { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--border, #e0e0e0); background: var(--bg-panel, #f5f5f5); flex-wrap: wrap; }
 .ppt-aiinput { flex: 1; min-width: 220px; padding: 6px 10px; border: 1px solid var(--border, #e0e0e0); border-radius: 7px; font-size: 12.5px; outline: none; background: var(--bg, #fff); color: var(--text, #1a1a1a); }
 .ppt-aiinput:focus { border-color: var(--accent, #245bce); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #245bce) 22%, transparent); }
@@ -1801,7 +1805,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   const suppressFsExitRef = useRef(false);
   const toggleAutoRef = useRef<() => void>(() => {});
   const applyPresentRef = useRef<() => void>(() => {});
-  const touchRef = useRef<{ x: number; y: number; t: number; moved: boolean } | null>(null);
+  const touchRef = useRef<{ x: number; y: number; t: number; moved: boolean; frame: boolean } | null>(null);
   const wheelLockRef = useRef(0);
   const slideCountRef = useRef(0);
   const playerBaseCodeRef = useRef<{ css: string; js: string } | null>(null);
@@ -2770,7 +2774,11 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     presentRootRef.current?.focus?.({ preventScroll: true });
     if (e.touches.length !== 1) { touchRef.current = null; return; }
     const t = e.touches[0];
-    touchRef.current = { x: t.clientX, y: t.clientY, t: Date.now(), moved: false };
+    const doc = presentFrameRef.current?.contentDocument || null;
+    // Touch events inside the iframe report coordinates in the iframe's own
+    // (already un-rotated) viewport; host-stage touches need the rotation map.
+    const frame = !!(doc && e.currentTarget === doc);
+    touchRef.current = { x: t.clientX, y: t.clientY, t: Date.now(), moved: false, frame };
   }, []);
 
   const presentTouchMove = useCallback((e: TouchEvent) => {
@@ -2778,7 +2786,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     if (!st) return;
     if (e.touches.length !== 1) { touchRef.current = null; return; }
     const t = e.touches[0];
-    const { dx, dy } = presentLocalDelta(presentRootRef.current, t.clientX - st.x, t.clientY - st.y);
+    const vx = t.clientX - st.x;
+    const vy = t.clientY - st.y;
+    const { dx, dy } = st.frame ? { dx: vx, dy: vy } : presentLocalDelta(presentRootRef.current, vx, vy);
     if (Math.abs(dx) > 10 || Math.abs(dy) > 10) st.moved = true;
     if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
       try { e.preventDefault(); } catch { /* passive listener */ }
@@ -2794,7 +2804,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     if (!st) return;
     const t = e.changedTouches && e.changedTouches[0];
     if (!t) return;
-    const { dx, dy } = presentLocalDelta(presentRootRef.current, t.clientX - st.x, t.clientY - st.y);
+    const vx = t.clientX - st.x;
+    const vy = t.clientY - st.y;
+    const { dx, dy } = st.frame ? { dx: vx, dy: vy } : presentLocalDelta(presentRootRef.current, vx, vy);
     if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.2) {
       try { e.preventDefault(); } catch { /* ignore */ }
       presentNavigateRef.current(presentIndexRef.current + (dx < 0 ? 1 : -1));
