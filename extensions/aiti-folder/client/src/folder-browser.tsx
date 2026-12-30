@@ -10,6 +10,7 @@ import { apiUrl, t, getFileTabs, closeFileTabs, extSvc, extEnsureMaterialized, e
 import { useDockCommands, useDockHeaderState, useDockHeaderMenuItems, writeBlockCollapsed, usePresent, closePanel } from "@aiti-ai/ext-shared/ext-float-dock";
 import type { DockMenuItem } from "@aiti-ai/ext-shared/ext-float-dock";
 import { lastSeg, normSlash, dirOf, relTo, relFromBase, joinPath, buildGitByPath, buildChangedDirs, fetchEntries, peekEntries, fetchList, peekList, recentProjects, displayCwd, buildSearchTree, invalidateEntries, invalidateEntriesUnder, groupContentMatches, type SearchTreeNode } from "./lib";
+import { backspaceTypeAhead, nextRowIndex, nextSearchSelection, stepTypeAhead, typeAheadAlive, type RowNavKey, type TypeAheadState } from "./tree-keyboard";
 import { watchDir } from "./folder-watch";
 import { stepSearchHistory, type HistoryWalk } from "@aiti-ai/ext-shared/search-history";
 import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
@@ -1472,6 +1473,42 @@ function MoreRow(p: { indent: number; remaining: number; showMore: () => void; m
   );
 }
 
+/** Metadata read from a rendered tree row (keyboard navigation works on the visible DOM order). */
+type FolderRowMeta = { el: HTMLElement; path: string; name: string; isDir: boolean; open: boolean };
+function folderRowMetaOf(el: HTMLElement): FolderRowMeta {
+  const path = el.getAttribute("data-file-node") || "";
+  const name = el.getAttribute("data-file-name") || lastSeg(path) || path;
+  return {
+    el,
+    path,
+    name,
+    isDir: el.getAttribute("data-file-dir") === "1",
+    open: el.getAttribute("data-file-open") === "1",
+  };
+}
+function isRenderedElement(el: HTMLElement): boolean {
+  try { return el.getClientRects().length > 0; } catch { return true; }
+}
+function visibleFolderRows(rootEl: HTMLElement | null): FolderRowMeta[] {
+  if (!rootEl) return [];
+  return Array.from(rootEl.querySelectorAll<HTMLElement>("[data-file-node]"))
+    .filter(isRenderedElement)
+    .map(folderRowMetaOf);
+}
+function findFolderRow(rootEl: HTMLElement | null, path: string): HTMLElement | null {
+  if (!rootEl || !path) return null;
+  const rows = rootEl.querySelectorAll<HTMLElement>("[data-file-node]");
+  for (let i = 0; i < rows.length; i += 1) {
+    if (rows[i].getAttribute("data-file-node") === path) return rows[i];
+  }
+  return null;
+}
+function searchResultRowsOf(rootEl: HTMLElement | null): HTMLElement[] {
+  if (!rootEl) return [];
+  return Array.from(rootEl.querySelectorAll<HTMLElement>("[data-search-row], [data-file-node]"))
+    .filter(isRenderedElement);
+}
+
 function TreeNode(o: any) {
   const node=o.node, depth=o.depth, cwd=o.cwd, expanded=o.expanded, onToggle=o.onToggle, onOpenFile=o.onOpenFile, onOpenFolder=o.onOpenFolder, onAtMention=o.onAtMention, onTrash=o.onTrash, onChanged=o.onChanged, gitByPath=o.gitByPath, changedDirs=o.changedDirs, hlPath=o.highlightPath, tt=o.t, root=o.root;
   const isGitRepo: boolean = o.isGitRepo === true; // parent scan says this dir carries its own .git
@@ -1632,8 +1669,8 @@ function TreeNode(o: any) {
   const nameTitle = rowMeta ? `${baseTitle}\n${rowMeta.tip}` : baseTitle;
   const touchOnly = isTouchOnlyPointer();
   return (
-    <div key="row">
-      <div key="row-inner" className="aiti-folder-row" data-file-node={node.fullPath} onClick={node.isDir?handleClick:handleRowClick} onMouseEnter={()=>setHovered(true)} onMouseLeave={()=>setHovered(false)}
+    <div key="row" role="none">
+      <div key="row-inner" className="aiti-folder-row" data-file-node={node.fullPath} data-file-name={node.name} data-file-dir={node.isDir?"1":"0"} data-file-open={node.isDir&&open?"1":"0"} role="treeitem" aria-selected={node.fullPath===hlPath?"true":undefined} onClick={node.isDir?handleClick:handleRowClick} onMouseEnter={()=>setHovered(true)} onMouseLeave={()=>setHovered(false)}
         onPointerDown={beginLongPress} onPointerMove={moveLongPress} onPointerUp={cancelLongPress} onPointerCancel={cancelLongPress}
         onContextMenu={(e:any)=>{
           e.preventDefault(); e.stopPropagation();
@@ -1700,7 +1737,7 @@ function TreeNode(o: any) {
           t={tt} cwd={cwd} />
       ) : null}
       {(node.isDir && open) ? (
-        <div key="tree">
+        <div key="tree" role="group">
           {childWindow.shown.map((ch:any)=> <TreeNode key={ch.fullPath} node={ch} depth={depth+1} cwd={cwd} expanded={expanded} refreshSeq={downSeq} onToggle={onToggle} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} onChanged={onChanged} onLiveChange={o.onLiveChange} gitByPath={gitByPath} changedDirs={changedDirs} highlightPath={hlPath} t={tt} root={root} showIgnored={showIgnored} selMode={selMode} selSelected={selSelected} onSelectRow={onSelectRow}
             isGitRepo={isNestedRepo(childRepos, ch.fullPath)}
             gitScope={isNestedRepo(childRepos, ch.fullPath) ? ch.fullPath : myScope}
@@ -1738,7 +1775,9 @@ function ensureRowMetaCss(): void {
       + ".aiti-folder-meta-size{min-width:44px;text-align:right}"
       + ".aiti-folder-meta-date{min-width:54px;text-align:right}"
       + "@container (max-width:300px){.aiti-folder-meta-size{display:none}}"
-      + "@container (max-width:240px){.aiti-folder-meta{display:none}}";
+      + "@container (max-width:240px){.aiti-folder-meta{display:none}}"
+      + "[data-folder-tree]:focus-visible{outline:2px solid var(--accent,#2563eb);outline-offset:-2px;border-radius:4px}"
+      + "[data-folder-tree]:focus:not(:focus-visible){outline:none}";
     document.head.appendChild(el);
   } catch { /* no DOM (test stub) */ }
 }
@@ -1832,7 +1871,21 @@ export function FolderBrowser(props: any) {
       danger: true,
     }).then((ok) => { if (ok) o.run(); });
   }, []);
-  const [highlightPath, setHighlightPath] = useState<string | null>(null);
+  const [activePath, setActivePath] = useState<string | null>(null);
+  const activePathRef = useRef<string | null>(null);
+  activePathRef.current = activePath;
+  const treeRef = useRef<HTMLDivElement | null>(null);
+  const typeAheadRef = useRef<TypeAheadState | null>(null);
+  const moreObserverRef = useRef<MutationObserver | null>(null);
+  useEffect(() => () => {
+    try { moreObserverRef.current?.disconnect(); } catch { /* noop */ }
+    moreObserverRef.current = null;
+  }, []);
+  // Row rename modal (F2) state.
+  const [rowRenameTarget, setRowRenameTarget] = useState<{ path: string; name: string; isDir: boolean } | null>(null);
+  const [rowRenameValue, setRowRenameValue] = useState("");
+  const [rowRenameBusy, setRowRenameBusy] = useState(false);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const dirUploadInputRef = useRef<HTMLInputElement | null>(null);
   const plusRef = useRef<HTMLDivElement | null>(null);
@@ -1935,6 +1988,10 @@ export function FolderBrowser(props: any) {
   const [searchError, setSearchError] = useState(false);
   const [searchExpanded, setSearchExpanded] = useState<Set<string>>(new Set());
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchResultsRef = useRef<HTMLDivElement | null>(null);
+  const [searchSel, setSearchSel] = useState(-1);
+  const searchSelRef = useRef(-1);
+  const [searchActivePath, setSearchActivePath] = useState<string | null>(null);
   const hasSearchQuery = searchQuery.trim().length > 0;
   // ── 正文模式（P2 文档全文检索，复用 aiti-doc-center services.docs，经本扩展 server 代理）──
   const [searchMode, setSearchMode] = useState<"files" | "fulltext" | "content">("files");
@@ -1957,6 +2014,18 @@ export function FolderBrowser(props: any) {
   } = useSearchHistory({ apiUrl, storageKey: SEARCH_HISTORY_KEY, category: SEARCH_HISTORY_CATEGORY, active: searchOpen, root });
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyWalkRef = useRef<HistoryWalk | null>(null);
+  // A query/mode/root/panel change always starts the result selection over.
+  useEffect(() => {
+    searchSelRef.current = -1;
+    setSearchSel(-1);
+    setSearchActivePath(null);
+  }, [searchQuery, searchMode, root, searchOpen]);
+  // Switching roots drops the previous root's selection and any pending type-ahead buffer.
+  useEffect(() => {
+    setActivePath(null);
+    activePathRef.current = null;
+    typeAheadRef.current = null;
+  }, [root]);
   const pickHistory = useCallback((query: string) => {
     historyWalkRef.current = null;
     setSearchQuery(query);
@@ -2099,6 +2168,21 @@ export function FolderBrowser(props: any) {
   }, [root, searchOpen, searchMode, searchQuery]);
   // Group content results (keep rg relevance order; 3 preview lines per file)
   const contentGroups = useMemo(() => groupContentMatches(contentMatches, 3), [contentMatches]);
+  // Flattened render indexes: group headers and their preview rows share one sequence
+  // (matches the DOM order the search-result keyboard selection walks).
+  const contentRowIndex = useMemo(() => {
+    let seq = 0;
+    return contentGroups.map((g: any) => {
+      const headerIndex = seq;
+      seq += 1;
+      const previews = (g.previews || []).map((m: any) => {
+        const index = seq;
+        seq += 1;
+        return { m, index };
+      });
+      return { g, headerIndex, previews };
+    });
+  }, [contentGroups]);
   // Content-search hit: open the file at its line — the host viewer centres and marks the
   // range, and the editor takeover reveals it. The injected onOpenFile callback carries
   // no options, so go through the ctx API (same capability, plus lines); fall back to it
@@ -2175,7 +2259,8 @@ export function FolderBrowser(props: any) {
       cur = p;
     }
     setExpanded(prev => new Set([...prev, ...chain]));
-    setHighlightPath(target);
+    setActivePath(target);
+    activePathRef.current = target;
     const started = Date.now();
     const poll = ()=>{
       const el = [...document.querySelectorAll("[data-file-node]")].find(n => n.getAttribute("data-file-node") === target);
@@ -2444,6 +2529,36 @@ export function FolderBrowser(props: any) {
   // The refresh button must also re-probe the git refs: the ahead/behind chip only updates on
   // engine events, so external git activity would otherwise leave it stale behind a refresh.
   const doRefresh = useCallback(()=>{ setRefreshKey(k=>k+1); setGitBump(k=>k+1); refreshGitRefs(); setRefreshDone(true); setTimeout(()=>setRefreshDone(false), 1500); }, [refreshGitRefs]);
+  function restoreTreeFocus(): void {
+    requestAnimationFrame(() => { try { treeRef.current?.focus({ preventScroll: true }); } catch { /* noop */ } });
+  }
+  function closeRowRename(): void {
+    setRowRenameTarget(null);
+    setRowRenameValue("");
+    restoreTreeFocus();
+  }
+  // Row rename (F2): same endpoint as the row menus, in a small modal owned by the browser.
+  const doRenameRow = useCallback(async ()=>{
+    const target = rowRenameTarget;
+    const n = rowRenameValue.trim();
+    if (!target || !n || rowRenameBusy) return;
+    if (n === target.name) { closeRowRename(); return; }
+    setRowRenameBusy(true);
+    try {
+      const r = await fetch(apiUrl("/api/extensions/aiti-folder/rename"), { method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({ path: target.path, newName: n }) });
+      const d = await r.json().catch(()=>({}));
+      if (!r.ok || !d.ok) { setUploadMsg({ err: d.error || t("files.renameFailed") }); return; }
+      setTimedMsg({ ok: (t("files.renameSuccess") as string) || "✓" });
+      const parent = dirOf(target.path);
+      if (parent) invalidateEntries(parent);
+      const nextPath = joinPath(parent, n) || n;
+      setActivePath(nextPath);
+      activePathRef.current = nextPath;
+      closeRowRename();
+      doRefresh();
+    } catch (e:any) { setUploadMsg({ err: e && e.message ? e.message : String(e) }); }
+    finally { setRowRenameBusy(false); }
+  }, [rowRenameTarget, rowRenameValue, rowRenameBusy, doRefresh]);
   // 变更文件行「加入 .gitignore」（untracked 新文件）：引擎 ignore-add → 通知位反馈 → 刷新变更
   // （必须定义在 doRefresh 之后：useCallback deps 数组立即求值，const 前置引用会 TDZ 崩溃）
   const handleGitIgnore = useCallback(async (rel: string) => {
@@ -2594,6 +2709,395 @@ export function FolderBrowser(props: any) {
     setExpanded(loadExpandedSnapshot(p) ?? new Set());
     if (instanceKey) recordDockRoot(root0, p);
   };
+  // ── Explorer-style keyboard navigation (tree) ───────────────────────────────
+  // The tree container keeps focus; the active row is tracked in activePath and
+  // highlighted through the same highlightPath prop the reveal flow uses.
+  useEffect(() => {
+    const path = activePath;
+    if (!path) return;
+    const el = findFolderRow(treeRef.current, path);
+    if (!el) return;
+    try { el.scrollIntoView({ block: "nearest" }); } catch { /* noop */ }
+  }, [activePath, expanded, roots, refreshKey, showIgnored]);
+
+  // "Show more" pagination: when the keyboard would cross a MoreRow between the
+  // active row and the next/target row in DOM order, click that MoreRow once and wait
+  // for the new rows (event-driven MutationObserver, no polling) before continuing.
+  function moreButtonBetween(container: HTMLElement | null, afterEl: HTMLElement | null, beforeEl: HTMLElement | null): HTMLButtonElement | null {
+    if (!container) return null;
+    const moreEls = Array.from(container.querySelectorAll<HTMLElement>("[data-folder-more]"));
+    for (let i = 0; i < moreEls.length; i += 1) {
+      const more = moreEls[i];
+      if (!isRenderedElement(more)) continue;
+      if (afterEl && !(afterEl.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      if (beforeEl && !(more.compareDocumentPosition(beforeEl) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      const btn = more.querySelector<HTMLButtonElement>("button");
+      if (btn) return btn;
+    }
+    return null;
+  }
+  function waitForMoreRows(
+    container: HTMLElement | null,
+    btn: HTMLButtonElement | null,
+    currentCount: number,
+    countRows: () => number,
+    onReady: () => void,
+  ): boolean {
+    if (!container || !btn) return false;
+    try { moreObserverRef.current?.disconnect(); } catch { /* noop */ }
+    let observer: MutationObserver | null = null;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      try { observer?.disconnect(); } catch { /* noop */ }
+      if (moreObserverRef.current === observer) moreObserverRef.current = null;
+    };
+    observer = new MutationObserver(() => {
+      if (finished) return;
+      if (countRows() <= currentCount) return;
+      finish();
+      onReady();
+    });
+    moreObserverRef.current = observer;
+    observer.observe(container, { childList: true, subtree: true });
+    try { btn.click(); } catch { finish(); return false; }
+    return true;
+  }
+
+  function selectRowIndex(rows: FolderRowMeta[], index: number): boolean {
+    if (index < 0 || index >= rows.length) return false;
+    const row = rows[index];
+    activePathRef.current = row.path;
+    setActivePath(row.path);
+    try { row.el.scrollIntoView({ block: "nearest" }); } catch { /* noop */ }
+    return true;
+  }
+
+  function focusFolderSearch(): void {
+    if (!searchOpen) { setSearchOpen(true); return; }
+    const el = searchInputRef.current;
+    if (el) { el.focus(); try { el.select(); } catch { /* noop */ } }
+  }
+
+  function insertPathAtMention(path: string): boolean {
+    if (!onAtMention || !path) return false;
+    try { onAtMention(relTo(path, cwd || root), false); return true; } catch { return false; }
+  }
+
+  function openRowRename(row: FolderRowMeta): void {
+    setRowRenameTarget({ path: row.path, name: row.name, isDir: row.isDir });
+    setRowRenameValue(row.name);
+  }
+
+  function handleTreeClickCapture(e: any): void {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (target.closest("button,input,select,textarea,a,[contenteditable='true'],[data-fileops],[data-dirops]")) return;
+    const rowEl = target.closest("[data-file-node]") as HTMLElement | null;
+    if (!rowEl) return;
+    const path = rowEl.getAttribute("data-file-node");
+    if (!path) return;
+    activePathRef.current = path;
+    setActivePath(path);
+    typeAheadRef.current = null;
+    try { treeRef.current?.focus({ preventScroll: true }); } catch { /* noop */ }
+  }
+
+  function handleTreeKeyDown(e: any): void {
+    if (e.defaultPrevented) return;
+    if (e.isComposing || e.nativeEvent?.isComposing || e.keyCode === 229) return;
+    const target = e.target as HTMLElement | null;
+    if (target && target !== e.currentTarget && target.closest?.("input,textarea,select,button,a,[contenteditable='true']")) return;
+    const key = String(e.key || "");
+    const ctrl = !!(e.ctrlKey || e.metaKey);
+    const alt = !!e.altKey;
+    const now = Date.now();
+    const rows = visibleFolderRows(treeRef.current);
+    const activeIndex = activePathRef.current ? rows.findIndex((r) => r.path === activePathRef.current) : -1;
+    const activeRow = activeIndex >= 0 ? rows[activeIndex] : null;
+    const clearTypeAhead = () => { typeAheadRef.current = null; };
+    const consume = () => { e.preventDefault(); e.stopPropagation(); };
+
+    if (ctrl && !alt) {
+      const lower = key.toLowerCase();
+      const wantsAt = lower === "2" || lower === "@" || e.code === "Digit2";
+      const wantsI = !e.shiftKey && (lower === "i" || e.code === "KeyI");
+      if (wantsAt || wantsI) {
+        if (activeRow && insertPathAtMention(activeRow.path)) { clearTypeAhead(); consume(); }
+        return;
+      }
+      if (!e.shiftKey && (lower === "f" || lower === "e" || e.code === "KeyF" || e.code === "KeyE")) {
+        clearTypeAhead(); consume(); focusFolderSearch();
+        return;
+      }
+      return;
+    }
+    if (alt) {
+      if (key === "ArrowUp") {
+        if (parent && parent !== root) { clearTypeAhead(); consume(); switchRoot(parent); }
+      }
+      return;
+    }
+    if (key === "F3") { clearTypeAhead(); consume(); focusFolderSearch(); return; }
+    if (key === "F2") { if (activeRow) { clearTypeAhead(); consume(); openRowRename(activeRow); } return; }
+    if (key === "Delete") {
+      if (activeRow) { clearTypeAhead(); consume(); setPendingTrash({ path: activeRow.path, name: activeRow.name, isDir: activeRow.isDir }); }
+      return;
+    }
+    if (key === "F5") { clearTypeAhead(); consume(); doRefresh(); return; }
+
+    if (key === "ArrowDown" || key === "ArrowUp" || key === "PageUp" || key === "PageDown" || key === "Home" || key === "End") {
+      if (rows.length === 0) { clearTypeAhead(); consume(); return; }
+      let rowHeight = 24;
+      try { rowHeight = rows[0]?.el.getBoundingClientRect().height || 24; } catch { /* noop */ }
+      let page = 10;
+      try {
+        const height = treeRef.current?.clientHeight || 0;
+        if (height > 0 && rowHeight > 0) page = Math.max(1, Math.floor(height / rowHeight));
+      } catch { /* noop */ }
+      const navKey = key as RowNavKey;
+      const next = nextRowIndex(activeIndex, rows.length, navKey, page);
+      clearTypeAhead();
+      if ((navKey === "ArrowDown" || navKey === "PageDown") && activeRow) {
+        const container = treeRef.current;
+        const desired = activeIndex + (navKey === "PageDown" ? page : 1);
+        const targetRow = rows[Math.min(desired, rows.length - 1)];
+        const beforeEl = targetRow && targetRow.el !== activeRow.el ? targetRow.el : null;
+        const moreBtn = moreButtonBetween(container, activeRow.el, beforeEl);
+        if (moreBtn) {
+          const started = waitForMoreRows(
+            container,
+            moreBtn,
+            rows.length,
+            () => visibleFolderRows(container).length,
+            () => {
+              const fresh = visibleFolderRows(container);
+              if (fresh.length <= rows.length) return;
+              const target = Math.min(desired, fresh.length - 1);
+              selectRowIndex(fresh, target > activeIndex ? target : activeIndex + 1);
+            },
+          );
+          if (started) { consume(); return; }
+        }
+      }
+      if (next >= 0) selectRowIndex(rows, next);
+      consume();
+      return;
+    }
+    if (key === "ArrowRight") {
+      clearTypeAhead();
+      if (!activeRow) { consume(); return; }
+      consume();
+      if (!activeRow.isDir) return;
+      if (!activeRow.open) { toggle(activeRow.path, true); return; }
+      const nextRow = rows[activeIndex + 1];
+      if (nextRow) {
+        const prefix = (normSlash(activeRow.path) || "").replace(/\/+$/, "") + "/";
+        if ((normSlash(nextRow.path) || "").startsWith(prefix)) selectRowIndex(rows, activeIndex + 1);
+      }
+      return;
+    }
+    if (key === "ArrowLeft") {
+      clearTypeAhead();
+      if (!activeRow) { consume(); return; }
+      consume();
+      if (activeRow.isDir && activeRow.open) { toggle(activeRow.path, false); return; }
+      const parentPath = dirOf(activeRow.path);
+      if (parentPath) {
+        const parentIndex = rows.findIndex((r) => r.path === parentPath);
+        if (parentIndex >= 0) selectRowIndex(rows, parentIndex);
+      }
+      return;
+    }
+    if (key === "Enter") {
+      clearTypeAhead();
+      if (!activeRow) { consume(); return; }
+      consume();
+      if (activeRow.isDir) toggle(activeRow.path, !activeRow.open);
+      else onOpenFile(activeRow.path);
+      return;
+    }
+    if (key === "Backspace") {
+      if (!typeAheadAlive(typeAheadRef.current, now)) { typeAheadRef.current = null; consume(); return; }
+      const step = backspaceTypeAhead(typeAheadRef.current, rows, activeIndex, now);
+      typeAheadRef.current = step.state;
+      if (step.index >= 0 && step.index !== activeIndex) selectRowIndex(rows, step.index);
+      consume();
+      return;
+    }
+    if (key === "Escape") {
+      if (typeAheadAlive(typeAheadRef.current, now)) {
+        typeAheadRef.current = null;
+        consume();
+      }
+      return;
+    }
+    if (key.length === 1) {
+      const alive = typeAheadAlive(typeAheadRef.current, now);
+      if (key === " " && !alive) return;
+      const step = stepTypeAhead(alive ? typeAheadRef.current : null, key, rows, activeIndex, now);
+      typeAheadRef.current = step.state;
+      if (step.index >= 0 && step.index !== activeIndex) selectRowIndex(rows, step.index);
+      consume();
+    }
+  }
+
+  // ── Search box result selection (Search Everywhere semantics) ───────────────
+  function searchResultRows(): HTMLElement[] {
+    return searchResultRowsOf(searchResultsRef.current);
+  }
+  function applySearchSelection(index: number): void {
+    const rows = searchResultRows();
+    if (index < 0 || index >= rows.length) {
+      searchSelRef.current = -1;
+      setSearchSel(-1);
+      setSearchActivePath(null);
+      return;
+    }
+    const row = rows[index];
+    searchSelRef.current = index;
+    setSearchSel(index);
+    setSearchActivePath(row.getAttribute("data-file-node") || null);
+    try { row.scrollIntoView({ block: "nearest" }); } catch { /* noop */ }
+  }
+  function searchRowPath(row: HTMLElement | null): string {
+    if (!row) return "";
+    return row.getAttribute("data-file-node") || row.getAttribute("data-search-path") || "";
+  }
+  function openSearchSelection(index: number): boolean {
+    const rows = searchResultRows();
+    const row = rows[index];
+    if (!row) return false;
+    if (row.hasAttribute("data-file-node")) {
+      const path = row.getAttribute("data-file-node") || "";
+      if (!path) return false;
+      if (row.getAttribute("data-file-dir") === "1") {
+        const isOpen = row.getAttribute("data-file-open") === "1";
+        setSearchExpanded((prev) => {
+          const next = new Set(prev);
+          if (isOpen) next.delete(path); else next.add(path);
+          return next;
+        });
+        return true;
+      }
+      rememberQuery(searchQuery);
+      onOpenFile(path);
+      return true;
+    }
+    const kind = row.getAttribute("data-search-kind") || "";
+    const path = row.getAttribute("data-search-path") || "";
+    if (!path) return false;
+    if (kind === "doc") { rememberQuery(searchQuery); onOpenFile(path); return true; }
+    if (kind === "content-group") { locateInTree(path); return true; }
+    if (kind === "content-hit") {
+      const line = Number(row.getAttribute("data-search-line") || "1");
+      openContentHit(path, Number.isFinite(line) && line >= 1 ? line : 1);
+      return true;
+    }
+    return false;
+  }
+  function handleSearchResultClick(e: any): void {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (target.closest("button,input,select,textarea,a,[data-fileops],[data-dirops]")) return;
+    const row = target.closest("[data-search-row], [data-file-node]") as HTMLElement | null;
+    if (!row) return;
+    const rows = searchResultRows();
+    const idx = rows.indexOf(row);
+    if (idx < 0) return;
+    searchSelRef.current = idx;
+    setSearchSel(idx);
+    setSearchActivePath(row.getAttribute("data-file-node") || null);
+  }
+  function handleSearchInputKeyDown(e: any): void {
+    if (e.isComposing || e.nativeEvent?.isComposing || e.keyCode === 229) return;
+    const key = String(e.key || "");
+    const ctrl = !!(e.ctrlKey || e.metaKey);
+    if (ctrl && !e.altKey) {
+      const lower = key.toLowerCase();
+      const wantsAt = lower === "2" || lower === "@" || e.code === "Digit2";
+      const wantsI = !e.shiftKey && (lower === "i" || e.code === "KeyI");
+      if (wantsAt || wantsI) {
+        const rows = searchResultRows();
+        const cur = searchSelRef.current;
+        const row = cur >= 0 && cur < rows.length ? rows[cur] : null;
+        const path = searchRowPath(row);
+        if (path && insertPathAtMention(path)) { e.preventDefault(); e.stopPropagation(); }
+      }
+      return;
+    }
+    const historyKey = key === "ArrowUp" || key === "ArrowDown";
+    const hasQuery = searchQuery.trim().length > 0;
+    const rows = hasQuery ? searchResultRows() : [];
+    const rowCount = rows.length;
+    if (historyKey && (e.altKey || historyOpen || !hasQuery || (!searchLoading && rowCount === 0))) {
+      const step = stepSearchHistory(searchHistory, searchQuery, historyWalkRef.current, key === "ArrowUp" ? "up" : "down");
+      if (!step) return;
+      e.preventDefault();
+      historyWalkRef.current = step.walk.index < 0 ? null : step.walk;
+      searchSelRef.current = -1;
+      setSearchSel(-1);
+      setSearchActivePath(null);
+      setSearchQuery(step.value);
+      // Keep the caret after the recalled text, as a shell-style history walk does.
+      requestAnimationFrame(() => { const el = searchInputRef.current; if (el) { el.selectionStart = el.selectionEnd = el.value.length; } });
+      return;
+    }
+    const navKey = key === "ArrowUp" || key === "ArrowDown" || key === "PageUp" || key === "PageDown" || key === "Home" || key === "End";
+    if (navKey && rowCount > 0 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      let page = 8;
+      try {
+        const cur = searchSelRef.current;
+        const rowEl = cur >= 0 && cur < rows.length ? rows[cur] : rows[0];
+        const rowHeight = rowEl?.getBoundingClientRect().height || 28;
+        const boxHeight = searchResultsRef.current?.clientHeight || 0;
+        if (boxHeight > 0 && rowHeight > 0) page = Math.max(1, Math.floor(boxHeight / rowHeight));
+      } catch { /* noop */ }
+      const curSel = searchSelRef.current;
+      if ((key === "ArrowDown" || key === "PageDown") && curSel >= 0 && rows[curSel]) {
+        const container = searchResultsRef.current;
+        const activeEl = rows[curSel];
+        const desired = curSel + (key === "PageDown" ? page : 1);
+        const targetEl = rows[Math.min(desired, rowCount - 1)] || null;
+        const beforeEl = targetEl && targetEl !== activeEl ? targetEl : null;
+        const moreBtn = moreButtonBetween(container, activeEl, beforeEl);
+        if (moreBtn) {
+          const started = waitForMoreRows(
+            container,
+            moreBtn,
+            rowCount,
+            () => searchResultRows().length,
+            () => {
+              const fresh = searchResultRows();
+              if (fresh.length <= rowCount) return;
+              const target = Math.min(desired, fresh.length - 1);
+              applySearchSelection(target > curSel ? target : curSel + 1);
+            },
+          );
+          if (started) return;
+        }
+      }
+      applySearchSelection(nextSearchSelection(curSel, rowCount, key as RowNavKey, page));
+      return;
+    }
+    if (key === "Enter") {
+      e.preventDefault();
+      historyWalkRef.current = null;
+      const cur = searchSelRef.current;
+      if (hasQuery && cur >= 0 && cur < rows.length) {
+        if (openSearchSelection(cur)) return;
+      }
+      rememberQuery(searchQuery);
+      return;
+    }
+    if (key === "Escape") {
+      e.preventDefault();
+      if (historyOpen) setHistoryOpen(false); else toggleSearch();
+    }
+  }
+
   useDockCommands(dockItemKey, dockItemKey ? {
     search: () => { try { writeBlockCollapsed(dockItemKey, false); } catch { /* ignore */ } toggleSearch(); },
     terminal: () => { void openTerminal(root).then((err) => { if (err) setUploadMsg({ err }); }); },
@@ -2790,6 +3294,22 @@ export function FolderBrowser(props: any) {
           </div>
         </div>
       ) : null}
+      {rowRenameTarget ? (
+        <div onClick={(e)=>{ if(e.target===e.currentTarget && !rowRenameBusy) closeRowRename(); }} style={{ position:"fixed", inset:0, zIndex:420, background:"rgba(0,0,0,0.35)", display:"flex", alignItems:"center", justifyContent:"center" }}>
+          <div role="dialog" aria-modal="true" data-modal-dialog="1" tabIndex={-1} style={{ width:"min(420px,92vw)", background:"var(--bg-panel)", border:"1px solid var(--border)", borderRadius:8, boxShadow:"0 8px 32px rgba(0,0,0,0.3)", padding:12, display:"flex", flexDirection:"column", gap:8 }}>
+            <div style={{ fontSize:12, fontWeight:600, color:"var(--text)" }}>{t("files.rename")}</div>
+            <input ref={renameInputRef} autoFocus value={rowRenameValue} onChange={e=>setRowRenameValue(e.target.value)}
+              onFocus={(e:any)=>{ const el=e.currentTarget; const v=el.value; let end=v.length; if(rowRenameTarget && !rowRenameTarget.isDir){ const dot=v.lastIndexOf("."); if(dot>0) end=dot; } try { el.setSelectionRange(0, end); } catch { /* noop */ } }}
+              onKeyDown={(e:any)=>{ if(e.key==="Enter"){ e.preventDefault(); void doRenameRow(); } if(e.key==="Escape"){ e.preventDefault(); e.stopPropagation(); closeRowRename(); } }}
+              placeholder={(t("files.renamePlaceholder") as string)||""}
+              style={{ width:"100%", boxSizing:"border-box", fontSize:12, fontFamily:"var(--font-mono,ui-monospace,monospace)", padding:"5px 8px", border:"1px solid var(--border)", borderRadius:5, outline:"none", background:"var(--bg)", color:"var(--text)" }} />
+            <div style={{ display:"flex", gap:6, justifyContent:"flex-end" }}>
+              <button type="button" onClick={closeRowRename} style={{ ...createBtnStyle, background:"transparent", border:"1px solid var(--border)", color:"var(--text)" }}>{t("files.cancel")}</button>
+              <button type="button" onClick={()=>void doRenameRow()} disabled={!rowRenameValue.trim()||rowRenameBusy} style={{ ...createBtnStyle, background:"var(--accent)", color:"#fff", border:"none", opacity:!rowRenameValue.trim()||rowRenameBusy?0.5:1 }}>{rowRenameBusy?"…":t("files.confirm")}</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       <div style={{ flex:1, overflowY:"auto", overflowX:"hidden", padding:"2px 0" }}>
         {/* 搜索条 + 结果树（对齐 pi-web 原版：搜索打开时显示在树区顶部；有查询时替换普通树） */}
         {searchOpen ? (
@@ -2800,26 +3320,13 @@ export function FolderBrowser(props: any) {
                 <circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" />
               </svg>
               <input ref={searchInputRef} value={searchQuery}
-                onChange={e=>{ historyWalkRef.current = null; setHistoryOpen(false); setSearchQuery(e.target.value); }}
-                onKeyDown={e=>{
-                  if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-                    const step = stepSearchHistory(searchHistory, searchQuery, historyWalkRef.current, e.key === "ArrowUp" ? "up" : "down");
-                    if (!step) return;
-                    e.preventDefault();
-                    historyWalkRef.current = step.walk.index < 0 ? null : step.walk;
-                    setSearchQuery(step.value);
-                    // Keep the caret after the recalled text, as a shell-style history walk does.
-                    requestAnimationFrame(() => { const el = searchInputRef.current; if (el) { el.selectionStart = el.selectionEnd = el.value.length; } });
-                    return;
-                  }
-                  if (e.key === "Enter") { e.preventDefault(); rememberQuery(searchQuery); historyWalkRef.current = null; return; }
-                  if (e.key === "Escape") { e.preventDefault(); if (historyOpen) setHistoryOpen(false); else toggleSearch(); }
-                }}
+                onChange={e=>{ historyWalkRef.current = null; setHistoryOpen(false); searchSelRef.current = -1; setSearchSel(-1); setSearchActivePath(null); setSearchQuery(e.target.value); }}
+                onKeyDown={handleSearchInputKeyDown}
                 onBlur={()=>setHistoryOpen(false)}
                 placeholder={t("sidebar.searchFilesPlaceholder")} aria-label={t("sidebar.searchFiles")} aria-haspopup="listbox" aria-expanded={historyOpen}
                 style={{ width:"100%", boxSizing:"border-box", padding:`6px ${searchQuery ? 42 : 24}px 6px 24px`, border:"1px solid var(--border)", borderRadius:5, outline:"none", background:"var(--bg)", color:"var(--text)", fontFamily:"var(--font-mono)", fontSize:11 }} />
               {searchQuery ? (
-                <button type="button" onClick={()=>{ historyWalkRef.current = null; setSearchQuery(""); }} title={t("sidebar.clearSearch")} aria-label={t("sidebar.clearSearch")}
+                <button type="button" onClick={()=>{ historyWalkRef.current = null; searchSelRef.current = -1; setSearchSel(-1); setSearchActivePath(null); setSearchQuery(""); }} title={t("sidebar.clearSearch")} aria-label={t("sidebar.clearSearch")}
                   style={{ position:"absolute", right:22, top:"50%", transform:"translateY(-50%)", display:"flex", alignItems:"center", justifyContent:"center", width:18, height:18, padding:0, border:"none", borderRadius:4, background:"none", color:"var(--text-dim)", cursor:"pointer" }}>
                   <svg width={10} height={10} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
                 </button>
@@ -2875,13 +3382,14 @@ export function FolderBrowser(props: any) {
                 {searchLoading ? <div role="status" style={{ padding:"6px 2px", fontSize:10, color:"var(--text-dim)" }}>{searchMode==="fulltext" ? t("sidebar.searchingDocs") : searchMode==="content" ? t("sidebar.searchingContent") : t("sidebar.searchingFiles")}</div> : null}
                 {!searchLoading && searchError ? <div role="alert" style={{ padding:"6px 2px", fontSize:10, color:"var(--danger, #f87171)" }}>{t("i18n.networkError")}</div> : null}
                 {!searchLoading && !searchError && (searchMode==="files" ? searchPaths.length===0 : searchMode==="content" ? contentGroups.length===0 : visibleDocs.length===0) ? <div style={{ padding:"6px 2px", fontSize:10, color:"var(--text-dim)" }}>{searchMode==="fulltext" ? t("sidebar.noMatchingDocs") : searchMode==="content" ? t("sidebar.noMatchingContent") : t("sidebar.noMatchingFiles")}</div> : null}
+                <div ref={searchResultsRef} onClickCapture={handleSearchResultClick}>
                 {!searchLoading && !searchError && searchMode==="files" && searchPaths.length>0 ? (
                   <div>
                     {searchRoots.map((node:any)=> (
                       <TreeNode key={searchQuery+":"+node.fullPath} node={node} depth={0} cwd={cwd||root} expanded={searchExpanded}
                         onToggle={(fp:string,o:boolean)=>setSearchExpanded(prev=>{ const n=new Set(prev); if(o) n.add(fp); else n.delete(fp); return n; })}
                         onOpenFile={(p: string) => { rememberQuery(searchQuery); onOpenFile(p); }} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={setPendingTrash} onChanged={doRefresh} onLiveChange={scheduleGit}
-                        gitByPath={gitByPath} changedDirs={changedDirs} t={t} root={root} selMode={selMode} selSelected={selectedPaths.has(node.fullPath)} onSelectRow={toggleSelectRow}
+                        gitByPath={gitByPath} changedDirs={changedDirs} highlightPath={searchActivePath} t={t} root={root} selMode={selMode} selSelected={selectedPaths.has(node.fullPath)} onSelectRow={toggleSelectRow}
                         isGitRepo={isNestedRepo(rootRepos, node.fullPath)}
                         gitScope={isNestedRepo(rootRepos, node.fullPath) ? node.fullPath : root}
                         onNestedStatus={handleNestedStatus} onGitChanged={scheduleGit} onRequestDiscard={requestDiscard} />
@@ -2890,10 +3398,10 @@ export function FolderBrowser(props: any) {
                 ) : null}
                 {!searchLoading && !searchError && searchMode==="fulltext" && visibleDocs.length>0 ? (
                   <div style={{ display:"flex", flexDirection:"column", gap:1 }}>
-                    {visibleDocs.map((d:any) => (
-                      <div key={d.path} onClick={()=>{ rememberQuery(searchQuery); onOpenFile(d.path); }} title={d.path}
-                        style={{ display:"flex", flexDirection:"column", gap:1, padding:"3px 10px", cursor:"pointer", borderRadius:4, userSelect:"none" }}
-                        onMouseEnter={e=>(e.currentTarget.style.background="var(--bg-hover)")} onMouseLeave={e=>(e.currentTarget.style.background="transparent")}>
+                    {visibleDocs.map((d:any, di:number) => (
+                      <div key={d.path} role="treeitem" aria-selected={searchSel===di?"true":undefined} data-search-row={di} data-search-kind="doc" data-search-path={d.path} onClick={()=>{ rememberQuery(searchQuery); onOpenFile(d.path); }} title={d.path}
+                        style={{ display:"flex", flexDirection:"column", gap:1, padding:"3px 10px", cursor:"pointer", borderRadius:4, userSelect:"none", background: searchSel===di ? "var(--bg-selected, rgba(79,142,247,0.18))" : undefined }}
+                        onMouseEnter={e=>{ if (searchSel !== di) e.currentTarget.style.background="var(--bg-hover)"; }} onMouseLeave={e=>{ if (searchSel !== di) e.currentTarget.style.background="transparent"; }}>
                         <div style={{ display:"flex", alignItems:"baseline", gap:6 }}>
                           <span style={{ fontSize:12, color:"var(--text)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", flex:1 }}>{middleEllipsisName(d.title || lastSeg(d.path), 24)}</span>
                           {d.mtimeMs ? <span style={{ fontSize:9, color:"var(--text-dim)", flexShrink:0 }}>{new Date(d.mtimeMs).toLocaleDateString()}</span> : null}
@@ -2906,24 +3414,24 @@ export function FolderBrowser(props: any) {
                 ) : null}
                 {!searchLoading && !searchError && searchMode==="content" && contentGroups.length>0 ? (
                   <div style={{ display:"flex", flexDirection:"column", gap:1 }}>
-                    {contentGroups.map((g:any) => {
+                    {contentRowIndex.map(({ g, headerIndex, previews }: any) => {
                       const rel = relTo(g.path, root) || g.path;
                       return (
                         <div key={g.path} style={{ padding:"2px 4px" }}>
                           {/* File group header: click = locate in tree (close search + expand ancestors + highlight/scroll); opens the file via title row */}
-                          <div className="gitops-row" onClick={()=>locateInTree(g.path)}
+                          <div className="gitops-row" role="treeitem" aria-selected={searchSel===headerIndex?"true":undefined} data-search-row={headerIndex} data-search-kind="content-group" data-search-path={g.path} onClick={()=>locateInTree(g.path)}
                             title={t("sidebar.locateInTree") + " · " + g.path}
-                            style={{ display:"flex", alignItems:"center", gap:6, padding:"3px 6px", borderRadius:4, cursor:"pointer", userSelect:"none" }}
-                            onMouseEnter={e=>(e.currentTarget.style.background="var(--bg-hover)")} onMouseLeave={e=>(e.currentTarget.style.background="transparent")}>
+                            style={{ display:"flex", alignItems:"center", gap:6, padding:"3px 6px", borderRadius:4, cursor:"pointer", userSelect:"none", background: searchSel===headerIndex ? "var(--bg-selected, rgba(79,142,247,0.18))" : undefined }}
+                            onMouseEnter={e=>{ if (searchSel !== headerIndex) e.currentTarget.style.background="var(--bg-hover)"; }} onMouseLeave={e=>{ if (searchSel !== headerIndex) e.currentTarget.style.background="transparent"; }}>
                             <span style={{ fontSize:11.5, color:"var(--text)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", flex:1, fontFamily:"var(--font-mono)" }}>{rel}</span>
                             <span style={{ fontSize:9.5, color:"var(--text-dim)", flexShrink:0 }}>{g.count}</span>
                             <span title={t("sidebar.locateInTree")} style={{ fontSize:9.5, color:"var(--text-dim)", flexShrink:0, border:"1px solid var(--border)", borderRadius:4, padding:"0 4px" }}>⌖</span>
                           </div>
-                          {g.previews.map((m:any, mi:number) => (
-                            <div key={mi} className="gitops-row" onClick={()=>openContentHit(m.path, m.line)}
+                          {previews.map(({ m, index }: any) => (
+                            <div key={index} className="gitops-row" role="treeitem" aria-selected={searchSel===index?"true":undefined} data-search-row={index} data-search-kind="content-hit" data-search-path={m.path} data-search-line={m.line} onClick={()=>openContentHit(m.path, m.line)}
                               title={t("sidebar.openHitFile") + " · L" + m.line}
-                              style={{ display:"flex", alignItems:"baseline", gap:6, padding:"1.5px 6px 1.5px 16px", cursor:"pointer", borderRadius:4, minHeight:16 }}
-                              onMouseEnter={e=>(e.currentTarget.style.background="var(--bg-hover)")} onMouseLeave={e=>(e.currentTarget.style.background="transparent")}>
+                              style={{ display:"flex", alignItems:"baseline", gap:6, padding:"1.5px 6px 1.5px 16px", cursor:"pointer", borderRadius:4, minHeight:16, background: searchSel===index ? "var(--bg-selected, rgba(79,142,247,0.18))" : undefined }}
+                              onMouseEnter={e=>{ if (searchSel !== index) e.currentTarget.style.background="var(--bg-hover)"; }} onMouseLeave={e=>{ if (searchSel !== index) e.currentTarget.style.background="transparent"; }}>
                               <span style={{ fontSize:9.5, color:"var(--text-dim)", fontFamily:"var(--font-mono)", flexShrink:0, minWidth:26, textAlign:"right" }}>{m.line}</span>
                               <span style={{ fontSize:10.5, color:"var(--text-muted)", fontFamily:"var(--font-mono)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", flex:1, minWidth:0 }}>
                                 <HighlightedLine text={m.text} query={searchQuery} />
@@ -2938,6 +3446,7 @@ export function FolderBrowser(props: any) {
                     ) : null}
                   </div>
                 ) : null}
+                </div>
               </div>
             ) : null}
           </div>
@@ -2955,15 +3464,20 @@ export function FolderBrowser(props: any) {
           style={{ flexShrink:0, height:2, background:"var(--accent, #4f8ef7)", opacity: refreshing ? 1 : 0, transition:"opacity .15s", animation: refreshing ? "aiti-folder-refresh-pulse 1.1s ease-in-out infinite" : "none" }} />
         {error ? <div role="status" title={error} style={{ padding:"3px 10px", fontSize:10, color:"var(--danger, #f87171)", borderBottom:"1px solid var(--border)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", flexShrink:0 }}>{error}</div> : null}
         {/* 树（有搜索查询时隐藏，腾位给结果树；对齐 pi-web (!fileSearchOpen || !hasSearchQuery)） */}
-        {!hasSearchQuery ? (loading && roots.length===0 ? <div style={{padding:"12px",fontSize:12,color:"var(--text-dim)"}}>{t("files.loading")}</div>
-        : roots.length===0 ? <div style={{padding:"12px",fontSize:12,color:"var(--text-dim)"}}>{t("files.noFiles")}</div>
-        : <>
-          {rootWindow.shown.map((node:any)=> <TreeNode key={node.fullPath} node={node} depth={0} cwd={cwd||root} expanded={expanded} refreshKey={refreshKey} onToggle={toggle} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={setPendingTrash} onChanged={doRefresh} onLiveChange={scheduleGit} gitByPath={gitByPath} changedDirs={changedDirs} highlightPath={highlightPath} t={t} root={root} showIgnored={showIgnored} selMode={selMode} selSelected={selectedPaths.has(node.fullPath)} onSelectRow={toggleSelectRow}
-          isGitRepo={isNestedRepo(rootRepos, node.fullPath)}
-          gitScope={isNestedRepo(rootRepos, node.fullPath) ? node.fullPath : root}
-          onNestedStatus={handleNestedStatus} onGitChanged={scheduleGit} onRequestDiscard={requestDiscard} />)}
-          {rootWindow.remaining > 0 ? <MoreRow indent={8} remaining={rootWindow.remaining} showMore={rootWindow.showMore} moreRef={rootWindow.moreRef} t={t} /> : null}
-        </>) : null}
+        {!hasSearchQuery ? (
+          <div ref={treeRef} tabIndex={0} role="tree" aria-label={t("files.treeAria")} data-folder-tree="1"
+            onClickCapture={handleTreeClickCapture} onKeyDown={handleTreeKeyDown}>
+            {loading && roots.length===0 ? <div style={{padding:"12px",fontSize:12,color:"var(--text-dim)"}}>{t("files.loading")}</div>
+            : roots.length===0 ? <div style={{padding:"12px",fontSize:12,color:"var(--text-dim)"}}>{t("files.noFiles")}</div>
+            : <>
+              {rootWindow.shown.map((node:any)=> <TreeNode key={node.fullPath} node={node} depth={0} cwd={cwd||root} expanded={expanded} refreshKey={refreshKey} onToggle={toggle} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={setPendingTrash} onChanged={doRefresh} onLiveChange={scheduleGit} gitByPath={gitByPath} changedDirs={changedDirs} highlightPath={activePath} t={t} root={root} showIgnored={showIgnored} selMode={selMode} selSelected={selectedPaths.has(node.fullPath)} onSelectRow={toggleSelectRow}
+              isGitRepo={isNestedRepo(rootRepos, node.fullPath)}
+              gitScope={isNestedRepo(rootRepos, node.fullPath) ? node.fullPath : root}
+              onNestedStatus={handleNestedStatus} onGitChanged={scheduleGit} onRequestDiscard={requestDiscard} />)}
+              {rootWindow.remaining > 0 ? <MoreRow indent={8} remaining={rootWindow.remaining} showMore={rootWindow.showMore} moreRef={rootWindow.moreRef} t={t} /> : null}
+            </>}
+          </div>
+        ) : null}
       </div>
       {/* 删除确认弹窗（移入系统回收站，可恢复） */}
       {/* Multi-select batch bar (borrow plan §2.6): sticky bottom bar with selected count + actions; rows toggled via checkboxes */}
