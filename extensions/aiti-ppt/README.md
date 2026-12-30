@@ -50,6 +50,9 @@ This extension is part of the **aiti** ecosystem — a personal AI development w
 - Lazy multi-page loading: a streaming index splits `*.ppt.html` into byte-range
   slide chunks (image CSS vars resolved per chunk); preview/presentation fetch
   only the current page window and the raw source editor loads on demand.
+- Editable split view: drag the divider between the HTML source and preview to
+  resize the panes, double-click it to reset to the default ratio, and collapse
+  or reopen the left source pane; the ratio and collapsed state persist locally.
 - Deck format: every `.ppt.html` keeps the byte-0 `<!-- aiti-ppt-deck:1 -->`
   marker and a versioned AI authoring note (`<!-- aiti-ppt-deck-ai:1 ... -->`)
   right after `<!DOCTYPE html>` pointing to the full spec at

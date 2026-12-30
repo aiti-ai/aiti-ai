@@ -160,11 +160,20 @@ html.dark .ppt-pubbox { color-scheme: dark; }
 .ppt-chip b { color: var(--text, #1a1a1a); font-weight: 600; }
 .ppt-chip button { border: none; background: none; cursor: pointer; color: inherit; padding: 0 0 0 2px; }
 .ppt-main { flex: 1; min-height: 0; display: flex; gap: 0; }
-.ppt-left { flex: 1 1 46%; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border, #e0e0e0); }
-.ppt-right { flex: 1 1 54%; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg-panel, #f5f5f5); }
+.ppt-left { flex: 0 0 var(--ppt-split-left, 46%); min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: none; }
+.ppt-right { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg-panel, #f5f5f5); }
+.ppt-splitter { flex: 0 0 7px; width: 7px; cursor: col-resize; position: relative; touch-action: none; user-select: none; background: transparent; }
+.ppt-splitter::before { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: var(--border, #e0e0e0); transition: background .12s ease, width .12s ease, left .12s ease; }
+.ppt-splitter:hover::before, .ppt-splitter.on::before, .ppt-splitter:focus-visible::before { left: 2px; width: 3px; background: var(--accent, #245bce); }
+.ppt-splitter:focus-visible { outline: none; }
+.ppt-main.split-dragging { user-select: none; }
+.ppt-main.split-dragging iframe { pointer-events: none; }
+@media (min-width: 861px) and (min-height: 561px) {
+  .ppt-main.left-hidden .ppt-left, .ppt-main.left-hidden .ppt-splitter { display: none; }
+}
 .ppt-ta { flex: 1; min-height: 0; width: 100%; box-sizing: border-box; resize: none; padding: 12px 14px; border: none; outline: none;
   background: var(--bg, #fff); color: var(--text, #1a1a1a); font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-.ppt-pvhead { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--border, #e0e0e0); flex-shrink: 0; }
+.ppt-pvhead { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--border, #e0e0e0); flex-shrink: 0; flex-wrap: wrap; }
 .ppt-pvhead .ppt-btn { padding: 2px 9px; }
 .ppt-pvhead .ppt-sel { padding: 2px 6px; font-size: 11.5px; max-width: 136px; }
 .ppt-pvhead .ppt-count { font-size: 11.5px; color: var(--text-muted, #666); }
@@ -390,7 +399,7 @@ html.dark .ppt-pubbox { color-scheme: dark; }
 .ppt-fixopt { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
 .ppt-fixactions { display: flex; justify-content: flex-end; gap: 8px; }
 .ppt-narr-ta { flex: 1 1 100%; width: 100%; box-sizing: border-box; min-height: 70px; resize: vertical; padding: 7px 9px; border: 1px solid var(--border, #e0e0e0); border-radius: 7px; font: 12px/1.6 inherit; color: var(--text, #1a1a1a); background: var(--bg, #fff); }
-@media (max-width: 860px) { .ppt-main { flex-direction: column; } .ppt-left { border-right: none; border-bottom: 1px solid var(--border, #e0e0e0); flex-basis: 45%; } }
+@media (max-width: 860px) { .ppt-main { flex-direction: column; } .ppt-left { border-right: none; border-bottom: 1px solid var(--border, #e0e0e0); flex-basis: 45%; } .ppt-splitter, .ppt-src-toggle { display: none !important; } }
 
 /* Small screens: one pane at a time via tabs (library / editor / preview / export) so
    flex children never squeeze or overlap each other in a phone-sized viewport. */
@@ -412,6 +421,7 @@ html.dark .ppt-pubbox { color-scheme: dark; }
   .ppt-work { flex: 1 1 auto; }
   .ppt-main { flex-direction: column; flex: 1 1 auto; min-height: 0; }
   .ppt-left, .ppt-right { flex: 1 1 auto; min-height: 0; }
+  .ppt-splitter, .ppt-src-toggle { display: none !important; }
   .ppt-left { border-right: none; border-bottom: none; }
   .ppt-panel.ppt-m-edit .ppt-right, .ppt-panel.ppt-m-preview .ppt-left { display: none; }
   .ppt-panel.ppt-m-edit .ppt-ta { padding: 10px 12px; font-size: 12.5px; }
@@ -684,6 +694,20 @@ type PlayerDraft = {
 };
 const PLAYER_THEME_DEFAULT_ACCENT: Record<string, string> = { classic: "#4f8cff", midnight: "#5b9cff", paper: "#315f4d", neon: "#38bdf8" };
 const PLAYER_THEME_LABEL: Record<string, string> = { default: "经典默认", midnight: "午夜影院", paper: "纸感编辑", neon: "霓虹赛博" };
+const SPLIT_LEFT_KEY = "aiti-ppt:split-left";
+const LEFT_COLLAPSED_KEY = "aiti-ppt:left-collapsed";
+const SPLIT_MIN_PCT = 20;
+const SPLIT_MAX_PCT = 80;
+function readSplitLeftPct(): number {
+  try {
+    const n = Number(localStorage.getItem(SPLIT_LEFT_KEY));
+    if (Number.isFinite(n) && n >= SPLIT_MIN_PCT && n <= SPLIT_MAX_PCT) return n;
+  } catch { /* storage unavailable */ }
+  return 46;
+}
+function readLeftCollapsed(): boolean {
+  try { return localStorage.getItem(LEFT_COLLAPSED_KEY) === "1"; } catch { return false; }
+}
 const PRESENT_PLAYER_THEMES: Record<string, { bg: string; fg: string; muted: string; panel: string; border: string; accent: string }> = {
   default: { bg: "#0b0d12", fg: "#e5e7eb", muted: "#9aa4b2", panel: "#11141b", border: "#232a36", accent: "#4f8cff" },
   midnight: { bg: "#070b14", fg: "#e8eef8", muted: "#94a3b8", panel: "rgba(10,15,26,.9)", border: "rgba(148,163,184,.24)", accent: "#5b9cff" },
@@ -1106,6 +1130,12 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const [libMsg, setLibMsg] = useState("");
   const [batchMsg, setBatchMsg] = useState("");
   const [mobileTab, setMobileTab] = useState<MobileTab>(embedded || filePath ? "preview" : "lib");
+  const [splitLeftPct, setSplitLeftPct] = useState<number>(readSplitLeftPct);
+  const [leftCollapsed, setLeftCollapsed] = useState<boolean>(readLeftCollapsed);
+  const [splitDragging, setSplitDragging] = useState(false);
+  const pptMainRef = useRef<HTMLDivElement | null>(null);
+  const splitLeftPctRef = useRef(splitLeftPct);
+  splitLeftPctRef.current = splitLeftPct;
   const autoTokenRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -4542,6 +4572,58 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const edgeFeatureOn = speekStatus ? !!speekStatus.edge?.featureOn : true;
   const ns = (narration?.slides && narration.slides[current]) || {};
   const curRec = narrations[current] || null;
+  function patchSplitLeft(next: number, persist = false) {
+    const clamped = Math.round(Math.min(SPLIT_MAX_PCT, Math.max(SPLIT_MIN_PCT, next)) * 10) / 10;
+    splitLeftPctRef.current = clamped;
+    setSplitLeftPct(clamped);
+    if (persist) { try { localStorage.setItem(SPLIT_LEFT_KEY, String(clamped)); } catch { /* ignore */ } }
+  }
+  function startSplitDrag(e: any) {
+    if (leftCollapsed) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const main = pptMainRef.current;
+    if (!main) return;
+    e.preventDefault();
+    const rect = main.getBoundingClientRect();
+    if (!rect.width) return;
+    try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
+    const startX = e.clientX;
+    const startPct = splitLeftPctRef.current;
+    setSplitDragging(true);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    const onMove = (ev: PointerEvent) => {
+      patchSplitLeft(startPct + ((ev.clientX - startX) / rect.width) * 100);
+    };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      setSplitDragging(false);
+      try { localStorage.setItem(SPLIT_LEFT_KEY, String(splitLeftPctRef.current)); } catch { /* ignore */ }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+  }
+  function resetSplitLeft() {
+    patchSplitLeft(46, true);
+  }
+  function onSplitKeyDown(e: any) {
+    if (leftCollapsed) return;
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const step = e.shiftKey ? 8 : 2;
+    patchSplitLeft(splitLeftPctRef.current + (e.key === "ArrowRight" ? step : -step), true);
+  }
+  function toggleLeftPane(next?: boolean) {
+    const hide = typeof next === "boolean" ? next : !leftCollapsed;
+    setLeftCollapsed(hide);
+    try { localStorage.setItem(LEFT_COLLAPSED_KEY, hide ? "1" : "0"); } catch { /* ignore */ }
+    setMobileTab((t) => (hide ? (t === "edit" ? "preview" : t) : "edit"));
+  }
   const floatProps = embedded ? {} : {
     "data-ext-float": "1",
     "data-ext-float-key": "aiti-ppt:panel",
@@ -4706,7 +4788,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
           </button>
         </div>
 
-        <div className="ppt-main">
+        <div className={"ppt-main" + (leftCollapsed ? " left-hidden" : "") + (splitDragging ? " split-dragging" : "")} ref={pptMainRef} style={{ "--ppt-split-left": splitLeftPct + "%" } as any}>
           <div className="ppt-left">
             {lazy ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: 10, height: "100%", boxSizing: "border-box", overflow: "hidden" }}>
@@ -4746,8 +4828,23 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
               </div>
             )}
           </div>
+          <div
+            className={"ppt-splitter" + (splitDragging ? " on" : "")}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整源码与预览区域宽度"
+            aria-valuemin={SPLIT_MIN_PCT}
+            aria-valuemax={SPLIT_MAX_PCT}
+            aria-valuenow={Math.round(splitLeftPct)}
+            tabIndex={0}
+            title="拖动调整宽度，双击恢复默认；←/→ 微调"
+            onPointerDown={startSplitDrag}
+            onDoubleClick={resetSplitLeft}
+            onKeyDown={onSplitKeyDown}
+          />
           <div className="ppt-right">
             <div className="ppt-pvhead">
+              <button className={"ppt-btn ppt-src-toggle"} title={leftCollapsed ? "显示左侧 HTML 源码区域" : "隐藏左侧 HTML 源码区域"} onClick={() => toggleLeftPane()}>{leftCollapsed ? "显示源码" : "隐藏源码"}</button>
               <button className="ppt-btn" disabled={current <= 0} onClick={() => setSlideIndex(current - 1)}>‹</button>
               <span className="ppt-count">{slideCount ? `${current + 1} / ${slideCount}` : "没有 .slide"}</span>
               {hiddenFlags[current] ? <span className="ppt-hidden-tag" title="放映/导出时跳过隐藏页">已隐藏</span> : null}
