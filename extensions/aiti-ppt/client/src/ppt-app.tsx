@@ -21,7 +21,7 @@ function resolvePreviewAssetUrls(html: string, deckPath?: string): string {
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl, ensureMaterialized, extSvc, getLocale, openFile, openFolder, sendChatMessage } from "./host-shim";
-import { uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
+import { uiConfirm, uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
 import { WebEditorModal } from "./web-editor";
 import type { WebEditUi, WebEditConflict, WebHistUi } from "./web-editor";
 import { PageSetupPanel } from "./page-setup";
@@ -1703,6 +1703,22 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     }
   }
 
+  async function switchToSinglePage() {
+    const target = deckPath || filePath || "";
+    if (!target) { setError("当前演示未关联文件，无法切回单页模式"); return; }
+    if (dirty) {
+      const ok = await uiConfirm({
+        title: "切回单页模式",
+        message: "当前整文模式有未保存修改，切回单页模式将丢弃这些修改，继续？",
+        confirmText: "丢弃并切回",
+        cancelText: "取消",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    await loadDeck(target, { index: current });
+  }
+
   useEffect(() => {
     fetch(apiUrl(API + "/status")).then((r) => r.json()).then((s) => { setStatus(s); elementsSupportedRef.current = !!s?.elements; }).catch(() => setStatus(null));
   }, []);
@@ -2288,7 +2304,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     }
   }
 
-  async function loadDeck(p: string) {
+  async function loadDeck(p: string, opts?: { index?: number }) {
     setError("");
     try {
       // Lazy path: fetch a lightweight manifest, then only the current page window.
@@ -2296,19 +2312,21 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       const md = await mr.json().catch(() => null);
       if (md && md.ok && Number(md.slideCount) > 0) {
         const lz: LazyDeckState = { path: String(md.path || p), manifest: md, prefix: "", suffix: "", shellReady: false, pages: new Map() };
+        const startIdx = Math.max(0, Math.min(Number(opts?.index) || 0, Number(md.slideCount) - 1));
         lazyFetchingRef.current.clear();
         lazyRef.current = lz;
         setLazy(lz);
         setLazyVer((v) => v + 1);
         setHtml("");
         setDeckPath(lz.path);
-        setSlideIndex(0);
-        slideIndexRef.current = 0;
+        setSlideIndex(startIdx);
+        slideIndexRef.current = startIdx;
         setDirty(false);
         setStale(false);
         applyManifestNarrations(md);
         setMobileTab("preview");
-        await ensureSlides(0, 3);
+        await ensureSlides(startIdx, 3);
+        if (startIdx > 0) void ensureSlides(startIdx - 1, 1);
         if (lazyRef.current && lazyRef.current.pages.size === 0) {
           // the page chunk API failed: fall back to the full read path below
           lazyRef.current = null;
@@ -2331,7 +2349,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       setNarrations(narrationsRef.current);
       setHtml(d.html);
       setDeckPath(d.path);
-      setSlideIndex(0);
+      setSlideIndex(opts?.index !== undefined ? Math.max(0, Math.min(Number(opts.index) || 0, Math.max(0, countSlides(d.html) - 1))) : 0);
       setDirty(false);
       setStale(false);
       setMobileTab("preview");
@@ -4718,8 +4736,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
-                <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--border, #e0e0e0)", flexShrink: 0 }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--border, #e0e0e0)", flexShrink: 0, flexWrap: "wrap" }}>
                   <button className="ppt-btn" disabled={!slideCount} title="可视化网页编辑当前页（GrapesJS）" onClick={() => { void openWebEditor(); }}>网页编辑</button>
+                  <button className="ppt-btn" disabled={!deckPath || !slideCount} title={!deckPath ? "当前演示未关联文件，无法切回单页模式" : !slideCount ? "没有可分页的幻灯片" : "切回单页模式（按页加载并编辑源码）"} onClick={() => { void switchToSinglePage(); }}>切回单页模式</button>
                   <span className="ppt-muted">整文模式 · 共 {slideCount} 页</span>
                   {hiddenFlags[current] ? <span className="ppt-hidden-tag">已隐藏</span> : null}
                 </div>
