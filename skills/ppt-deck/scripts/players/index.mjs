@@ -77,7 +77,7 @@ export function resolvePlayer(id = "classic", { theme, accent, config } = {}) {
     throw new Error(`unknown player "${key}" (available: ${playerIds().join(", ")})`);
   }
   const extra = config && typeof config === "object" && !Array.isArray(config) ? config : {};
-  const module = def.engine === "bespoke" ? bespoke : classic;
+  const impl = def.engine === "bespoke" ? bespoke : classic;
   const themeKey = def.engine === "bespoke"
     ? (String(theme || extra.theme || def.theme).trim() || def.theme)
     : "default";
@@ -88,7 +88,7 @@ export function resolvePlayer(id = "classic", { theme, accent, config } = {}) {
   const accentUsed = normalizeAccent(accent || extra.accent, themeDefault);
   return {
     def,
-    module,
+    module: impl,
     theme: themeKey,
     accent: accentUsed,
     config: { ...extra, accent: accentUsed },
@@ -99,8 +99,8 @@ export function resolvePlayer(id = "classic", { theme, accent, config } = {}) {
 export function renderPlayer({ player = "classic", spec, theme, accent, config, slidesHtml = "", slideCount = 0, hasVoice = false } = {}) {
   if (spec) {
     const norm = normalizePlayerSpec(spec);
-    const module = norm.engine === "bespoke" ? bespoke : classic;
-    const base = module.render({
+    const impl = norm.engine === "bespoke" ? bespoke : classic;
+    const base = impl.render({
       slidesHtml, slideCount, theme: norm.theme, accent: norm.accent,
       config: { ...norm.config, player: norm.id, engine: norm.engine, theme: norm.theme, accent: norm.accent },
       hasVoice,
