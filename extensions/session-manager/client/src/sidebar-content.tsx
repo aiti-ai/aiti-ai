@@ -79,7 +79,7 @@ const QUICKSTART_SERVICE = "aiti-quickstart.api";
  *  extensions only when this filler actually renders (all blocks collapsed) — mounting
  *  the sidebar no longer pulls their ~218KB on every page load. */
 function SidebarDockFiller(props: {
-  appCenterApi?: { renderAppCenter: (opts?: { header?: unknown }) => any };
+  appCenterApi?: { renderAppCenter: (opts?: { header?: unknown; emptyFallback?: unknown; onItemRun?: () => void; autoFocus?: boolean; focusNonce?: number; onRequestClose?: () => void }) => any };
   quickstartApi?: { renderQuickstart: () => any };
 }) {
   const { appCenterApi, quickstartApi } = props;
@@ -196,7 +196,7 @@ export function SidebarContentDock(props: Record<string, any>) {
     return off;
   }, []);
   const stackApi = getExtService<{ DockStack: (p: any) => any }>(DOCK_STACK_SERVICE);
-  const appCenterApi = getExtService<{ renderAppCenter: (opts?: { header?: unknown }) => any }>(APP_CENTER_SERVICE);
+  const appCenterApi = getExtService<{ renderAppCenter: (opts?: { header?: unknown; emptyFallback?: unknown; onItemRun?: () => void; autoFocus?: boolean; focusNonce?: number; onRequestClose?: () => void }) => any }>(APP_CENTER_SERVICE);
   const quickstartApi = getExtService<{ renderQuickstart: () => any }>(QUICKSTART_SERVICE);
 
   /* ── 头部工具条状态 ── */

@@ -788,6 +788,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const [projectTrustDialogOpen, setProjectTrustDialogOpen] = useState(false);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [appCenterFocusSeq, setAppCenterFocusSeq] = useState(0);
   const exportQueueDataRef = useRef<(() => Promise<{ live: QueueEntry[]; recovery: QueueEntry[] } | null>) | null>(null);
   const [projectTrustBusy, setProjectTrustBusy] = useState(false);
   const [projectTrustError, setProjectTrustError] = useState<ProjectTrustFailure | null>(null);
@@ -4677,7 +4678,10 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // (resolveBarItems). Service up/down re-renders via svcTick (see the store effect),
   // and this resolves on every render so a re-registered service is picked up.
   const appCenterApi = getExtClientService<{
-    renderAppCenter: (opts?: { header?: unknown; emptyFallback?: unknown; onItemRun?: () => void }) => React.ReactNode;
+    renderAppCenter: (opts?: {
+      header?: unknown; emptyFallback?: unknown; onItemRun?: () => void;
+      autoFocus?: boolean; focusNonce?: number; onRequestClose?: () => void;
+    }) => React.ReactNode;
     resolveBarItems: (pinnedIds: string[]) => Array<string | null>;
   }>("aiti-app-center.api") ?? null;
   // Pinned segment (pinned order; availability-gated + hidden-filtered). Dangling pins
@@ -4841,6 +4845,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const handleMoreToggle = useCallback(() => {
     setActiveTopPanel(null);
     setMoreOpen((v) => !v);
+    if (!moreOpen) setAppCenterFocusSeq((v) => v + 1);
     // First open without the service: materialize the app center (lazy extension,
     // clientLazyVia:"service" consumer-deterministic trigger). Arrival re-renders
     // via onExtClientServiceChange → svcTick; disabled/failed → the fallback
@@ -4856,6 +4861,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     kbHostRef.current.openAppCenter = () => {
       setActiveTopPanel(null);
       setMoreOpen(true);
+      setAppCenterFocusSeq((v) => v + 1);
       if (!getExtClientService("aiti-app-center.api")) {
         void ensureExtMaterialized("aiti-app-center").catch(() => { /* ignore */ });
       }
@@ -7157,6 +7163,9 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                 {appCenterApi.renderAppCenter({
                   emptyFallback: appCenterFallbackMenu,
                   onItemRun: () => setMoreOpen(false),
+                  autoFocus: true,
+                  focusNonce: appCenterFocusSeq,
+                  onRequestClose: () => setMoreOpen(false),
                 })}
               </div>
             ) : (

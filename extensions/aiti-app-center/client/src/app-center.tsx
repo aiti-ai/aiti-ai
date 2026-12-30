@@ -37,6 +37,7 @@ import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
 import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
 import { SearchHistoryClock, SearchHistoryList, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 import { stepSearchHistory, type HistoryWalk } from "@aiti-ai/ext-shared/search-history";
+import { isAppCenterNavKey, isEditableTarget, isInteractiveTarget, isSearchRedirectKey, nextActiveId, nextEscapeLayer } from "./app-center-keyboard";
 
 /** 触屏（无 hover）：卡片右上角 ☆/? 常显（方案 §5.2）。 */
 const IS_TOUCH = typeof matchMedia === "function" && matchMedia("(hover: none)").matches;
@@ -229,12 +230,12 @@ function HeaderButton(props: { title: string; onClick: () => void; active?: bool
 
 /** 应用卡（应用视图专用）。edit = 常显完整操作组；非编辑态 hover/触屏出 ☆ 与 ?。 */
 function AppCard(props: {
-  app: AppDescriptor; edit: boolean; pinned: boolean; infoActive: boolean;
+  app: AppDescriptor; edit: boolean; pinned: boolean; infoActive: boolean; active?: boolean;
   onRun: (app: AppDescriptor) => void;
   onInfo: (app: AppDescriptor) => void;
   onMove?: (appId: string, delta: number) => void;
 }) {
-  const { app, edit, pinned, infoActive, onRun, onInfo, onMove } = props;
+  const { app, edit, pinned, infoActive, active, onRun, onInfo, onMove } = props;
   const [hover, setHover] = useState(false);
   const showOps = edit || hover || IS_TOUCH;
   // Widget card (widget-merge plan 2026-12-03): the 52px tile renders the live component
@@ -246,6 +247,7 @@ function AppCard(props: {
   return (
     <div
       data-app-card={app.id}
+      data-app-active={active ? "1" : undefined}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       // Per-card no-select/no-callout (belt over the container's): some WebViews don't
@@ -256,6 +258,7 @@ function AppCard(props: {
       {isWidget ? (
         <div
           title={`${app.label}${app.extName ? ` · ${app.extName}` : ""}`}
+          aria-current={active ? "true" : undefined}
           onClick={(e: any) => {
             // Widget actions open floating surfaces (the playback bar, watch/ops panels…)
             // Edit mode owns the tile (drag-to-reorder gesture); clicks do nothing there.
@@ -271,9 +274,10 @@ function AppCard(props: {
           }}
           style={{
             width: 52, height: 52, display: "flex", alignItems: "center", justifyContent: "center",
-            gap: 0, background: hover ? "var(--bg-selected, #2a2a2a)" : "var(--bg-hover, #232323)", border: "1px solid var(--border, #3a3a3a)",
+            gap: 0, background: hover ? "var(--bg-selected, #2a2a2a)" : "var(--bg-hover, #232323)", border: `1px solid ${active ? "var(--accent, #2563eb)" : "var(--border, #3a3a3a)"}`,
             borderRadius: 13, color: "var(--text-muted, #999)", cursor: "pointer", padding: 0,
             position: "relative", overflow: "hidden",
+            ...(active ? { boxShadow: "0 0 0 2px var(--accent, #2563eb)" } : null),
           }}
         >
           {app.render!() as React.ReactNode}
@@ -283,12 +287,14 @@ function AppCard(props: {
         type="button"
         title={`${app.label}${app.extName ? ` · ${app.extName}` : ""}`}
         aria-label={app.label}
+        aria-current={active ? "true" : undefined}
         onClick={() => onRun(app)}
         style={{
           width: 52, height: 52, display: "flex", alignItems: "center", justifyContent: "center",
           gap: 0, background: "var(--bg-hover, #232323)", border: "1px solid var(--border, #3a3a3a)",
           borderRadius: 13, color: "var(--text-muted, #999)", cursor: "pointer", padding: 0,
           position: "relative", transition: "background 0.12s, color 0.12s, border-color 0.12s",
+          ...(active ? { border: "1px solid var(--accent, #2563eb)", boxShadow: "0 0 0 2px var(--accent, #2563eb)" } : null),
         }}
         onMouseEnter={(e: any) => { e.currentTarget.style.background = "var(--bg-selected, #2a2a2a)"; e.currentTarget.style.color = "var(--accent, #2563eb)"; }}
         onMouseLeave={(e: any) => { e.currentTarget.style.background = "var(--bg-hover, #232323)"; e.currentTarget.style.color = "var(--text-muted, #999)"; }}
@@ -342,16 +348,16 @@ const chipBtn = {
 
 /** 分类分区（分类头 + 卡片网格）。 */
 function CategorySection(props: {
-  id: string; apps: AppDescriptor[]; edit: boolean; pinnedSet: Set<string>; infoId: string;
+  id: string; apps: AppDescriptor[]; edit: boolean; pinnedSet: Set<string>; infoId: string; activeId?: string | null;
   onRun: (app: AppDescriptor) => void; onInfo: (app: AppDescriptor) => void; onMove?: (appId: string, delta: number) => void;
 }) {
-  const { id, apps, edit, pinnedSet, infoId, onRun, onInfo, onMove } = props;
+  const { id, apps, edit, pinnedSet, infoId, activeId, onRun, onInfo, onMove } = props;
   return (
     <div data-app-category={id} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <span style={sectionHead}>{categoryLabel(id, t)}（{apps.length}）</span>
       <div style={gridStyle}>
         {apps.map((a) => (
-          <AppCard key={a.id} app={a} edit={edit} pinned={pinnedSet.has(a.id)} infoActive={infoId === a.id}
+          <AppCard key={a.id} app={a} edit={edit} pinned={pinnedSet.has(a.id)} infoActive={infoId === a.id} active={activeId === a.id}
             onRun={onRun} onInfo={onInfo} onMove={onMove} />
         ))}
       </div>
@@ -360,19 +366,21 @@ function CategorySection(props: {
 }
 
 /** 行式开关（开关视图与信息页共用；点击即切，不涉钉住/隐藏）。 */
-function ToggleRow(props: { app: AppDescriptor; onToggle: (app: AppDescriptor) => void }) {
-  const { app, onToggle } = props;
+function ToggleRow(props: { app: AppDescriptor; onToggle: (app: AppDescriptor) => void; active?: boolean }) {
+  const { app, onToggle, active } = props;
   const on = app.on === true;
   const flip = () => onToggle(app);
   return (
     <div
-      role="switch" aria-checked={on} tabIndex={0} data-app-toggle-row={app.id}
+      role="switch" aria-checked={on} aria-current={active ? "true" : undefined} tabIndex={0} data-app-toggle-row={app.id}
+      data-app-active={active ? "1" : undefined}
       title={app.featureDescription ? `${app.label} · ${app.featureDescription}` : app.label}
       onClick={flip}
       onKeyDown={(e: any) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } }}
       style={{
         display: "flex", alignItems: "center", gap: 8, padding: "6px 2px", cursor: "pointer",
         borderTop: "1px solid var(--border, #2f2f2f)",
+        ...(active ? { background: "var(--bg-selected, #2a2a2a)", boxShadow: "inset 0 0 0 2px var(--accent, #2563eb)", borderRadius: 6 } : null),
       }}
     >
       <span aria-hidden style={{
@@ -400,8 +408,8 @@ function ToggleRow(props: { app: AppDescriptor; onToggle: (app: AppDescriptor) =
 }
 
 /** 开关视图分组块（组头 = 扩展图标 + 名 + 计数）。 */
-function ToggleGroupBlock(props: { group: ToggleGroup; onToggle: (app: AppDescriptor) => void }) {
-  const { group, onToggle } = props;
+function ToggleGroupBlock(props: { group: ToggleGroup; onToggle: (app: AppDescriptor) => void; activeId?: string | null }) {
+  const { group, onToggle, activeId } = props;
   return (
     <div data-toggle-group={group.extId} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <span style={{ ...sectionHead, display: "flex", alignItems: "center", gap: 5, textTransform: "none", fontSize: 11 }}>
@@ -409,7 +417,7 @@ function ToggleGroupBlock(props: { group: ToggleGroup; onToggle: (app: AppDescri
         {group.extName ?? group.extId}
         <span style={{ opacity: 0.65, fontWeight: 400 }}>（{group.apps.length}）</span>
       </span>
-      {group.apps.map((a) => <ToggleRow key={a.id} app={a} onToggle={onToggle} />)}
+      {group.apps.map((a) => <ToggleRow key={a.id} app={a} active={activeId === a.id} onToggle={onToggle} />)}
     </div>
   );
 }
@@ -435,14 +443,21 @@ function InfoSheet(props: {
 }) {
   const { app, toggles, dependents, pinned, canDisable, protectKey, confirm, busy, error } = props;
   const bodyRow = { fontSize: 11, color: "var(--text-dim, #888)", lineHeight: 1.5, wordBreak: "break-all" as const };
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    sheetRef.current?.focus({ preventScroll: true });
+  }, [app.id]);
   return (
     <div
+      ref={sheetRef}
+      tabIndex={-1}
       data-app-info-sheet={app.id}
       style={{
         position: "absolute", left: 8, right: 8, top: 48, bottom: 8, zIndex: 5,
         display: "flex", flexDirection: "column", gap: 8,
         background: "var(--bg-panel, #1b1b1b)", border: "1px solid var(--border, #3a3a3a)",
         borderRadius: 10, boxShadow: "0 8px 28px rgba(0,0,0,0.45)", padding: "10px 12px",
+        outline: "none",
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
@@ -520,8 +535,11 @@ function InfoSheet(props: {
 /** 应用中心主组件（ctx = 宿主扩展 ctx；useSlotItems 为宿主真 hook，须在渲染体内调用）。
  *  header（v3.1）：可选顶部插槽（session-manager filler 传入快速上手卡）——随内容滚动，
  *  搜索行 sticky 顶吸：快速上手滚出视口后搜索行钉在滚动体顶部。 */
-export function AppCenter(props: { ctx: Record<string, any>; header?: any; emptyFallback?: any; onItemRun?: () => void }) {
-  const { ctx, header, emptyFallback, onItemRun } = props;
+export function AppCenter(props: {
+  ctx: Record<string, any>; header?: any; emptyFallback?: any; onItemRun?: () => void;
+  autoFocus?: boolean; focusNonce?: number; onRequestClose?: () => void;
+}) {
+  const { ctx, header, emptyFallback, onItemRun, autoFocus, focusNonce, onRequestClose } = props;
   // Slot enumeration (none of these slots is interactive — the host AppShell reads them at boot,
   // lazy extensions show up as static entries + forwarders, zero extra fetches); sessionTopbar =
   // toolbar self-drawn widgets (collected as widget rows, 2026-12-03)
@@ -593,6 +611,14 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
   const [notice, setNotice] = useState<string | null>(null);
   const pinyinMap = usePinyinMap();
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const onRequestCloseRef = useRef(onRequestClose);
+  onRequestCloseRef.current = onRequestClose;
+  const escStateRef = useRef({ historyOpen: false, infoId: null as string | null, query: "", edit: false, canClose: false });
+  escStateRef.current = { historyOpen, infoId, query, edit, canClose: Boolean(onRequestClose) };
   // 滚动体内容宽（v3.2）：ResizeObserver 事件驱动测量（非轮询），供「更多」行数自适应。
   // clientWidth 含 padding——扣除实测左右 padding 得内容盒宽（= 卡片网格实际可用宽度）。
   const [contentWidth, setContentWidth] = useState(0);
@@ -611,6 +637,94 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
       bodyRoRef.current = ro;
       measure();
     }
+  }, []);
+
+  const collectNavIds = useCallback((): string[] => {
+    const root = rootRef.current;
+    if (!root) return [];
+    const ids: string[] = [];
+    const nodes = root.querySelectorAll<HTMLElement>("[data-app-card], [data-app-toggle-row]");
+    for (const node of Array.from(nodes)) {
+      if (node.closest("[data-app-info-sheet]")) continue;
+      if (typeof node.getClientRects === "function" && node.getClientRects().length === 0) continue;
+      const id = node.getAttribute("data-app-card") ?? node.getAttribute("data-app-toggle-row");
+      if (id && !ids.includes(id)) ids.push(id);
+    }
+    return ids;
+  }, []);
+
+  const visiblePageSize = useCallback((): number => {
+    const root = rootRef.current;
+    const scroller = scrollRef.current;
+    if (!root || !scroller) return 8;
+    const box = scroller.getBoundingClientRect();
+    let count = 0;
+    const nodes = root.querySelectorAll<HTMLElement>("[data-app-card], [data-app-toggle-row]");
+    for (const node of Array.from(nodes)) {
+      if (node.closest("[data-app-info-sheet]")) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.height <= 0) continue;
+      if (rect.bottom > box.top && rect.top < box.bottom) count += 1;
+    }
+    return Math.max(1, count);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      const root = rootRef.current;
+      if (!root) return;
+      const target = event.target as Node | null;
+      const inside = Boolean(target && root.contains(target)) || Boolean(document.activeElement && root.contains(document.activeElement));
+      if (!inside) return;
+      const modals = document.querySelectorAll("dialog[open], [aria-modal='true']");
+      for (const modal of Array.from(modals)) {
+        if (root.contains(modal)) continue;
+        return;
+      }
+      const state = escStateRef.current;
+      const layer = nextEscapeLayer({
+        historyOpen: state.historyOpen,
+        infoOpen: state.infoId !== null,
+        query: state.query,
+        edit: state.edit,
+        canClose: state.canClose,
+      });
+      event.preventDefault();
+      event.stopPropagation();
+      if (layer === "history") {
+        setHistoryOpen(false);
+        historyWalkRef.current = null;
+        inputRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      if (layer === "info") {
+        setInfoId(null);
+        setDisable({ confirm: false, busy: false, error: null });
+        requestAnimationFrame(() => { inputRef.current?.focus({ preventScroll: true }); });
+        return;
+      }
+      if (layer === "query") {
+        setQuery("");
+        setHistoryOpen(false);
+        historyWalkRef.current = null;
+        inputRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      if (layer === "edit") {
+        setEdit(false);
+        inputRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      if (layer === "close") {
+        onRequestCloseRef.current?.();
+        return;
+      }
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   const featureState = useMemo(() => {
@@ -722,6 +836,24 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
     return [...builtinApps, ...widgetApps, ...base];
   }, [builtApps, removedExts, builtinApps, widgetApps]);
 
+  useEffect(() => {
+    if (!autoFocus || IS_TOUCH) return undefined;
+    let raf = 0;
+    let timer = 0;
+    const focus = () => {
+      const input = inputRef.current;
+      if (!input) return;
+      if (document.querySelector("dialog[open], [aria-modal='true']")) return;
+      input.focus({ preventScroll: true });
+    };
+    timer = window.setTimeout(focus, 0);
+    raf = requestAnimationFrame(focus);
+    return () => {
+      window.clearTimeout(timer);
+      cancelAnimationFrame(raf);
+    };
+  }, [autoFocus, focusNonce, apps.length]);
+
   // One-shot pinned migration (rev 2): pins recorded under retired static card ids move to
   // the widget card id when a widget card covers the same extension + normalized label, so
   // a pre-rev-2 pin keeps working. Idempotent: migrated ids no longer match action:/panel:.
@@ -780,6 +912,32 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
   const searching = query.trim().length > 0;
   const entryResults = useMemo(() => (searching ? visibleEntries.filter((a) => matchApp(a, query)) : []), [searching, visibleEntries, query]);
   const toggleGroups = useMemo(() => extensionToggleGroups(searching ? toggles.filter((a) => matchApp(a, query)) : toggles), [searching, toggles, query]);
+  const firstSearchResultId = useMemo(() => {
+    if (!searching) return null;
+    if (view === "toggles") return toggleGroups[0]?.apps[0]?.id ?? null;
+    return entryResults[0]?.id ?? null;
+  }, [searching, view, toggleGroups, entryResults]);
+  useEffect(() => {
+    if (searching) setActiveId(firstSearchResultId);
+    else setActiveId(null);
+  }, [searching, firstSearchResultId, view, query]);
+  useEffect(() => {
+    if (!activeId) return;
+    const root = rootRef.current;
+    if (!root) return;
+    let exists = false;
+    const nodes = root.querySelectorAll<HTMLElement>("[data-app-card], [data-app-toggle-row]");
+    for (const node of Array.from(nodes)) {
+      if (node.closest("[data-app-info-sheet]")) continue;
+      if (node.getAttribute("data-app-card") === activeId || node.getAttribute("data-app-toggle-row") === activeId) { exists = true; break; }
+    }
+    if (!exists) setActiveId(null);
+  });
+  useEffect(() => {
+    if (!activeId) return;
+    const active = rootRef.current?.querySelector<HTMLElement>('[data-app-active="1"]');
+    active?.scrollIntoView?.({ block: "nearest" });
+  }, [activeId]);
 
   // 分类分组（内部分类声明序在前、自定义按名排后；空分类不出现；常用区已显示的去重）
   const byCategory = useMemo(() => {
@@ -793,9 +951,6 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
   }, [visibleEntries, pinnedApps, searching]);
 
   const mode = viewMode(visibleEntries.length);
-  // No collectable entries and no header: the host ⋯ panel passes emptyFallback (the panel never
-  // shows an empty shell); the sidebar spacer stays blank (same behavior as not installed)
-  if (apps.length === 0 && !header) return emptyFallback ?? null;
 
   const onToggleFeature = (app: AppDescriptor) => {
     const featureId = app.id.slice(`toggle:${app.extId}:`.length);
@@ -811,7 +966,130 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
     // usable while the sheet remains open underneath.
     if (!app.keepOpen) onItemRun?.();
   };
-  const closeInfo = () => { setInfoId(null); setDisable({ confirm: false, busy: false, error: null }); };
+  const findCardElement = (id: string): HTMLElement | null => {
+    const root = rootRef.current;
+    if (!root) return null;
+    const nodes = root.querySelectorAll<HTMLElement>("[data-app-card]");
+    for (const node of Array.from(nodes)) {
+      if (node.getAttribute("data-app-card") === id) return node;
+    }
+    return null;
+  };
+  const runActiveItem = (): boolean => {
+    if (!activeId) return false;
+    const app = apps.find((a) => a.id === activeId);
+    if (!app) return false;
+    if (app.kind === "toggle") {
+      rememberSearch(query);
+      onToggleFeature(app);
+      return true;
+    }
+    if (app.kind === "widget" && typeof app.render === "function") {
+      const card = findCardElement(app.id);
+      const inner = card?.querySelector<HTMLElement>("button, [role='button']");
+      if (inner) {
+        rememberSearch(query);
+        inner.click();
+        return true;
+      }
+    }
+    rememberSearch(query);
+    onRun(app);
+    return true;
+  };
+  const applyHistoryStep = (input: HTMLInputElement | null, direction: "up" | "down"): boolean => {
+    const step = stepSearchHistory(searchHistory, query, historyWalkRef.current, direction);
+    if (!step) return false;
+    historyWalkRef.current = step.walk.index < 0 ? null : step.walk;
+    setQuery(step.value);
+    requestAnimationFrame(() => {
+      if (!input) return;
+      try { input.selectionStart = input.selectionEnd = input.value.length; } catch { /* ignore */ }
+    });
+    return true;
+  };
+  const handleSearchKeyDown = (e: any) => {
+    const native = e.nativeEvent ?? e;
+    if (native?.isComposing || native?.keyCode === 229 || e.keyCode === 229) return;
+    const key = e.key as string;
+    if (e.ctrlKey || e.metaKey) return;
+    if ((key === "ArrowUp" || key === "ArrowDown") && e.altKey) {
+      e.preventDefault();
+      if (!historyOpen) setHistoryOpen(true);
+      applyHistoryStep(e.currentTarget as HTMLInputElement, key === "ArrowUp" ? "up" : "down");
+      return;
+    }
+    if (e.altKey) return;
+    if ((key === "ArrowUp" || key === "ArrowDown") && historyOpen) {
+      if (applyHistoryStep(e.currentTarget as HTMLInputElement, key === "ArrowUp" ? "up" : "down")) e.preventDefault();
+      return;
+    }
+    if (isAppCenterNavKey(key)) {
+      const ids = collectNavIds();
+      if (ids.length === 0) return;
+      e.preventDefault();
+      setActiveId(nextActiveId(ids, activeId, key, visiblePageSize()));
+      return;
+    }
+    if (key === "Enter") {
+      e.preventDefault();
+      if (!runActiveItem() && query.trim()) rememberSearch(query);
+      return;
+    }
+  };
+  const handleRootKeyDown = (e: any) => {
+    const target = e.target as HTMLElement | null;
+    const native = e.nativeEvent ?? e;
+    if (target && inputRef.current && target === inputRef.current) return;
+    if (isEditableTarget(target)) return;
+    if (native?.isComposing || native?.keyCode === 229 || e.keyCode === 229 || e.key === "Process") {
+      if (!infoId) inputRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape" || e.key === "Tab") return;
+    if (infoId) return;
+    if (isAppCenterNavKey(e.key)) {
+      e.preventDefault();
+      const ids = collectNavIds();
+      if (ids.length > 0) setActiveId(nextActiveId(ids, activeId, e.key, visiblePageSize()));
+      inputRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (e.key === "Enter") {
+      if (isInteractiveTarget(target)) return;
+      if (activeId) { e.preventDefault(); runActiveItem(); }
+      return;
+    }
+    if (isSearchRedirectKey({
+      key: e.key, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey,
+      isComposing: native?.isComposing, keyCode: native?.keyCode,
+    })) {
+      e.preventDefault();
+      const char = e.key as string;
+      setHistoryOpen(false);
+      historyWalkRef.current = null;
+      setQuery((prev) => prev + char);
+      requestAnimationFrame(() => { inputRef.current?.focus({ preventScroll: true }); });
+      return;
+    }
+  };
+  const handleRootClick = (e: any) => {
+    if (infoId) return;
+    if (isInteractiveTarget(e.target)) return;
+    inputRef.current?.focus({ preventScroll: true });
+  };
+  const closeInfo = () => {
+    setInfoId(null);
+    setDisable({ confirm: false, busy: false, error: null });
+    requestAnimationFrame(() => {
+      const active = document.activeElement as HTMLElement | null;
+      const root = rootRef.current;
+      if (active && active !== document.body && root && !root.contains(active)) return;
+      if (document.querySelector("dialog[open], [aria-modal='true']")) return;
+      inputRef.current?.focus({ preventScroll: true });
+    });
+  };
   const openInfo = (app: AppDescriptor) => {
     if (infoId === app.id) { closeInfo(); return; }
     setInfoId(app.id);
@@ -822,6 +1100,9 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
     setView((v) => (v === "apps" ? "toggles" : "apps"));
     setEdit(false); // 编辑模式仅作用于应用视图（§1.2）
     setQuery("");
+    setActiveId(null);
+    setHistoryOpen(false);
+    historyWalkRef.current = null;
     closeInfo();
   };
   const openExtman = () => { if (extmanApp) { closeInfo(); extmanApp.run(); } };
@@ -953,18 +1234,22 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
   const renderCards = (list: AppDescriptor[], withMove: boolean) => (
     <div style={gridStyle}>
       {list.map((a) => (
-        <AppCard key={a.id} app={a} edit={edit} pinned={pinnedSet.has(a.id)} infoActive={infoId === a.id}
+        <AppCard key={a.id} app={a} edit={edit} pinned={pinnedSet.has(a.id)} infoActive={infoId === a.id} active={activeId === a.id}
           onRun={onRun} onInfo={openInfo} onMove={withMove ? (id, d) => { movePinned(id, d); } : undefined} />
       ))}
     </div>
   );
   const renderSection = (cat: string, list: AppDescriptor[]) => (
-    <CategorySection key={cat} id={cat} apps={list} edit={edit} pinnedSet={pinnedSet} infoId={infoId ?? ""}
+    <CategorySection key={cat} id={cat} apps={list} edit={edit} pinnedSet={pinnedSet} infoId={infoId ?? ""} activeId={activeId}
       onRun={onRun} onInfo={openInfo} onMove={(id, d) => { movePinned(id, d); }} />
   );
 
+  // No collectable entries and no header: the host ⋯ panel passes emptyFallback (the panel never
+  // shows an empty shell); the sidebar spacer stays blank (same behavior as not installed)
+  if (apps.length === 0 && !header) return emptyFallback ?? null;
+
   return (
-    <div data-aiti-app-center="1" style={{ flex: 1, minHeight: 0, position: "relative", display: "flex", flexDirection: "column" }}>
+    <div ref={rootRef} data-aiti-app-center="1" onKeyDown={handleRootKeyDown} onClick={handleRootClick} style={{ flex: 1, minHeight: 0, position: "relative", display: "flex", flexDirection: "column" }}>
       {/* 单滚动体（v3.1）：快速上手（header 插槽，session-manager filler 传入）随内容滚出视口，
           搜索行 sticky 顶吸——负 margin 全幅 + bg-panel 不透明背景盖住滚过内容；
           InfoSheet top:48 与吸顶搜索行下沿对齐。
@@ -974,32 +1259,19 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
         {header}
         {/* 搜索行：搜索框吸收挤压 + 三枚方形图标按钮（不额外占行） */}
         <div data-app-center-search="1" style={{ position: "sticky", top: 0, zIndex: 3, flexShrink: 0, display: "flex", alignItems: "center", gap: 5, margin: "0 -12px", padding: "10px 12px 8px", background: "var(--bg-panel, #1b1b1b)" }}>
-          <div style={{ position: "relative", flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 6, background: "var(--bg-hover, #232323)", border: "1px solid var(--border, #3a3a3a)", borderRadius: 8, padding: "5px 9px" }}>
+          <div style={{ position: "relative", flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 6, background: "var(--bg-hover, #232323)", border: `1px solid ${searchFocused ? "var(--accent, #2563eb)" : "var(--border, #3a3a3a)"}`, borderRadius: 8, padding: "5px 9px" }}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true" style={{ color: "var(--text-dim, #888)", flexShrink: 0 }}>
               <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
             </svg>
             <input
+              ref={inputRef}
               type="text"
               value={query}
+              title={t("app.searchKeys")}
               onChange={(e: any) => { historyWalkRef.current = null; setHistoryOpen(false); setQuery(e.target.value); }}
-              onBlur={() => { setHistoryOpen(false); if (query.trim()) rememberSearch(query); }}
-              onKeyDown={(e: any) => {
-                if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-                  const step = stepSearchHistory(searchHistory, query, historyWalkRef.current, e.key === "ArrowUp" ? "up" : "down");
-                  if (!step) return;
-                  e.preventDefault();
-                  historyWalkRef.current = step.walk.index < 0 ? null : step.walk;
-                  const input = e.currentTarget;
-                  setQuery(step.value);
-                  requestAnimationFrame(() => { if (input) { input.selectionStart = input.selectionEnd = input.value.length; } });
-                  return;
-                }
-                if (e.key === "Enter") { e.preventDefault(); rememberSearch(query); return; }
-                if (e.key === "Escape") {
-                  if (historyOpen) { e.preventDefault(); setHistoryOpen(false); return; }
-                  if (query) { e.stopPropagation(); setQuery(""); }
-                }
-              }}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => { setSearchFocused(false); setHistoryOpen(false); if (query.trim()) rememberSearch(query); }}
+              onKeyDown={handleSearchKeyDown}
               placeholder={t(view === "apps" ? "app.search" : "app.searchToggles")}
               aria-label={t(view === "apps" ? "app.search" : "app.searchToggles")}
               aria-haspopup="listbox"
@@ -1011,7 +1283,7 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
                 type="button"
                 title={t("app.searchClear")}
                 aria-label={t("app.searchClear")}
-                onClick={() => setQuery("")}
+                onClick={() => { setQuery(""); inputRef.current?.focus({ preventScroll: true }); }}
                 style={{ flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", width: 16, height: 16, padding: 0, border: "none", borderRadius: "50%", background: "var(--bg-selected, #2e2e2e)", color: "var(--text-muted, #999)", fontSize: 10, lineHeight: 1, cursor: "pointer" }}
                 onMouseOver={(e: any) => { e.currentTarget.style.color = "var(--text, #ddd)"; }}
                 onMouseOut={(e: any) => { e.currentTarget.style.color = "var(--text-muted, #999)"; }}
@@ -1028,7 +1300,7 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
                 items={searchHistory}
                 current={query}
                 labels={historyLabels}
-                onPick={(value) => { historyWalkRef.current = null; setHistoryOpen(false); setQuery(value); }}
+                onPick={(value) => { historyWalkRef.current = null; setHistoryOpen(false); setQuery(value); inputRef.current?.focus({ preventScroll: true }); }}
                 onRemove={removeSearchHistory}
                 onClear={() => { clearSearchHistory(); setHistoryOpen(false); }}
                 dataAttr="data-search-history"
@@ -1037,7 +1309,7 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
             ) : null}
           </div>
           {view === "apps" ? (
-            <HeaderButton title={edit ? t("app.done") : t("app.edit")} active={edit} onClick={() => setEdit((v) => !v)}>
+            <HeaderButton title={edit ? t("app.done") : t("app.edit")} active={edit} onClick={() => { setEdit((v) => !v); setActiveId(null); }}>
               <EditIcon />
             </HeaderButton>
           ) : null}
@@ -1059,7 +1331,7 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
           toggleGroups.length === 0 ? (
             <div style={{ fontSize: 12, color: "var(--text-dim, #888)", textAlign: "center", padding: "12px 0" }}>{t("app.noResults")}</div>
           ) : (
-            toggleGroups.map((g) => <ToggleGroupBlock key={g.extId} group={g} onToggle={onToggleFeature} />)
+            toggleGroups.map((g) => <ToggleGroupBlock key={g.extId} group={g} activeId={activeId} onToggle={onToggleFeature} />)
           )
         ) : searching ? (
           entryResults.length > 0 ? renderCards(entryResults, true) : (
@@ -1086,13 +1358,31 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
             {/* 更多（钉住区占满 ≥ 2 行才默认收起——列数随宽度自适应；不足两行展开全部；编辑态强制展开——hover 快捷钉不打断展开） */}
             {moreOpen || edit ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                <div role="tablist" aria-label={t("app.more")} style={{ display: "flex", flexWrap: "wrap", gap: "5px 6px", flexShrink: 0 }}>
+                <div role="tablist" aria-label={t("app.more")} onKeyDown={(e: any) => {
+                  const key = e.key as string;
+                  if (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "Home" && key !== "End") return;
+                  const tabs = Array.from((e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[role="tab"]'));
+                  if (tabs.length === 0) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const currentIndex = tabs.indexOf(document.activeElement as HTMLElement);
+                  const selectedIndex = tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true");
+                  const base = currentIndex >= 0 ? currentIndex : Math.max(0, selectedIndex);
+                  let nextIndex = base;
+                  if (key === "ArrowLeft") nextIndex = (base - 1 + tabs.length) % tabs.length;
+                  else if (key === "ArrowRight") nextIndex = (base + 1) % tabs.length;
+                  else if (key === "Home") nextIndex = 0;
+                  else nextIndex = tabs.length - 1;
+                  const next = tabs[nextIndex];
+                  next?.focus();
+                  next?.click();
+                }} style={{ display: "flex", flexWrap: "wrap", gap: "5px 6px", flexShrink: 0 }}>
                   {[["__all", t("app.all"), visibleEntries.length - pinnedApps.length] as const,
                     ...byCategory.map(([cat, list]) => [cat, categoryLabel(cat, t), list.length] as const)].map(([key, label, count]) => {
                     const active = selectedCat === key;
                     return (
-                      <button key={key} type="button" role="tab" aria-selected={active}
-                        onClick={() => setSelectedCat(key)}
+                      <button key={key} type="button" role="tab" aria-selected={active} tabIndex={active ? 0 : -1} data-app-cat={key}
+                        onClick={() => { setSelectedCat(key); setActiveId(null); }}
                         style={{
                           display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0, border: "1px solid var(--border, #3a3a3a)",
                           borderRadius: 999, padding: "3px 10px", fontSize: 11, fontFamily: "inherit", cursor: "pointer",
@@ -1108,7 +1398,7 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
                 {(selectedCat === "__all" ? byCategory : byCategory.filter(([cat]) => cat === selectedCat)).map(([cat, list]) => renderSection(cat, list))}
               </div>
             ) : (
-              <button type="button" onClick={() => { setMoreOpen(true); setSelectedCat("__all"); }}
+              <button type="button" onClick={() => { setMoreOpen(true); setSelectedCat("__all"); setActiveId(null); }}
                 style={{
                   display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 5, alignSelf: "center",
                   background: "none", border: "1px solid var(--border, #3a3a3a)", borderRadius: 8, padding: "5px 14px",
@@ -1189,8 +1479,12 @@ export function createAppCenterApi(ctx: Record<string, any>) {
     });
   };
   return {
-    renderAppCenter: (opts?: { header?: any; emptyFallback?: any; onItemRun?: () => void }) => (
-      <AppCenter ctx={ctx} header={opts?.header} emptyFallback={opts?.emptyFallback} onItemRun={opts?.onItemRun} />
+    renderAppCenter: (opts?: {
+      header?: any; emptyFallback?: any; onItemRun?: () => void;
+      autoFocus?: boolean; focusNonce?: number; onRequestClose?: () => void;
+    }) => (
+      <AppCenter ctx={ctx} header={opts?.header} emptyFallback={opts?.emptyFallback} onItemRun={opts?.onItemRun}
+        autoFocus={opts?.autoFocus} focusNonce={opts?.focusNonce} onRequestClose={opts?.onRequestClose} />
     ),
     /** Pinned id → toolbar barId (builtin id / toolbar composite id "<extId>:<itemId>"); null =
      *  dangling or not bar-capable (pure panel/manage/commands cards). Sync resolution:

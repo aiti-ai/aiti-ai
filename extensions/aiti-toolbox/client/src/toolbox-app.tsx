@@ -127,7 +127,7 @@ function AppsEmbedded() {
   useEffect(() => {
     let disposed = false;
     const probe = () => {
-      const api = getExtService<{ renderAppCenter?: (opts?: { header?: unknown }) => unknown }>("aiti-app-center.api");
+      const api = getExtService<{ renderAppCenter?: (opts?: { header?: unknown; emptyFallback?: unknown; onItemRun?: () => void; autoFocus?: boolean; focusNonce?: number; onRequestClose?: () => void }) => unknown }>("aiti-app-center.api");
       if (api && typeof api.renderAppCenter === "function") {
         if (!disposed) { setEl(api.renderAppCenter() as ReactNode); setAbsent(false); }
       } else if (!disposed) {
