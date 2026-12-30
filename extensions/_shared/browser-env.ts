@@ -824,6 +824,62 @@ export function browserEnvForChoice(choice: SessionBrowserChoice | undefined, se
   return { env: keys, effective, ...(warning ? { warning } : {}) };
 }
 
+/**
+ * CLI args translating the session browser binding for chrome-devtools-mcp.
+ *
+ * The server is Chrome-only and reads neither AITI_BROWSER_* nor
+ * PLAYWRIGHT_MCP_* env (0.x and 1.x parse CLI flags and its own JSON config
+ * file only; the bundled puppeteer-core has no env-based executable
+ * resolution), so the pi-web MCP transport appends these at spawn. Headless
+ * adds `--headless`; headed needs no flag — the server defaults to headed in
+ * both versions. Firefox/WebKit selections inject no executable (the server
+ * cannot launch them); auto resolves like browserEnvForChoice (system
+ * Edge/Chrome first, then the Playwright-cached Chromium). The startup env
+ * override stays the last layer, matching browserEnvForChoice.
+ */
+export function chromeDevtoolsMcpArgs(
+  choice: SessionBrowserChoice | undefined,
+  settings: BrowserSettings,
+  opts: BrowserEnvOptions = {},
+): { args: string[] } {
+  const platform = opts.platform ?? process.platform;
+  const exists = opts.exists ?? existsSync;
+  const env = opts.env ?? process.env;
+  const headed = typeof opts.headedOverride === "boolean"
+    ? opts.headedOverride
+    : effectiveBrowserHeaded(settings, opts.sessionId, { env }).headed;
+  const args: string[] = [];
+  if (!headed) args.push("--headless");
+
+  let effective: BrowserChoice = !choice || choice === "default" ? settings.default : choice;
+  if (customIdOf(effective) && !settings.custom.some((c) => `custom:${c.id}` === effective)) effective = "auto";
+
+  const startupExe = String(env.AITI_BROWSER_EXECUTABLE || "").trim();
+  let executable = startupExe;
+  if (!executable && effective !== "firefox") {
+    if (effective === "msedge" || effective === "chrome") {
+      executable = detectSystemBrowsers({ platform, env, exists, home: opts.home })
+        .find((b) => b.kind === effective)?.path || "";
+    } else if (effective === "chromium") {
+      executable = findPlaywrightCachedExecutable("chromium", { platform, env, home: opts.home, exists }) || "";
+    } else if (effective === "auto") {
+      const detected = detectSystemBrowsers({ platform, env, exists, home: opts.home })
+        .find((b) => b.kind === "msedge" || b.kind === "chrome" || b.kind === "chromium");
+      executable = detected?.path
+        || findPlaywrightCachedExecutable("chromium", { platform, env, home: opts.home, exists })
+        || "";
+    } else {
+      const cid = customIdOf(effective);
+      const entry = cid ? settings.custom.find((c) => c.id === cid) : undefined;
+      // A chromium-family custom entry carries a Chrome-runnable executable;
+      // firefox/webkit entries point at browsers this server cannot launch.
+      if (entry?.family === "chromium") executable = entry.path;
+    }
+  }
+  if (executable) args.push("--executablePath", executable);
+  return { args };
+}
+
 export function sessionBrowserEnvironment(
   agentDir: string,
   sessionId?: string | null,

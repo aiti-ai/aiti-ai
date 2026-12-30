@@ -30,7 +30,7 @@ import {
 } from "./project-command-env.ts";
 import { disableConflictingExtensions, dropAitiBridgeConnectorExtension } from "./ext-conflicts.ts";
 import { sessionCommandEnvironment } from "./session-display.ts";
-import { sessionBrowserEnvironment } from "./session-browser.ts";
+import { sessionBrowserEnvironment, sessionChromeDevtoolsArgs } from "./session-browser.ts";
 import { isBlankUserMessage } from "./message-display.ts";
 import { sessionNotificationTitle } from "./session-fork-name.ts";
 
@@ -1262,7 +1262,11 @@ async function startReservedRpcSession(
     });
     const builtins = subagentResources || chatOnly || sideChatTools
       ? undefined
-      : await createPiWebBuiltinExtensions({ agentDir, commandEnvironment });
+      : await createPiWebBuiltinExtensions({
+        agentDir,
+        commandEnvironment,
+        browserSpawnArgs: () => sessionChromeDevtoolsArgs(agentDir, sm.getSessionId()),
+      });
     // A side chat loads only `codemode`, where a normal session loads all three (ADR 0007).
     const sideBuiltins = sideChatTools ? await createSideChatBuiltinExtensions() : [];
     const subagentCodemode = subagentResources?.codemode

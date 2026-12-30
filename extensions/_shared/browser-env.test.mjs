@@ -21,6 +21,7 @@ import {
   envHeadedFromEnv,
   findSessionBrowserEntry,
   readBrowserSettings,
+  chromeDevtoolsMcpArgs,
   removeCustomBrowser,
   resolveChromiumBrowser,
   setGlobalBrowser,
@@ -265,6 +266,48 @@ test("Playwright cached executable lookup + MCP env mapping for chromium/firefox
     assert.equal(autoEnv.PLAYWRIGHT_MCP_BROWSER, "");
     assert.equal(autoEnv.PLAYWRIGHT_MCP_EXECUTABLE_PATH, chromeExe);
   } finally { rmSync(cache, { recursive: true, force: true }); }
+});
+
+test("chromeDevtoolsMcpArgs: auto/system/chromium/custom executables, firefox none, headed/headless", () => {
+  const settings = { version: 1, default: "auto", custom: [], sessions: {} };
+  // auto → system browser from PATH (Edge wins over Chrome), headless by default.
+  const autoArgs = chromeDevtoolsMcpArgs("default", settings, {
+    platform: "linux",
+    env: { PATH: "/opt/bin" },
+    exists: (p) => p === "/opt/bin/google-chrome" || p === "/opt/bin/microsoft-edge",
+  }).args;
+  assert.deepEqual(autoArgs, ["--headless", "--executablePath", "/opt/bin/microsoft-edge"]);
+  // Explicit headed override drops --headless; uninstalled explicit browser injects no executable.
+  const headedArgs = chromeDevtoolsMcpArgs("msedge", settings, {
+    platform: "linux", env: { PATH: "/opt/bin" }, exists: () => false, headedOverride: true,
+  }).args;
+  assert.deepEqual(headedArgs, []);
+  // Chromium → Playwright-cached executable.
+  const cache = tmpDir();
+  try {
+    const chromeExe = join(cache, "chromium-1243/chrome-linux64/chrome");
+    mkdirSync(join(chromeExe, ".."), { recursive: true });
+    writeFileSync(chromeExe, "");
+    const chromiumArgs = chromeDevtoolsMcpArgs("chromium", settings, {
+      platform: "linux", env: { PLAYWRIGHT_BROWSERS_PATH: cache }, exists: existsSync,
+    }).args;
+    assert.deepEqual(chromiumArgs, ["--headless", "--executablePath", chromeExe]);
+  } finally { rmSync(cache, { recursive: true, force: true }); }
+  // Firefox: chrome-only server — headless only, no executable.
+  const firefoxArgs = chromeDevtoolsMcpArgs("firefox", settings, { platform: "linux", env: {}, exists: () => false }).args;
+  assert.deepEqual(firefoxArgs, ["--headless"]);
+  // Custom chromium-family entry → its own path; startup env override is the last layer.
+  const withCustom = {
+    version: 1, default: "auto",
+    custom: [{ id: "c1", label: "My Chrome", path: "/opt/custom/chrome", family: "chromium" }],
+    sessions: {},
+  };
+  const customArgs = chromeDevtoolsMcpArgs("custom:c1", withCustom, { platform: "linux", env: {}, exists: () => false }).args;
+  assert.deepEqual(customArgs, ["--headless", "--executablePath", "/opt/custom/chrome"]);
+  const startupArgs = chromeDevtoolsMcpArgs("custom:c1", withCustom, {
+    platform: "linux", env: { AITI_BROWSER_EXECUTABLE: "/startup/exe" }, exists: () => false,
+  }).args;
+  assert.deepEqual(startupArgs, ["--headless", "--executablePath", "/startup/exe"]);
 });
 
 test("custom browser entries keep and update user-editable version/family", async () => {

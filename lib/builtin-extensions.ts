@@ -406,6 +406,7 @@ function createMcpBuiltins(
     commandEnvironment?: () => Record<string, string>;
     displayEnvironment?: () => Record<string, string>;
     browserEnvironment?: () => Record<string, string>;
+    browserSpawnArgs?: () => string[];
     gate?: (name: BuiltinExtensionName, factory: ExtensionFactory) => ExtensionFactory;
   },
 ): PiWebBuiltinExtensions {
@@ -432,6 +433,7 @@ function createMcpBuiltins(
                   ? { displayEnvironment: options.displayEnvironment }
                   : {}),
               ...(options.browserEnvironment ? { browserEnvironment: options.browserEnvironment } : {}),
+              ...(options.browserSpawnArgs ? { browserSpawnArgs: options.browserSpawnArgs } : {}),
             })),
             // The host already waited, and Stop ends its wait. The extension's own wait for
             // servers with `direct` tools, at a session's first prompt, ignores Stop.
@@ -513,6 +515,8 @@ export interface PiWebBuiltinExtensionsOptions {
    *  `displayEnvironment` is the legacy alias, still accepted for old callers. */
   commandEnvironment?: () => Record<string, string>;
   displayEnvironment?: () => Record<string, string>;
+  /** Per-session argv for chrome-devtools-mcp stdio servers (browser binding). */
+  browserSpawnArgs?: () => string[];
   /** Timing overrides for tests. */
   mcpHost?: Pick<McpHostOptions, "idleMs" | "promptWaitMs">;
 }
@@ -542,6 +546,7 @@ export async function createPiWebBuiltinExtensions(
       : options.displayEnvironment
         ? { displayEnvironment: options.displayEnvironment }
         : {}),
+    ...(options.browserSpawnArgs ? { browserSpawnArgs: options.browserSpawnArgs } : {}),
     ...(options.mcpHost ? { mcpHost: options.mcpHost } : {}),
   });
   return { extensions: [codemodeBuiltin(sandbox), ...extensions], mcpHost };

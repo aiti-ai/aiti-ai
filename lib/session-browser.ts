@@ -1,6 +1,7 @@
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
   addCustomBrowser,
+  chromeDevtoolsMcpArgs,
   findSessionBrowserBinding,
   findSessionBrowserEntry,
   relocateSessionBrowserBinding,
@@ -132,6 +133,18 @@ export function sessionBrowserEnvironment(
   const settings = readBrowserSettings(agentDir);
   const effective = effectiveBrowserChoiceForSessionId(settings, sessionId);
   return browserEnvForChoice(effective.choice, settings, { env: processEnv, sessionId }).env;
+}
+
+/** CLI args for chrome-devtools-mcp stdio servers under the session browser binding
+ *  (the server reads no browser env; see _shared/browser-env.ts chromeDevtoolsMcpArgs). */
+export function sessionChromeDevtoolsArgs(
+  agentDir: string,
+  sessionId?: string | null,
+  processEnv: NodeJS.ProcessEnv = process.env,
+): string[] {
+  const settings = readBrowserSettings(agentDir);
+  const effective = effectiveBrowserChoiceForSessionId(settings, sessionId);
+  return chromeDevtoolsMcpArgs(effective.choice, settings, { env: processEnv, sessionId }).args;
 }
 
 export function currentGlobalBrowserChoice(agentDir: string = getAgentDir()): BrowserChoice {

@@ -1,7 +1,7 @@
 import type { McpServerConfig, McpTransportFactory } from "@earendil-works/pi-coding-agent";
 import type { McpConfigFieldRef } from "./api-types.ts";
 import { findWebPasswordField, resolvedConfigValues, WEB_PASSWORD_VARIABLE, type McpResolvedConfigValue } from "./mcp-config-values.ts";
-import type { PiSdkInternals } from "./pi-sdk-internals.ts";
+import type { PiSdkInternals, StdioTransportOptions } from "./pi-sdk-internals.ts";
 import { sanitizeProjectCommandEnvironment } from "./project-command-env.ts";
 import { applyDisplayEnvironment } from "./session-display.ts";
 
@@ -29,6 +29,9 @@ export interface PiWebMcpTransportOptions {
   displayEnvironment?: () => Record<string, string>;
   /** Browser env without a session override (subagent MCP hosts / paths with no commandEnvironment). */
   browserEnvironment?: () => Record<string, string>;
+  /** Extra argv for chrome-devtools-mcp stdio servers, from the session browser binding
+   *  (the server reads no browser env); evaluated when a server connects. */
+  browserSpawnArgs?: () => string[];
   platform?: NodeJS.Platform;
 }
 
@@ -66,6 +69,41 @@ function serverEnvironment(
     environment[name] = value;
   }
   return environment;
+}
+
+/** Whether a stdio spawn launches chrome-devtools-mcp: direct bin, or via npx/bunx
+ *  (`-y chrome-devtools-mcp@latest`). Matches the package-name token only, so
+ *  unrelated args never trigger the translation. */
+export function isChromeDevtoolsMcpSpawn(options: { command: string; args?: readonly string[] }): boolean {
+  const token = /(?:^|[\\/@])chrome-devtools-mcp(@[^/\\]*)?([/\\]|$)/;
+  return [options.command, ...(options.args ?? [])].some((t) => token.test(String(t)));
+}
+
+/** Merge browser-binding argv into the server's argv; explicit user flags win.
+ *  Returns undefined when nothing was added (keep the original array). */
+export function mergeChromeDevtoolsArgs(
+  existing: readonly string[] | undefined,
+  extra: readonly string[],
+): string[] | undefined {
+  if (!extra.length) return undefined;
+  const out = (existing ?? []).map(String);
+  const joined = "\n" + out.join("\n") + "\n";
+  const explicitExecutable = /\n--(executablePath|channel|browserUrl|wsEndpoint|autoConnect)(=|\n|$)/.test(joined)
+    || /\n-u(=|\n|$)/.test(joined);
+  const explicitHeadless = /\n--(?:no-)?headless(?:=|\n|$)/.test(joined);
+  for (let i = 0; i < extra.length; i++) {
+    const flag = String(extra[i]);
+    if (flag === "--executablePath") {
+      const value = String(extra[i + 1] ?? "");
+      i++;
+      if (!explicitExecutable && value && !out.includes(value)) out.push("--executablePath", value);
+    } else if (flag === "--headless") {
+      if (!explicitHeadless) out.push("--headless");
+    } else {
+      out.push(flag);
+    }
+  }
+  return out.length === (existing ?? []).length ? undefined : out;
 }
 
 /**
@@ -106,10 +144,16 @@ export function createPiWebMcpTransportFactory(
     if (options.browserEnvironment) {
       sessionEnv = applyDisplayEnvironment(sessionEnv, options.browserEnvironment());
     }
-    return new internals.StdioTransport({
+    const finalOptions: StdioTransportOptions = {
       ...stdioOptions,
       env: serverEnvironment(sessionEnv, configured, platform),
       inheritEnv: false,
-    });
+    };
+    const spawnArgs = options.browserSpawnArgs?.() ?? [];
+    if (spawnArgs.length && isChromeDevtoolsMcpSpawn({ command: stdioOptions.command, args: stdioOptions.args })) {
+      const merged = mergeChromeDevtoolsArgs(stdioOptions.args, spawnArgs);
+      if (merged) finalOptions.args = merged;
+    }
+    return new internals.StdioTransport(finalOptions);
   };
 }
