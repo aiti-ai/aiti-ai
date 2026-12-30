@@ -11,7 +11,7 @@ This extension is part of the **aiti** ecosystem — a personal AI development w
 - Workbench & monorepo: <https://github.com/aiti-ai/aiti-ai>
 - Site: <https://aiti.pw>
 
-**Why HTML-first?** In the AI era, a presentation's first reader is increasingly an AI — and HTML is the format AI reads and writes best, as well as the richest presentation surface: structure, style and content live in one file, with native support for typography, vector graphics, layout, motion, audio, video and interaction, backed by the world's engineering momentum on the web platform. Our goal is to remove PowerPoint from the authoring workflow: HTML is the single source file you maintain; editing, previewing and presenting all happen in the browser, while PDF and PPTX (formatted or image) and video (via Video Studio) are exported on demand — all outputs, not the center of the workflow.
+**Why HTML-first?** In the AI era, a presentation's first creator — and increasingly even its first reader — is AI — and HTML is the format AI reads and writes best, as well as the richest presentation surface: structure, style and content live in one file, with native support for typography, vector graphics, layout, motion, audio, video and interaction, backed by the world's engineering momentum on the web platform. Our goal is to remove PowerPoint from the authoring workflow: HTML is the single source file you maintain; editing, previewing and presenting all happen in the browser, while PDF and PPTX (formatted or image) and video (via Video Studio) are exported on demand — all outputs, not the center of the workflow.
 
 - Preview a `*.ppt.html` deck one slide at a time, or present it full screen
   (keyboard, wheel, notes, autoplay).
