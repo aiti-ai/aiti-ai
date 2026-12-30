@@ -902,7 +902,7 @@ export function resolveChromiumBrowser(opts: ResolveChromiumOptions = {}): Resol
     }
     const auto = autoResolve();
     if (auto) return { ...auto, effectiveChoice: "auto", ...(warnings.length ? { warning: warnings.join("; ") } : {}) };
-    fail();
+    return fail();
   }
   const cid = customIdOf(requested);
   if (cid) {
@@ -911,32 +911,32 @@ export function resolveChromiumBrowser(opts: ResolveChromiumOptions = {}): Resol
       warnings.push(`custom browser ${requested} no longer exists; falling back to auto Chromium`);
       const auto = autoResolve();
       if (auto) return { ...auto, effectiveChoice: "auto", warning: warnings.join("; ") };
-      fail();
+      return fail();
     }
     if (entry.family !== "chromium") {
       warnings.push(`${entry.label} is a ${entry.family} browser; Chromium-only tools use auto Chromium instead`);
       const auto = autoResolve();
       if (auto) return { ...auto, effectiveChoice: "auto", warning: warnings.join("; ") };
-      fail();
+      return fail();
     }
     if (exists(entry.path)) return { executablePath: entry.path, source: "custom", effectiveChoice: requested };
     warnings.push(`custom browser path is missing: ${entry.path}; falling back to auto Chromium`);
     const auto = autoResolve();
     if (auto) return { ...auto, effectiveChoice: "auto", warning: warnings.join("; ") };
-    fail();
+    return fail();
   }
   if (requested === "firefox") {
     warnings.push("Firefox is not supported for Chromium-only tools; using auto Chromium");
     const auto = autoResolve();
     if (auto) return { ...auto, effectiveChoice: "auto", warning: warnings.join("; ") };
-    fail();
+    return fail();
   }
   const named = tryResolveNamed(requested as BuiltinBrowserChoice, { env, platform, exists, home: opts.home, bundled, settings, warnings });
   if (named) return { ...named, effectiveChoice: requested };
   warnings.push(`${requested} browser is not installed; falling back to auto Chromium`);
   const auto = autoResolve();
   if (auto) return { ...auto, effectiveChoice: "auto", warning: warnings.join("; ") };
-  fail();
+  return fail();
 }
 
 function tryResolveNamed(
