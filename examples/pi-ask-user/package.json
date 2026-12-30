@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/pi-ask-user",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "An ask_user tool for pi: the model asks up to four multiple-choice questions, in the terminal, RPC hosts, and Pi Web, with an optional note below the choices",
   "type": "module",
   "license": "MIT",
