@@ -21,7 +21,14 @@ import * as env from "./lib/env.js";
 import * as winDisplay from "./lib/win-display.js";
 import * as win from "./lib/win.js";
 import { normalizeLocale, tr, uiI18n } from "./lib/i18n.js";
-import { browserCatalog, startBrowserInstall, cancelBrowserInstall, installStates } from "./lib/browser-manager.js";
+import {
+  browserCatalog,
+  startBrowserInstall,
+  cancelBrowserInstall,
+  installStates,
+  inspectBrowserPath,
+  browseBrowserFs,
+} from "./lib/browser-manager.js";
 import { promises as fsPromises } from "node:fs";
 import { join as pathJoin, dirname as pathDirname } from "node:path";
 
@@ -1097,6 +1104,27 @@ export default {
       }
       if (action === "browsers" && p[1] === "install-status" && req.method === "GET") {
         return json({ ok: true, install: installStates() });
+      }
+      if (action === "browsers" && p[1] === "inspect" && req.method === "POST") {
+        const body = await parseBody(req);
+        const target = typeof body.path === "string" ? body.path.trim() : "";
+        if (!target) return json({ ok: false, error: "path is required", path: "", kind: "error", candidates: [] }, 400);
+        try {
+          const result = await inspectBrowserPath(target);
+          return json(result, result.ok ? 200 : 404);
+        } catch (error) {
+          return json({ ok: false, path: target, kind: "error", candidates: [], error: error instanceof Error ? error.message : String(error) }, 500);
+        }
+      }
+      if (action === "browsers" && p[1] === "browse-fs" && req.method === "POST") {
+        const body = await parseBody(req);
+        const dir = typeof body.dir === "string" ? body.dir.trim() : undefined;
+        try {
+          const result = browseBrowserFs(dir);
+          return json(result, result.ok ? 200 : 404);
+        } catch (error) {
+          return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500);
+        }
       }
 
       if (action === "status") {

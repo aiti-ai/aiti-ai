@@ -11,6 +11,7 @@ import {
   addCustomBrowser,
   effectiveBrowserChoiceForSessionId,
   findPlaywrightCachedExecutable,
+  playwrightCachedExecutableFor,
   findSessionBrowserBinding,
   relocateSessionBrowserBinding,
   browserEnvForChoice,
@@ -22,6 +23,7 @@ import {
   setGlobalBrowser,
   setSessionBrowser,
   systemBrowserCandidates,
+  updateCustomBrowser,
 } from "./browser-env.ts";
 
 function tmpDir() {
@@ -253,4 +255,68 @@ test("Playwright cached executable lookup + MCP env mapping for chromium/firefox
     assert.equal(autoEnv.PLAYWRIGHT_MCP_BROWSER, "");
     assert.equal(autoEnv.PLAYWRIGHT_MCP_EXECUTABLE_PATH, chromeExe);
   } finally { rmSync(cache, { recursive: true, force: true }); }
+});
+
+test("custom browser entries keep and update user-editable version/family", async () => {
+  const dir = tmpDir();
+  try {
+    const exe = join(dir, "custom-browser");
+    writeFileSync(exe, "#!/bin/sh\necho 'Google Chrome 121.0.1.0'\n");
+    chmodSync(exe, 0o755);
+    const added = await addCustomBrowser(dir, { path: exe, family: "chromium", version: "121.0.1.0", label: "My Chrome" });
+    assert.equal(added.entry.version, "121.0.1.0");
+    assert.equal(added.entry.label, "My Chrome");
+    const updated = await updateCustomBrowser(dir, added.entry.id, { label: "Edited", family: "firefox", version: "162.0" });
+    assert.equal(updated.entry.label, "Edited");
+    assert.equal(updated.entry.family, "firefox");
+    assert.equal(updated.entry.version, "162.0");
+    assert.equal(readBrowserSettings(dir).custom[0].version, "162.0");
+    const cleared = await updateCustomBrowser(dir, added.entry.id, { version: "" });
+    assert.equal(cleared.entry.version, undefined);
+    assert.equal("version" in readBrowserSettings(dir).custom[0], false);
+    await assert.rejects(() => updateCustomBrowser(dir, "c-missing", { label: "x" }), /unknown custom browser/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("system detection lists extra browsers while auto chromium ignores them", () => {
+  const os = {
+    platform: "linux",
+    env: { PATH: "/usr/bin" },
+    home: "/home/u",
+    exists: (p) => [
+      "/usr/bin/brave-browser",
+      "/usr/bin/firefox",
+      "/usr/bin/microsoft-edge",
+    ].includes(p),
+  };
+  const detected = detectSystemBrowsers(os);
+  assert.deepEqual(detected.map((b) => b.kind), ["msedge", "brave", "firefox"]);
+  assert.equal(detected.find((b) => b.kind === "firefox").family, "firefox");
+  assert.equal(detected.find((b) => b.kind === "brave").family, "chromium");
+  // auto chromium resolution stays on Edge instead of jumping to Brave
+  const resolved = resolveChromiumBrowser({ choice: "auto", settings: { version: 1, default: "auto", custom: [], sessions: {} }, bundledChromiumPath: null, env: os.env, platform: "linux", exists: os.exists });
+  assert.equal(resolved.source, "msedge");
+  assert.equal(resolved.executablePath, "/usr/bin/microsoft-edge");
+});
+
+test("playwrightCachedExecutableFor resolves an exact revision", () => {
+  const dir = tmpDir();
+  const cache = join(dir, "ms-playwright");
+  try {
+    const oldExe = join(cache, "chromium-1228", "chrome-linux64", "chrome");
+    const newExe = join(cache, "chromium-1243", "chrome-linux64", "chrome");
+    mkdirSync(join(cache, "chromium-1228", "chrome-linux64"), { recursive: true });
+    mkdirSync(join(cache, "chromium-1243", "chrome-linux64"), { recursive: true });
+    writeFileSync(oldExe, "");
+    writeFileSync(newExe, "");
+    const opts = { platform: "linux", env: { PLAYWRIGHT_BROWSERS_PATH: cache } };
+    assert.equal(playwrightCachedExecutableFor("chromium", "1228", opts), oldExe);
+    assert.equal(playwrightCachedExecutableFor("chromium", "1243", opts), newExe);
+    assert.equal(playwrightCachedExecutableFor("chromium", "9999", opts), null);
+    assert.equal(findPlaywrightCachedExecutable("chromium", opts), newExe);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -102,11 +102,16 @@ desktop section of the session picker is not rendered (the browser section works
 - Browser resolution priority: per-session choice > global default > startup environment
   (`AITI_BROWSER` / `AITI_BROWSER_EXECUTABLE`) > auto detection (system Edge → Chrome → Chromium →
   Playwright's bundled Chromium).
-- **Custom / download browsers** dialog: set the global default; lists system Edge/Chrome/Chromium
-  and the Playwright cache Chromium/Firefox; user-triggered downloads of Chromium/Firefox (installed
-  into the Playwright cache, adaptive official CDN ↔ npmmirror source, progress over the event bus,
-  cancelable); add custom browsers with a label + absolute path + engine family; Edge/Chrome are
-  only detected from the system with official download links when missing.
+- **Custom / download browsers** dialog: set the global default; lists installed system browsers
+  (Edge, Chrome, Chromium, Brave, Vivaldi, Opera, Firefox) with detected versions and the Playwright
+  cache Chromium/Firefox; shows each required version and compatibility warnings (system
+  Chromium-family must be ≥ 120; Playwright MCP pins patched Firefox builds); user-triggered
+  downloads/upgrades of Chromium/Firefox (installed into the Playwright cache, adaptive official
+  CDN ↔ npmmirror source, progress over the event bus, cancelable); add or edit custom browsers with
+  a directory/file picker (`browsers/browse-fs`), automatic type/version detection
+  (`browsers/inspect`, up to 5s probe), and editable label/family/version fields (`PUT
+  /api/browser-settings/custom`); Edge/Chrome are only detected from the system with official
+  download/upgrade links when missing or too old.
 - Applies to: local pi sessions' bash / stdio MCP (`PLAYWRIGHT_MCP_BROWSER` /
   `PLAYWRIGHT_MCP_EXECUTABLE_PATH`), external agent CLIs' global default, `aiti-video-studio`
   (job-level browser), `aiti-ppt` / `ppt-deck`. Already-connected MCP servers and running browsers

@@ -25,6 +25,7 @@ export interface CustomBrowserEntry {
   label: string;
   path: string;
   family: BrowserFamily;
+  version?: string;
   addedAt: string;
 }
 
@@ -52,7 +53,7 @@ const MAX_ENTRIES = 500;
 const QUEUE_KEY = Symbol.for("pi-web:browser-settings-write-queue");
 const CUSTOM_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
-type CustomInput = { label?: unknown; path?: unknown; family?: unknown };
+type CustomInput = { label?: unknown; path?: unknown; family?: unknown; version?: unknown };
 
 export class BrowserSettingsError extends Error {
   code: string;
@@ -111,8 +112,9 @@ function normalizeCustom(raw: unknown): CustomBrowserEntry | null {
   const path = typeof r.path === "string" && r.path.trim() ? r.path.trim() : null;
   if (!id || !path || !validFamily(r.family)) return null;
   const label = typeof r.label === "string" && r.label.trim() ? r.label.trim().slice(0, 80) : basename(path);
+  const version = typeof r.version === "string" && r.version.trim() ? r.version.trim().slice(0, 64) : undefined;
   const addedAt = typeof r.addedAt === "string" ? r.addedAt : new Date(0).toISOString();
-  return { id, label, path, family: r.family, addedAt };
+  return { id, label, path, family: r.family, ...(version ? { version } : {}), addedAt };
 }
 
 function readFile(agentDir: string): BrowserSettings {
@@ -346,11 +348,45 @@ export function addCustomBrowser(
         ? input.family
         : (() => { throw new BrowserSettingsError("invalid_family", "family must be chromium, firefox or webkit"); })();
     const label = typeof input.label === "string" && input.label.trim() ? input.label.trim().slice(0, 80) : basename(path);
+    const version = typeof input.version === "string" && input.version.trim() ? input.version.trim().slice(0, 64) : undefined;
     const settings = readFile(agentDir);
     let id = "";
     do { id = `c${Date.now().toString(36)}${randomBytes(2).toString("hex")}`; } while (settings.custom.some((c) => c.id === id));
-    const entry: CustomBrowserEntry = { id, label, path, family, addedAt: new Date().toISOString() };
+    const entry: CustomBrowserEntry = { id, label, path, family, ...(version ? { version } : {}), addedAt: new Date().toISOString() };
     settings.custom.push(entry);
+    writeFile(agentDir, settings);
+    return { settings, entry };
+  });
+}
+
+export function updateCustomBrowser(
+  agentDir: string,
+  id: unknown,
+  input: CustomInput,
+  opts: { platform?: NodeJS.Platform } = {},
+): Promise<{ settings: BrowserSettings; entry: CustomBrowserEntry }> {
+  return withQueue(agentDir, () => {
+    const cid = typeof id === "string" && CUSTOM_ID_RE.test(id) ? id : null;
+    if (!cid) throw new BrowserSettingsError("invalid_id", "valid custom browser id is required");
+    const settings = readFile(agentDir);
+    const existing = settings.custom.find((c) => c.id === cid);
+    if (!existing) throw new BrowserSettingsError("unknown_custom_browser", `unknown custom browser: ${cid}`, 404);
+    const platform = opts.platform ?? process.platform;
+    const path = input.path === undefined || input.path === "" ? existing.path : validateExecutablePath(input.path, platform);
+    const family = input.family === undefined || input.family === "" || input.family === "auto"
+      ? existing.family
+      : validFamily(input.family)
+        ? input.family
+        : (() => { throw new BrowserSettingsError("invalid_family", "family must be chromium, firefox or webkit"); })();
+    const label = typeof input.label === "string" && input.label.trim() ? input.label.trim().slice(0, 80) : existing.label;
+    const version = input.version === undefined
+      ? existing.version
+      : typeof input.version === "string" && input.version.trim()
+        ? input.version.trim().slice(0, 64)
+        : undefined;
+    const entry: CustomBrowserEntry = { ...existing, label, path, family, ...(version ? { version } : {}) };
+    if (!version) delete entry.version;
+    settings.custom = settings.custom.map((c) => (c.id === cid ? entry : c));
     writeFile(agentDir, settings);
     return { settings, entry };
   });
@@ -376,27 +412,41 @@ export function removeCustomBrowser(agentDir: string, id: unknown): Promise<Brow
 // System browser detection
 // ---------------------------------------------------------------------------
 
+export type SystemBrowserKind = "msedge" | "chrome" | "chromium" | "brave" | "vivaldi" | "opera" | "firefox";
 export interface SystemBrowserInfo {
-  kind: "msedge" | "chrome" | "chromium";
-  family: "chromium";
+  kind: SystemBrowserKind;
+  family: "chromium" | "firefox";
   name: string;
   path: string;
 }
 
-function browserKindOf(path: string): "msedge" | "chrome" | "chromium" {
+function browserKindOf(path: string): SystemBrowserKind {
   const lower = path.toLowerCase();
-  if (lower.includes("edge")) return "msedge";
+  if (lower.includes("msedge") || /(^|[\\/])microsoft[- ]?edge/.test(lower) || lower.includes("microsoft edge")) return "msedge";
+  if (lower.includes("firefox")) return "firefox";
+  if (lower.includes("brave")) return "brave";
+  if (lower.includes("vivaldi")) return "vivaldi";
+  if (lower.includes("opera")) return "opera";
   if (lower.includes("chrome")) return "chrome";
   return "chromium";
 }
 
-function browserNameOf(kind: "msedge" | "chrome" | "chromium"): string {
+function browserNameOf(kind: SystemBrowserKind): string {
   if (kind === "msedge") return "Microsoft Edge";
   if (kind === "chrome") return "Google Chrome";
+  if (kind === "brave") return "Brave";
+  if (kind === "vivaldi") return "Vivaldi";
+  if (kind === "opera") return "Opera";
+  if (kind === "firefox") return "Mozilla Firefox";
   return "Chromium";
 }
 
-/** Candidate system browser executables, Edge before Chrome before Chromium. */
+function browserFamilyOf(kind: SystemBrowserKind): "chromium" | "firefox" {
+  return kind === "firefox" ? "firefox" : "chromium";
+}
+
+/** Candidate system browser executables, ordered Edge -> Chrome -> Chromium -> other
+ *  common Chromium-based browsers -> Firefox. */
 export function systemBrowserCandidates(opts: { platform?: string; env?: NodeJS.ProcessEnv; home?: string } = {}): string[] {
   const platform = opts.platform ?? process.platform;
   const env = opts.env ?? process.env;
@@ -407,31 +457,46 @@ export function systemBrowserCandidates(opts: { platform?: string; env?: NodeJS.
     const out: string[] = [];
     for (const root of roots) out.push(winPath.join(root, "Microsoft", "Edge", "Application", "msedge.exe"));
     for (const root of roots) out.push(winPath.join(root, "Google", "Chrome", "Application", "chrome.exe"));
-    return [...new Set(out)];
+    out.push(winPath.join(env.LOCALAPPDATA || "", "Google", "Chrome", "Application", "chrome.exe"));
+    for (const root of roots) out.push(winPath.join(root, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"));
+    for (const root of roots) out.push(winPath.join(root, "Vivaldi", "Application", "vivaldi.exe"));
+    for (const root of roots) out.push(winPath.join(root, "Opera", "launcher.exe"));
+    if (env.LOCALAPPDATA) out.push(winPath.join(env.LOCALAPPDATA, "Programs", "Opera", "launcher.exe"));
+    for (const root of roots) out.push(winPath.join(root, "Mozilla Firefox", "firefox.exe"));
+    return [...new Set(out.filter(Boolean))];
   }
   if (platform === "darwin") {
     const home = opts.home ?? homedir();
     const appDirs = ["/Applications", posixPath.join(home, "Applications")];
+    const apps: Array<[string, string]> = [
+      ["Microsoft Edge.app", "Microsoft Edge"],
+      ["Google Chrome.app", "Google Chrome"],
+      ["Chromium.app", "Chromium"],
+      ["Brave Browser.app", "Brave Browser"],
+      ["Vivaldi.app", "Vivaldi"],
+      ["Opera.app", "Opera"],
+      ["Firefox.app", "firefox"],
+    ];
     const out: string[] = [];
-    for (const dir of appDirs) out.push(posixPath.join(dir, "Microsoft Edge.app", "Contents", "MacOS", "Microsoft Edge"));
-    for (const dir of appDirs) out.push(posixPath.join(dir, "Google Chrome.app", "Contents", "MacOS", "Google Chrome"));
-    for (const dir of appDirs) out.push(posixPath.join(dir, "Chromium.app", "Contents", "MacOS", "Chromium"));
+    for (const [app, bin] of apps) for (const dir of appDirs) out.push(posixPath.join(dir, app, "Contents", "MacOS", bin));
     return [...new Set(out)];
   }
   const pathDirs = String(env.PATH || "").split(delimiter).filter(Boolean);
   const dirs = [...new Set(["/usr/bin", "/usr/local/bin", "/snap/bin", ...pathDirs])];
   const out: string[] = [];
-  for (const name of ["microsoft-edge", "microsoft-edge-stable"]) {
-    for (const dir of dirs) out.push(posixPath.join(dir, name));
-  }
+  const addNames = (names: string[]) => { for (const name of names) for (const dir of dirs) out.push(posixPath.join(dir, name)); };
+  addNames(["microsoft-edge", "microsoft-edge-stable"]);
   out.push("/opt/microsoft/msedge/msedge");
-  for (const name of ["google-chrome", "google-chrome-stable"]) {
-    for (const dir of dirs) out.push(posixPath.join(dir, name));
-  }
+  addNames(["google-chrome", "google-chrome-stable"]);
   out.push("/opt/google/chrome/chrome");
-  for (const name of ["chromium", "chromium-browser"]) {
-    for (const dir of dirs) out.push(posixPath.join(dir, name));
-  }
+  addNames(["chromium", "chromium-browser"]);
+  addNames(["brave-browser", "brave"]);
+  out.push("/opt/brave.com/brave/brave-browser");
+  addNames(["vivaldi-stable", "vivaldi"]);
+  out.push("/opt/vivaldi/vivaldi");
+  addNames(["opera"]);
+  addNames(["firefox"]);
+  out.push("/usr/lib/firefox/firefox", "/snap/bin/firefox");
   return [...new Set(out)];
 }
 
@@ -443,7 +508,7 @@ export function detectSystemBrowsers(opts: { platform?: string; env?: NodeJS.Pro
     if (!exists(candidate)) continue;
     const kind = browserKindOf(candidate);
     const found = out.find((b) => b.kind === kind);
-    if (!found) out.push({ kind, family: "chromium", name: browserNameOf(kind), path: candidate });
+    if (!found) out.push({ kind, family: browserFamilyOf(kind), name: browserNameOf(kind), path: candidate });
   }
   return out;
 }
@@ -460,6 +525,40 @@ export function playwrightCacheRoots(opts: { platform?: string; env?: NodeJS.Pro
   return [join(home, ".cache", "ms-playwright")];
 }
 
+function playwrightExecRelPaths(kind: "chromium" | "firefox", platform: string): string[] {
+  if (kind === "chromium") {
+    return platform === "win32"
+      ? ["chrome-win64/chrome.exe", "chrome-win/chrome.exe"]
+      : platform === "darwin"
+        ? ["chrome-mac/Chromium.app/Contents/MacOS/Chromium", "chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium", "chrome-mac-x64/Chromium.app/Contents/MacOS/Chromium"]
+        : ["chrome-linux64/chrome", "chrome-linux/chrome"];
+  }
+  return platform === "win32"
+    ? ["firefox/firefox.exe"]
+    : platform === "darwin"
+      ? ["firefox/Nightly.app/Contents/MacOS/firefox", "firefox/firefox"]
+      : ["firefox/firefox"];
+}
+
+/** Resolve an exact Playwright browser-cache revision's executable (null when not installed). */
+export function playwrightCachedExecutableFor(
+  kind: "chromium" | "firefox",
+  revision: string | number,
+  opts: { platform?: string; env?: NodeJS.ProcessEnv; home?: string; exists?: (p: string) => boolean } = {},
+): string | null {
+  const platform = opts.platform ?? process.platform;
+  const exists = opts.exists ?? existsSync;
+  const rev = String(revision || "").trim();
+  if (!/^\d+$/.test(rev)) return null;
+  for (const root of playwrightCacheRoots(opts)) {
+    for (const relPath of playwrightExecRelPaths(kind, platform)) {
+      const candidate = join(root, `${kind}-${rev}`, ...relPath.split("/"));
+      if (exists(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
 /** Find an installed Playwright-cached Chromium/Firefox executable (newest revision wins). */
 export function findPlaywrightCachedExecutable(
   kind: "chromium" | "firefox",
@@ -467,17 +566,7 @@ export function findPlaywrightCachedExecutable(
 ): string | null {
   const platform = opts.platform ?? process.platform;
   const exists = opts.exists ?? existsSync;
-  const rel: string[] = kind === "chromium"
-    ? (platform === "win32"
-      ? ["chrome-win64/chrome.exe", "chrome-win/chrome.exe"]
-      : platform === "darwin"
-        ? ["chrome-mac/Chromium.app/Contents/MacOS/Chromium", "chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium", "chrome-mac-x64/Chromium.app/Contents/MacOS/Chromium"]
-        : ["chrome-linux64/chrome", "chrome-linux/chrome"])
-    : (platform === "win32"
-      ? ["firefox/firefox.exe"]
-      : platform === "darwin"
-        ? ["firefox/Nightly.app/Contents/MacOS/firefox", "firefox/firefox"]
-        : ["firefox/firefox"]);
+  const rel = playwrightExecRelPaths(kind, platform);
   const re = new RegExp(`^${kind}-(\\d+)$`);
   for (const root of playwrightCacheRoots(opts)) {
     let entries: string[] = [];
@@ -501,7 +590,7 @@ export function findPlaywrightCachedExecutable(
 }
 
 export function resolveSystemBrowserForKind(
-  kind: "msedge" | "chrome" | "chromium",
+  kind: SystemBrowserKind,
   opts: { platform?: string; env?: NodeJS.ProcessEnv; exists?: (path: string) => boolean; home?: string } = {},
 ): SystemBrowserInfo | null {
   return detectSystemBrowsers(opts).find((b) => b.kind === kind) ?? null;
@@ -552,7 +641,8 @@ export function browserEnvForChoice(choice: SessionBrowserChoice | undefined, se
       else if (startupToken === "chrome") keys.PLAYWRIGHT_MCP_BROWSER = "chrome";
       else if (startupToken === "firefox") keys.PLAYWRIGHT_MCP_BROWSER = "firefox";
     } else {
-      const detected = detectSystemBrowsers({ platform, env, exists, home: opts.home })[0];
+      const detected = detectSystemBrowsers({ platform, env, exists, home: opts.home })
+        .find((b) => b.kind === "msedge" || b.kind === "chrome" || b.kind === "chromium");
       if (detected?.kind === "msedge") keys.PLAYWRIGHT_MCP_BROWSER = "msedge";
       else if (detected?.kind === "chrome") keys.PLAYWRIGHT_MCP_BROWSER = "chrome";
       else {
@@ -657,8 +747,9 @@ export function resolveChromiumBrowser(opts: ResolveChromiumOptions = {}): Resol
   const autoResolve = (): { executablePath: string; source: string } | null => {
     const startupExe = String(env.AITI_BROWSER_EXECUTABLE || "").trim();
     if (startupExe && exists(startupExe)) return { executablePath: startupExe, source: "env" };
-    const sys = detectSystemBrowsers({ platform, env, exists, home: opts.home });
-    if (sys[0]) return { executablePath: sys[0].path, source: sys[0].kind };
+    const sys = detectSystemBrowsers({ platform, env, exists, home: opts.home })
+      .find((b) => b.kind === "msedge" || b.kind === "chrome" || b.kind === "chromium");
+    if (sys) return { executablePath: sys.path, source: sys.kind };
     if (bundled) return { executablePath: bundled, source: "playwright" };
     return null;
   };

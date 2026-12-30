@@ -9,6 +9,7 @@ import {
   getBrowserSettingsPath,
   readBrowserSettings,
   removeCustomBrowser,
+  updateCustomBrowser,
   setGlobalBrowser,
   setSessionBrowser,
   type BrowserChoice,
@@ -65,9 +66,17 @@ export async function setGlobalBrowserValue(agentDir: string, value: unknown): P
 
 export async function addCustomBrowserValue(
   agentDir: string,
-  input: { label?: unknown; path?: unknown; family?: unknown },
+  input: { label?: unknown; path?: unknown; family?: unknown; version?: unknown },
 ): Promise<{ settings: BrowserSettings; entry: CustomBrowserEntry }> {
   return addCustomBrowser(agentDir, input);
+}
+
+export async function updateCustomBrowserValue(
+  agentDir: string,
+  id: unknown,
+  input: { label?: unknown; path?: unknown; family?: unknown; version?: unknown },
+): Promise<{ settings: BrowserSettings; entry: CustomBrowserEntry }> {
+  return updateCustomBrowser(agentDir, id, input);
 }
 
 export async function removeCustomBrowserValue(agentDir: string, id: unknown): Promise<BrowserSettings> {
