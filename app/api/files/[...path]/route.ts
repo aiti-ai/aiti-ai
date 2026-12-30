@@ -779,25 +779,6 @@ function isEditableFile(filePath: string, allowedRoots: Set<string>): boolean {
   }
 }
 
-/**
- * Internal entry for the streams hub (lib/stream-hub): the browser never puts a
- * file path in a GET URL (see GET's ticket contract), but the hub resolves its
- * watch URL server-side and needs the same watch stream with the same access
- * checks. Only app/api/streams/route.ts calls this directly.
- */
-export async function handleStreamHubFileWatch(
-  request: NextRequest,
-  segments: string[],
-  type: string,
-): Promise<Response> {
-  if (type !== "watch") return new Response(null, { status: 404 });
-  try {
-    return await handleFileRequest(request, filePathFromApiSegments(segments), "watch", request.nextUrl.searchParams.get("sessionId"), false);
-  } catch {
-    return new Response(null, { status: 404 });
-  }
-}
-
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ path: string[] }> }

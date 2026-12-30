@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GET as agentEvents } from "@/app/api/agent/[id]/events/route";
 import { GET as extensionEvents } from "@/app/api/extensions/[...path]/route";
-import { handleStreamHubFileWatch } from "@/app/api/files/[...path]/route";
+import { GET as fileEvents } from "@/app/api/files/[...path]/route";
 import { GET as terminalEvents } from "@/app/api/terminal/events/route";
 import { getStreamHub, openStreamHub } from "@/lib/stream-hub";
 import { parseStreamHubChanges, STREAM_HUB_ID, type StreamHubChanges } from "@/lib/stream-hub-wire";
+import { issueFileTicket } from "@/lib/file-ticket";
+import { filePathFromApiSegments } from "@/lib/paths";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -39,7 +41,13 @@ async function answer(url: string, request: NextRequest, signal: AbortSignal): P
     return extensionEvents(inner, { params: Promise.resolve({ path: rest }) });
   }
   if (api === "api" && area === "files" && inner.nextUrl.searchParams.get("type") === "watch") {
-    return handleStreamHubFileWatch(inner, rest, "watch");
+    // The fork's GET /api/files only accepts ticket URLs; exchange an internal one-shot
+    // ticket for the already-resolved path and hand the request to the normal route.
+    const issued = issueFileTicket(filePathFromApiSegments(rest), "watch");
+    const ticketUrl = new URL(innerUrl);
+    ticketUrl.pathname = `/api/files/_t/${encodeURIComponent(issued.ticket)}`;
+    const ticketRequest = new NextRequest(ticketUrl, { headers, signal });
+    return fileEvents(ticketRequest, { params: Promise.resolve({ path: ["_t", issued.ticket] }) });
   }
   return new Response(null, { status: 404 });
 }
