@@ -439,6 +439,7 @@ html.dark .ppt-pubbox { color-scheme: dark; }
   .ppt-body { flex-direction: column; }
   .ppt-lib { display: none; width: auto; max-height: none; flex: 1 1 auto; min-height: 0; border-right: none; border-bottom: none; overflow: hidden; }
   .ppt-panel.ppt-m-lib .ppt-lib { display: flex; }
+  .ppt-lib-head, .ppt-lib-strip { display: none; }
   .ppt-panel.ppt-m-lib .ppt-work { display: none; }
   .ppt-work { flex: 1 1 auto; }
   .ppt-main { flex-direction: column; flex: 1 1 auto; min-height: 0; }
@@ -788,6 +789,10 @@ const CSS_V2 = `
 .ppt-optslabel { font-size: 12px; font-weight: 600; margin: 6px 0 4px; color: var(--text, #1a1a1a); }
 .ppt-mobile-export { display: none; }
 .ppt-compact-only { display: none !important; }
+.ppt-lib { position: relative; }
+.ppt-lib-head { height: 34px; flex: 0 0 34px; display: flex; align-items: center; justify-content: space-between; padding: 0 4px 0 12px; border-bottom: 1px solid var(--border, #e0e0e0); font-size: 11.5px; font-weight: 600; color: var(--text-muted, #666); }
+.ppt-lib.collapsed { display: none; }
+.ppt-lib-strip { width: 34px; flex: 0 0 34px; display: flex; flex-direction: column; align-items: center; padding-top: 8px; background: var(--bg-panel, #f5f5f5); border-right: 1px solid var(--border, #e0e0e0); box-sizing: border-box; }
 
 @media (max-width: 1180px) {
   .ppt-hbtn-label { max-width: 84px; }
@@ -803,8 +808,7 @@ const CSS_V2 = `
   .ppt-v2-actions .ppt-hbtn { padding: 0 8px; }
   .ppt-head { gap: 4px; padding: 0 8px; }
   .ppt-v2-title { max-width: 120px; }
-  .ppt-rail { display: none; }
-  .ppt-act-rail { display: none !important; }
+  .ppt-rail { position: absolute; left: 0; top: 0; bottom: 0; z-index: 24; width: 156px; flex: none; box-shadow: 8px 0 24px rgba(0,0,0,.22); background: var(--bg, #fff); }
   .ppt-ai-mark { display: none; }
   .ppt-ai { padding: 6px 10px; }
   .ppt-ai-scope { max-width: 96px; }
@@ -966,6 +970,7 @@ const PPT_ICONS: Record<string, string[]> = {
   "chevron-left": ["m15 18-6-6 6-6"],
   "chevron-right": ["m9 18 6-6-6-6"],
   "chevrons-left": ["m11 17-5-5 5-5", "m18 17-5-5 5-5"],
+  "chevrons-right": ["m6 17 5-5-5-5", "m13 17 5-5-5-5"],
   plus: ["M5 12h14", "M12 5v14"],
   check: ["M20 6 9 17l-5-5"],
   x: ["M18 6 6 18", "m6 6 12 12"],
@@ -1589,6 +1594,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   const [tplTag, setTplTag] = useState("");
   const [newLang, setNewLang] = useState<"zh" | "en">(readNewLang);
   const [libBusy, setLibBusy] = useState(false);
+  const [libCollapsed, setLibCollapsed] = useState<boolean>(() => { try { return localStorage.getItem("aiti-ppt:lib-collapsed") === "1"; } catch { return false; } });
   const [libMsg, setLibMsg] = useState("");
   const [batchMsg, setBatchMsg] = useState("");
   const [mobileTab, setMobileTab] = useState<MobileTab>(embedded || filePath ? "preview" : "lib");
@@ -5502,6 +5508,11 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     const step = e.shiftKey ? 8 : 2;
     patchSplitLeft(splitLeftPctRef.current + (e.key === "ArrowRight" ? step : -step), true);
   }
+  function toggleLibCollapsed(next?: boolean) {
+    const v = typeof next === "boolean" ? next : !libCollapsed;
+    setLibCollapsed(v);
+    try { localStorage.setItem("aiti-ppt:lib-collapsed", v ? "1" : "0"); } catch { /* ignore */ }
+  }
   function setLeftPanelMode(mode: LeftPanelMode) {
     setLeftPanel(mode);
     try { localStorage.setItem(LEFT_PANEL_KEY, mode); } catch { /* ignore */ }
@@ -5796,7 +5807,18 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
         </div>
 
         <div className="ppt-body">
-          {embedded ? null : (            <aside className="ppt-lib">
+          {embedded ? null : (
+            <>
+              {libCollapsed ? (
+                <aside className="ppt-lib-strip" aria-label="演示库">
+                  <button type="button" className="ppt-icbtn" title="展开演示库" aria-label="展开演示库" onClick={() => toggleLibCollapsed(false)}><Ic name="chevrons-right" size={14} /></button>
+                </aside>
+              ) : null}
+              <aside className={"ppt-lib" + (libCollapsed ? " collapsed" : "")}>
+              <div className="ppt-lib-head">
+                <span>演示库</span>
+                <button type="button" className="ppt-icbtn" title="收起演示库" aria-label="收起演示库" onClick={() => toggleLibCollapsed(true)}><Ic name="chevrons-left" size={14} /></button>
+              </div>
               <div className="ppt-lib-top">
                 <input className="ppt-lib-input" placeholder="搜索演示…" value={libSearch} onChange={(e: any) => setLibSearch((e.target as HTMLInputElement).value)} />
                 <button className="ppt-btn primary ppt-newbtn" onClick={openNewDialog}>＋ 新建演示</button>
@@ -5848,7 +5870,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                 {error ? <div className="ppt-msg err ppt-lib-err">{error}</div> : null}
                 {batchMsg ? <div className="ppt-muted">{batchMsg}</div> : null}
               </div>
-            </aside>)}
+            </aside>
+            </>
+          )}
           <div className="ppt-work">
             <div className="ppt-mobile-export">
               <button type="button" className="ppt-hbtn outline" onClick={() => openExportCenter("pptx")}><Ic name="download" size={15} />导出 PPTX</button>
