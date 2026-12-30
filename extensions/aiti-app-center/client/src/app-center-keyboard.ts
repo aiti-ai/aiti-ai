@@ -1,35 +1,134 @@
 /**
  * app-center-keyboard — pure keyboard helpers for the App Center.
  *
- * Kept JSX-free so node --test exercises the selection, Escape layering and
- * type-to-search rules without a DOM. The shared list-nav semantics (up/down
- * walk, page moves, Home/End) stay in @aiti-ai/ext-shared/list-nav so App
- * Center and the directory picker feel the same.
+ * Kept JSX-free so node --test exercises grid navigation, Escape layering and
+ * type-to-search rules without a DOM. Arrow navigation uses the measured item
+ * boxes: Up/Down walk one visual row (nearest horizontal position), Left/Right
+ * walk within the row. At the first row ArrowUp behaves like ArrowLeft; at the
+ * last row ArrowDown behaves like ArrowRight (a single-row grid therefore uses
+ * Up/Down as Left/Right too). PageUp/PageDown/Home/End follow the row-major
+ * visual order.
  */
-import { isListNavKey, nextListIndex, type ListNavKey } from "@aiti-ai/ext-shared/list-nav";
+import { nextListIndex } from "@aiti-ai/ext-shared/list-nav";
 
-export type AppCenterNavKey = ListNavKey;
+export type AppCenterNavKey = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "PageUp" | "PageDown" | "Home" | "End";
+
+const NAV_KEYS: ReadonlySet<string> = new Set<AppCenterNavKey>([
+  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown",
+]);
 
 /** The keys that move the active App Center item. */
 export function isAppCenterNavKey(key: string): key is AppCenterNavKey {
-  return isListNavKey(key);
+  return NAV_KEYS.has(key);
+}
+
+/** One navigable item's viewport box (from getBoundingClientRect). */
+export interface NavItemBox {
+  id: string;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** Group boxes into visual rows by top coordinate (tolerant of sub-pixel differences). */
+function buildRows(items: readonly NavItemBox[]): NavItemBox[][] {
+  const sorted = [...items].sort((a, b) => (a.top - b.top) || (a.left - b.left));
+  const rows: NavItemBox[][] = [];
+  const rowTops: number[] = [];
+  for (const item of sorted) {
+    const h = Math.max(1, item.bottom - item.top);
+    const last = rows.length - 1;
+    if (last >= 0) {
+      const refTop = rowTops[last];
+      const refH = Math.max(1, rows[last][0].bottom - rows[last][0].top);
+      const tolerance = Math.max(4, Math.min(h, refH) * 0.35);
+      if (Math.abs(item.top - refTop) <= tolerance) {
+        rows[last].push(item);
+        continue;
+      }
+    }
+    rows.push([item]);
+    rowTops.push(item.top);
+  }
+  for (const row of rows) row.sort((a, b) => a.left - b.left);
+  return rows;
+}
+
+function nearestInRow(row: readonly NavItemBox[], current: NavItemBox): NavItemBox {
+  const currentCenter = (current.left + current.right) / 2;
+  let best = row[0];
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const item of row) {
+    const center = (item.left + item.right) / 2;
+    const distance = Math.abs(center - currentCenter);
+    if (distance < bestDistance - 0.01) {
+      best = item;
+      bestDistance = distance;
+    }
+  }
+  return best;
 }
 
 /**
- * Next active item id for a navigation key. `null` means "back in the input /
- * no highlight": ArrowUp from the first item leaves the list, matching Search
- * Everywhere. Page moves use the visible page size; Home/End jump to the ends.
+ * Next active item id for a navigation key. `null` means "no highlight / still
+ * in the input": Down/Right with no active item selects the first item,
+ * Up/Left stays unselected (Search Everywhere semantics).
  */
 export function nextActiveId(
-  orderedIds: readonly string[],
+  items: readonly NavItemBox[],
   activeId: string | null,
   key: string,
   pageSize = 8,
 ): string | null {
-  if (!isAppCenterNavKey(key) || orderedIds.length === 0) return activeId;
-  const current = activeId ? orderedIds.indexOf(activeId) : -1;
-  const index = nextListIndex(current, orderedIds.length, key, pageSize);
-  return index < 0 ? null : orderedIds[index] ?? null;
+  if (!isAppCenterNavKey(key) || items.length === 0) return activeId;
+  const rows = buildRows(items);
+  const flat = rows.flat();
+  const currentIndex = activeId ? flat.findIndex((item) => item.id === activeId) : -1;
+
+  if (currentIndex < 0) {
+    if (key === "ArrowDown" || key === "ArrowRight" || key === "Home") return flat[0]?.id ?? null;
+    if (key === "End") return flat[flat.length - 1]?.id ?? null;
+    if (key === "PageDown") {
+      const next = nextListIndex(-1, flat.length, "PageDown", pageSize);
+      return next < 0 ? null : flat[next]?.id ?? null;
+    }
+    return null;
+  }
+
+  if (key === "Home") return flat[0]?.id ?? null;
+  if (key === "End") return flat[flat.length - 1]?.id ?? null;
+  if (key === "PageDown" || key === "PageUp") {
+    const next = nextListIndex(currentIndex, flat.length, key, pageSize);
+    return next < 0 ? null : flat[next]?.id ?? null;
+  }
+
+  const current = flat[currentIndex];
+  let rowIndex = 0;
+  let colIndex = 0;
+  for (let r = 0; r < rows.length; r += 1) {
+    const c = rows[r].findIndex((item) => item.id === current.id);
+    if (c >= 0) {
+      rowIndex = r;
+      colIndex = c;
+      break;
+    }
+  }
+  const row = rows[rowIndex];
+  const moveLeft = (): string => row[Math.max(0, colIndex - 1)]?.id ?? current.id;
+  const moveRight = (): string => row[Math.min(row.length - 1, colIndex + 1)]?.id ?? current.id;
+
+  if (key === "ArrowLeft") return moveLeft();
+  if (key === "ArrowRight") return moveRight();
+  if (key === "ArrowUp") {
+    if (rowIndex <= 0) return moveLeft();
+    return nearestInRow(rows[rowIndex - 1], current).id;
+  }
+  if (key === "ArrowDown") {
+    if (rowIndex >= rows.length - 1) return moveRight();
+    return nearestInRow(rows[rowIndex + 1], current).id;
+  }
+  return current.id;
 }
 
 export type EscapeLayer = "history" | "info" | "query" | "edit" | "close" | "release";

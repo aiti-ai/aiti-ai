@@ -37,7 +37,7 @@ import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
 import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
 import { SearchHistoryClock, SearchHistoryList, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 import { stepSearchHistory, type HistoryWalk } from "@aiti-ai/ext-shared/search-history";
-import { isAppCenterNavKey, isEditableTarget, isInteractiveTarget, isSearchRedirectKey, nextActiveId, nextEscapeLayer } from "./app-center-keyboard";
+import { isAppCenterNavKey, isEditableTarget, isInteractiveTarget, isSearchRedirectKey, nextActiveId, nextEscapeLayer, type NavItemBox } from "./app-center-keyboard";
 
 /** 触屏（无 hover）：卡片右上角 ☆/? 常显（方案 §5.2）。 */
 const IS_TOUCH = typeof matchMedia === "function" && matchMedia("(hover: none)").matches;
@@ -639,18 +639,22 @@ export function AppCenter(props: {
     }
   }, []);
 
-  const collectNavIds = useCallback((): string[] => {
+  const collectNavItems = useCallback((): NavItemBox[] => {
     const root = rootRef.current;
     if (!root) return [];
-    const ids: string[] = [];
+    const items: NavItemBox[] = [];
+    const seen = new Set<string>();
     const nodes = root.querySelectorAll<HTMLElement>("[data-app-card], [data-app-toggle-row]");
     for (const node of Array.from(nodes)) {
       if (node.closest("[data-app-info-sheet]")) continue;
-      if (typeof node.getClientRects === "function" && node.getClientRects().length === 0) continue;
       const id = node.getAttribute("data-app-card") ?? node.getAttribute("data-app-toggle-row");
-      if (id && !ids.includes(id)) ids.push(id);
+      if (!id || seen.has(id)) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      seen.add(id);
+      items.push({ id, left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
     }
-    return ids;
+    return items;
   }, []);
 
   const visiblePageSize = useCallback((): number => {
@@ -1025,10 +1029,21 @@ export function AppCenter(props: {
       return;
     }
     if (isAppCenterNavKey(key)) {
-      const ids = collectNavIds();
-      if (ids.length === 0) return;
+      if (key === "ArrowLeft" || key === "ArrowRight") {
+        const input = e.currentTarget as HTMLInputElement;
+        const length = input.value.length;
+        const start = input.selectionStart ?? length;
+        const end = input.selectionEnd ?? length;
+        if (length > 0) {
+          if (start !== end) return; // collapse the selection natively first
+          if (key === "ArrowLeft" && start > 0) return;
+          if (key === "ArrowRight" && end < length) return;
+        }
+      }
+      const items = collectNavItems();
+      if (items.length === 0) return;
       e.preventDefault();
-      setActiveId(nextActiveId(ids, activeId, key, visiblePageSize()));
+      setActiveId(nextActiveId(items, activeId, key, visiblePageSize()));
       return;
     }
     if (key === "Enter") {
@@ -1051,8 +1066,8 @@ export function AppCenter(props: {
     if (infoId) return;
     if (isAppCenterNavKey(e.key)) {
       e.preventDefault();
-      const ids = collectNavIds();
-      if (ids.length > 0) setActiveId(nextActiveId(ids, activeId, e.key, visiblePageSize()));
+      const items = collectNavItems();
+      if (items.length > 0) setActiveId(nextActiveId(items, activeId, e.key, visiblePageSize()));
       inputRef.current?.focus({ preventScroll: true });
       return;
     }

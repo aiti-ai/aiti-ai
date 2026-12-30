@@ -1,5 +1,5 @@
 /**
- * app-center-keyboard tests — pure selection, Escape layering and type-to-search rules.
+ * app-center-keyboard tests — pure grid navigation, Escape layering and type-to-search rules.
  *
  * Run: node --experimental-strip-types --test client/src/app-center-keyboard.test.mjs
  */
@@ -15,26 +15,67 @@ import {
   nextEscapeLayer,
 } from "./app-center-keyboard.ts";
 
-test("nextActiveId: arrows walk items and ArrowUp from the first clears the selection", () => {
-  const ids = ["a", "b", "c"];
-  assert.equal(nextActiveId(ids, null, "ArrowDown"), "a");
-  assert.equal(nextActiveId(ids, "a", "ArrowDown"), "b");
-  assert.equal(nextActiveId(ids, "c", "ArrowDown"), "c");
-  assert.equal(nextActiveId(ids, "b", "ArrowUp"), "a");
-  assert.equal(nextActiveId(ids, "a", "ArrowUp"), null);
-  assert.equal(nextActiveId([], null, "ArrowDown"), null);
-  assert.equal(nextActiveId(ids, "missing", "ArrowDown"), "a");
+// A 3-column grid: row0 a b c, row1 d e f, row2 g h (uneven last row).
+function box(id, col, row, cols = 3) {
+  return { id, left: col * 60, top: row * 80, right: col * 60 + 52, bottom: row * 80 + 60 };
+}
+const GRID = [
+  box("a", 0, 0), box("b", 1, 0), box("c", 2, 0),
+  box("d", 0, 1), box("e", 1, 1), box("f", 2, 1),
+  box("g", 0, 2), box("h", 1, 2),
+];
+
+test("grid: Left/Right move within the row and clamp at row edges", () => {
+  assert.equal(nextActiveId(GRID, "a", "ArrowRight"), "b");
+  assert.equal(nextActiveId(GRID, "b", "ArrowRight"), "c");
+  assert.equal(nextActiveId(GRID, "c", "ArrowRight"), "c");
+  assert.equal(nextActiveId(GRID, "b", "ArrowLeft"), "a");
+  assert.equal(nextActiveId(GRID, "a", "ArrowLeft"), "a");
+  assert.equal(nextActiveId(GRID, "e", "ArrowRight"), "f");
 });
 
-test("nextActiveId: page moves use pageSize, Home/End jump to the ends", () => {
-  const ids = Array.from({ length: 30 }, (_, index) => `i${index}`);
+test("grid: Up/Down move one row keeping the column (nearest x on uneven rows)", () => {
+  assert.equal(nextActiveId(GRID, "b", "ArrowDown"), "e");
+  assert.equal(nextActiveId(GRID, "e", "ArrowDown"), "h");
+  assert.equal(nextActiveId(GRID, "b", "ArrowUp"), "a");
+  assert.equal(nextActiveId(GRID, "e", "ArrowUp"), "b");
+  assert.equal(nextActiveId(GRID, "c", "ArrowDown"), "f");
+  assert.equal(nextActiveId(GRID, "f", "ArrowDown"), "h");
+  assert.equal(nextActiveId(GRID, "h", "ArrowUp"), "e");
+});
+
+test("grid: first row ArrowUp acts as ArrowLeft; last row ArrowDown acts as ArrowRight", () => {
+  assert.equal(nextActiveId(GRID, "b", "ArrowUp"), "a");
+  assert.equal(nextActiveId(GRID, "a", "ArrowUp"), "a");
+  assert.equal(nextActiveId(GRID, "g", "ArrowDown"), "h");
+  assert.equal(nextActiveId(GRID, "h", "ArrowDown"), "h");
+});
+
+test("single-row grid: Up/Down become Left/Right", () => {
+  const row = [box("a", 0, 0), box("b", 1, 0), box("c", 2, 0)];
+  assert.equal(nextActiveId(row, "b", "ArrowUp"), "a");
+  assert.equal(nextActiveId(row, "b", "ArrowDown"), "c");
+  assert.equal(nextActiveId(row, "c", "ArrowDown"), "c");
+});
+
+test("grid: no active item selects first on Down/Right/Home, last on End", () => {
+  assert.equal(nextActiveId(GRID, null, "ArrowDown"), "a");
+  assert.equal(nextActiveId(GRID, null, "ArrowRight"), "a");
+  assert.equal(nextActiveId(GRID, null, "ArrowUp"), null);
+  assert.equal(nextActiveId(GRID, null, "ArrowLeft"), null);
+  assert.equal(nextActiveId(GRID, null, "Home"), "a");
+  assert.equal(nextActiveId(GRID, null, "End"), "h");
+  assert.equal(nextActiveId([], null, "ArrowDown"), null);
+});
+
+test("grid: PageUp/PageDown jump in visual row-major order; Home/End reach ends", () => {
+  const ids = Array.from({ length: 30 }, (_, index) => box(`i${index}`, index % 5, Math.floor(index / 5), 5));
   assert.equal(nextActiveId(ids, "i0", "PageDown", 10), "i10");
   assert.equal(nextActiveId(ids, "i15", "PageUp", 10), "i5");
   assert.equal(nextActiveId(ids, null, "PageDown", 10), "i9");
-  assert.equal(nextActiveId(ids, null, "End"), "i29");
   assert.equal(nextActiveId(ids, "i20", "Home"), "i0");
-  assert.equal(nextActiveId(ids, "i5", "ArrowLeft"), "i5");
-  assert.equal(isAppCenterNavKey("ArrowDown"), true);
+  assert.equal(nextActiveId(ids, "i5", "End"), "i29");
+  assert.equal(isAppCenterNavKey("ArrowLeft"), true);
   assert.equal(isAppCenterNavKey("Tab"), false);
 });
 
