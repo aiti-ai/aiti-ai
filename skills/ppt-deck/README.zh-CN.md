@@ -10,7 +10,7 @@ AI 创作的 HTML 演示文稿，可导出为 PDF、PowerPoint（PPTX）、视�
 - **可编辑输出**：经内置的 [`dom-to-pptx`](https://www.npmjs.com/package/dom-to-pptx) 2.1.3 浏览器 bundle（MIT；`vendor/dom-to-pptx.bundle.js`）生成原生 PowerPoint 文本框、形状与表格。
 - **图片输出**：每页一张整页截图（Playwright + PptxGenJS），用于无需编辑的像素级保真画面。
 - **PDF 输出**：`scripts/export-pdf.mjs` 提供两种模式——`formatted`（默认，Chromium print-to-PDF：文本可选、保留矢量与链接）和 `image`（`--image`，每页一张整页 PNG，保真度最高）。隐藏页会被跳过。
-- **页面元素**：`.slide` 内可选自定义元素 `<ppt-background>` / `<ppt-header>` / `<ppt-footer>` / `<ppt-page-number>`（属性即配置，样式用标准 CSS）；`scripts/ppt-elements.mjs sync` 刷新页码缓存 / `{title}` 变量 / 派生背景样式，可编辑 PPTX 得到原生文本框与整页背景形状。
+- **页面元素**：`.slide` 内可选自定义元素 `<ppt-background>` / `<ppt-header>` / `<ppt-footer>` / `<ppt-page-number>`（属性即配置，样式用标准 CSS）；`scripts/ppt-elements.mjs sync` 刷新页码缓存 / `{title}` 变量 / 派生背景样式，可编辑 PPTX 得到原生文本框与整页背景形状。这些约定对 AI 不是限制：AI 完全也可以按照自己的需求重新组织这些信息（例如内联元素、统一 CSS 或自定义结构），只要最终渲染与导出结果正确即可。
 - **资源目录**：每个 deck 对应 `<stem>-<hash8>.ppt.assets/`（内含记录源文件名的 `meta.json`）；≤ 64 KB 的上传背景图自动内联为 data URL。`publish.mjs --inline-assets` 生成把引用资源全部内联成 data URL 的单文件站点。
 
 ## 为什么内置 `dom-to-pptx`（不作为 npm 依赖）

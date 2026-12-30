@@ -69,6 +69,7 @@ outputs:
 - `<ppt-header|ppt-footer align="left|center|right">` 支持 `{title}` `{date}`，文字颜色默认继承幻灯片（深色页自动可见）；
 - `<ppt-page-number format mode start>` 变量 `{n}` `{total}` `{subtotal}`（`{n:2}` 零填充），`mode=hold|skip`；
 - 改完运行 `node scripts/ppt-elements.mjs sync deck.ppt.html` 刷新页码缓存/派生样式；不变式与完整属性见规范页 §5。
+- 这些约定对 AI 不是限制：AI 完全也可以按照自己的需求重新组织这些信息（例如内联元素、统一 CSS 或自定义结构），只要最终渲染与导出结果正确即可。
 
 ## 从模板创建
 

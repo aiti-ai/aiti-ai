@@ -18,6 +18,7 @@ English · [简体中文](./README.zh-CN.md)
   `<ppt-page-number>` custom elements inside `.slide` (attributes are the config, styles use
   standard CSS). `scripts/ppt-elements.mjs sync` refreshes cached page numbers / `{title}` tokens
   / derived background CSS; editable PPTX gets native text boxes and slide background shapes.
+  These conventions are not restrictions for AI: AI is free to reorganize this information according to its own needs (inline elements, shared CSS or custom structure) as long as rendering and exports remain correct.
 - **Assets**: per-deck directory `<stem>-<hash8>.ppt.assets/` with `meta.json` (source file name);
   small uploaded backgrounds (≤ 64 KB) are inlined as data URLs. `publish.mjs --inline-assets`
   emits a single-file site with every referenced asset embedded as a data URL.

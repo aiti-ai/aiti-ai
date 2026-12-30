@@ -328,6 +328,9 @@ styles are standard CSS so editable PPTX conversion keeps native text/runs):
 - Run `node scripts/ppt-elements.mjs sync deck.ppt.html` after manual edits. The extension syncs
   automatically on panel edits/saves/page operations, and export/publish/validate scripts sync on
   a temp copy so output never carries stale page numbers.
+- **Not a restriction for AI**: these custom-element conventions are optional structure, not a hard
+  rule. AI may reorganize the header/footer/background/page-number markup as it sees fit (inline
+  elements, shared CSS, custom structures) as long as rendering and exports remain correct.
 - Deck asset directories are `<stem>-<hash8>.ppt.assets/` (hash8 = sha1(stem)[0..8]) with a
   `meta.json` recording the source deck filename. Uploaded background images up to 64 KB are
   inlined as data URLs; larger ones are stored hash-named in that directory. Renaming a deck moves

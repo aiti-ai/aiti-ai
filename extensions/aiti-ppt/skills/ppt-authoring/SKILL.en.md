@@ -69,6 +69,7 @@ For headers, footers, backgrounds or page numbers, place the custom elements ins
 - `<ppt-header|ppt-footer align="left|center|right">` supports `{title}` / `{date}`; text color inherits the slide by default (visible on dark slides);
 - `<ppt-page-number format mode start>` variables `{n}` `{total}` `{subtotal}` (`{n:2}` zero-pads), `mode=hold|skip`;
 - After manual edits run `node scripts/ppt-elements.mjs sync deck.ppt.html` to refresh cached page numbers/derived styles; see spec §5 for all attributes.
+- These conventions are not restrictions for AI: AI is free to reorganize this information according to its own needs (inline elements, shared CSS or custom structure) as long as rendering and exports remain correct.
 
 ## Creating from a template
 
