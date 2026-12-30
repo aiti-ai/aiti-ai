@@ -198,6 +198,18 @@ html.dark .ppt-pubbox { color-scheme: dark; }
 .ppt-present { position: fixed; inset: 0; z-index: 2147483600; background: var(--ppt-p-bg, #0b0d12); color: var(--ppt-p-fg, #e5e7eb); display: flex; flex-direction: column; }
 .ppt-present:fullscreen { width: 100vw; height: 100vh; }
 .ppt-present:-webkit-full-screen { width: 100vw; height: 100vh; }
+/* Forced orientation when native screen lock is unavailable: rotate the whole overlay
+   and swap viewport axes so the stage still gets a full-width landscape/portrait frame. */
+.ppt-present.ppt-rot-landscape {
+  position: fixed; inset: auto; top: 0; left: 100vw; left: 100dvw;
+  width: 100vh; height: 100vw; width: 100dvh; height: 100dvw;
+  max-width: none; max-height: none; transform: rotate(90deg); transform-origin: top left; overflow: hidden;
+}
+.ppt-present.ppt-rot-portrait {
+  position: fixed; inset: auto; top: 100vh; left: 0; top: 100dvh;
+  width: 100vh; height: 100vw; width: 100dvh; height: 100dvw;
+  max-width: none; max-height: none; transform: rotate(-90deg); transform-origin: top left; overflow: hidden;
+}
 .ppt-present:focus { outline: none; }
 .ppt-present-top { height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--ppt-p-panel, #11141b); border-bottom: 1px solid var(--ppt-p-border, #232a36); flex-shrink: 0; }
 .ppt-present-count { font-size: 12px; color: var(--ppt-p-muted, #9aa4b2); font-variant-numeric: tabular-nums; }
@@ -472,11 +484,12 @@ html.dark .ppt-pubbox { color-scheme: dark; }
   .ppt-aiinput { min-width: 0; flex-basis: 100%; }
   .ppt-foot { padding: 6px 10px; gap: 6px; max-height: 28vh; overflow-y: auto; font-size: 11.5px; }
   .ppt-foot-tool { display: none; }
-  .ppt-present-top { height: auto; min-height: 44px; flex-wrap: nowrap; overflow-x: auto; gap: 8px; padding: 6px 8px; -webkit-overflow-scrolling: touch; }
+  .ppt-present-top { height: auto; min-height: 44px; flex-wrap: nowrap; overflow-x: auto; gap: 6px; padding: 6px 8px; -webkit-overflow-scrolling: touch; }
   .ppt-present-count { flex-shrink: 0; }
   .ppt-present-hint { display: none !important; }
-  .ppt-present-actions { margin-left: 0; flex-wrap: nowrap; flex-shrink: 0; gap: 4px; }
-  .ppt-present-actions .ppt-btn { padding: 8px 8px; font-size: 12.5px; }
+  .ppt-present-actions { margin-left: 0; flex-wrap: nowrap; flex-shrink: 0; gap: 3px; }
+  .ppt-present-actions .ppt-btn { padding: 8px 6px; font-size: 12.5px; }
+  .ppt-present-actions .ppt-sel { max-width: 106px; }
   .ppt-present-lbl-full { display: none; }
   .ppt-present-lbl-short { display: inline; }
   .ppt-notes { max-height: 32vh; }
@@ -489,6 +502,7 @@ html.dark .ppt-pubbox { color-scheme: dark; }
   .ppt-present-top { flex-wrap: wrap; }
   .ppt-present-actions { flex-wrap: wrap; }
 }
+
 /* ---- web editor modal (GrapesJS host chrome) ---- */
 .ppt-framewrap { position: relative; }
 .ppt-hidden-tag { display: inline-flex; align-items: center; font-size: 10.5px; color: #6b7280; background: #eef0f3; border: 1px solid #d9dee7; border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
@@ -1025,6 +1039,46 @@ function exitFullscreen(): void {
   } catch { /* ignore */ }
 }
 
+/** Presentation display orientation: follows the device until the user forces one. */
+type PresentOrientation = "landscape" | "portrait";
+
+function readViewportOrientation(): PresentOrientation {
+  try {
+    if (typeof window === "undefined") return "landscape";
+    if (typeof window.matchMedia === "function") {
+      return window.matchMedia("(orientation: landscape)").matches ? "landscape" : "portrait";
+    }
+    return window.innerWidth > window.innerHeight ? "landscape" : "portrait";
+  } catch {
+    return "landscape";
+  }
+}
+
+/** Prefer real screen rotation (Android/Chrome fullscreen); CSS rotation is the fallback. */
+function lockScreenOrientation(orientation: PresentOrientation): void {
+  try {
+    const so = typeof screen !== "undefined" ? (screen as any).orientation : null;
+    if (!so || typeof so.lock !== "function") return;
+    const result = so.lock(orientation);
+    if (result && typeof result.catch === "function") result.catch(() => {});
+  } catch { /* unsupported: CSS rotation handles it */ }
+}
+
+function unlockScreenOrientation(): void {
+  try {
+    const so = typeof screen !== "undefined" ? (screen as any).orientation : null;
+    if (so && typeof so.unlock === "function") so.unlock();
+  } catch { /* ignore */ }
+}
+
+/** Map viewport touch deltas back into the rotated presentation's local axes. */
+function presentLocalDelta(root: HTMLElement | null, vx: number, vy: number): { dx: number; dy: number } {
+  const cls = root?.classList;
+  if (cls?.contains("ppt-rot-landscape")) return { dx: vy, dy: -vx };
+  if (cls?.contains("ppt-rot-portrait")) return { dx: -vy, dy: vx };
+  return { dx: vx, dy: vy };
+}
+
 const STYLE_ID = "aiti-ppt-styles";
 function ensureStyles(): void {
   if (typeof document === "undefined" || document.getElementById(STYLE_ID)) return;
@@ -1064,6 +1118,7 @@ const PPT_ICONS: Record<string, string[]> = {
   check: ["M20 6 9 17l-5-5"],
   x: ["M18 6 6 18", "m6 6 12 12"],
   sparkles: ["M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z", "M20 3v4", "M22 5h-4"],
+  rotate: ["M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8", "M21 3v5h-5"],
   "eye-off": ["M9.88 9.88a3 3 0 1 0 4.24 4.24", "M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68", "M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61", "m2 2 20 20"],
   mic: ["M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 19v3"],
   more: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
@@ -1716,6 +1771,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   const [presentPlayerId, setPresentPlayerId] = useState<string>(() => { try { return localStorage.getItem("aiti-ppt:present-player") || "classic"; } catch { return "classic"; } });
   const [presentElapsed, setPresentElapsed] = useState(0);
   const [presentFs, setPresentFs] = useState(false);
+  const [viewportOrient, setViewportOrient] = useState<PresentOrientation>(() => readViewportOrientation());
+  const [presentOrientForce, setPresentOrientForce] = useState<PresentOrientation | null>(null);
   const [chromeHidden, setChromeHidden] = useState(false);
   const [presentSubtitle, setPresentSubtitle] = useState("");
   const [showNotes, setShowNotes] = useState(false);
@@ -2052,6 +2109,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   } as any;
   const showPresentTimer = presentPlayerDef.engine === "bespoke" ? presentPlayerDef.config?.showTimer !== false : presentPlayerDef.config?.showTimer === true;
   const presentHudAutoHide = presentPlayerDef.engine === "bespoke" && presentPlayerDef.config?.hudAutoHide !== false;
+  const presentDisplayOrient: PresentOrientation = presentOrientForce ?? viewportOrient;
+  const presentRotClass = presentDisplayOrient === viewportOrient ? "" : (presentDisplayOrient === "landscape" ? " ppt-rot-landscape" : " ppt-rot-portrait");
   const presentPlayerOptions = presentPlayerChoices.length
     ? presentPlayerChoices.map((p) => ({ id: p.id, label: (p.nameZh || p.name || p.id) + (p.builtin ? "" : " · 我的") }))
     : [{ id: "classic", label: "经典播放器" }];
@@ -2527,6 +2586,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     suppressFsExitRef.current = false;
     pendingFsRef.current = true;
     presentingRef.current = true;
+    setViewportOrient(readViewportOrientation());
+    setPresentOrientForce(null);
     setChromeHidden(false);
     setShowNotes(false);
     setPresentSubtitle("");
@@ -2539,6 +2600,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   const closePresent = useCallback(() => {
     stopAuto();
     presentingRef.current = false;
+    unlockScreenOrientation();
+    setPresentOrientForce(null);
     const fsEl = fsElement();
     const root = presentRootRef.current;
     if (fsEl && root && (fsEl === root || root.contains(fsEl))) {
@@ -2560,12 +2623,23 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     if (fsEl && (fsEl === root || root.contains(fsEl))) {
       // Explicit toggle out of fullscreen keeps the slideshow overlay open.
       suppressFsExitRef.current = true;
+      unlockScreenOrientation();
       exitFullscreen();
       return;
     }
     suppressFsExitRef.current = false;
-    requestFullscreen(root).catch(() => {});
-  }, []);
+    requestFullscreen(root).then(() => {
+      if (presentOrientForce) lockScreenOrientation(presentOrientForce);
+    }).catch(() => {});
+  }, [presentOrientForce]);
+
+  const togglePresentOrientation = useCallback(() => {
+    const current = presentOrientForce ?? viewportOrient;
+    const next: PresentOrientation = current === "landscape" ? "portrait" : "landscape";
+    setPresentOrientForce(next);
+    lockScreenOrientation(next);
+    requestAnimationFrame(() => applyPresentRef.current?.());
+  }, [presentOrientForce, viewportOrient]);
 
   useEffect(() => {
     presentingRef.current = presenting;
@@ -2597,6 +2671,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
         applyPresentRef.current?.();
         return;
       }
+      unlockScreenOrientation();
       if (suppressFsExitRef.current) {
         suppressFsExitRef.current = false;
         return;
@@ -2606,6 +2681,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
         stopAuto();
         setPresenting(false);
         setChromeHidden(false);
+        setPresentOrientForce(null);
       }
     };
     document.addEventListener("fullscreenchange", onChange);
@@ -2618,11 +2694,26 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
 
   // Release fullscreen if the panel unmounts mid-show.
   useEffect(() => () => {
+    unlockScreenOrientation();
     const fsEl = fsElement();
     if (fsEl && fsEl.classList && fsEl.classList.contains("ppt-present")) {
       suppressFsExitRef.current = true;
       exitFullscreen();
     }
+  }, []);
+
+  useEffect(() => {
+    const update = () => setViewportOrient(readViewportOrientation());
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("orientationchange", update);
+    const so = typeof screen !== "undefined" ? (screen as any).orientation : null;
+    if (so && typeof so.addEventListener === "function") so.addEventListener("change", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("orientationchange", update);
+      if (so && typeof so.removeEventListener === "function") so.removeEventListener("change", update);
+    };
   }, []);
 
   /** Keyboard navigation shared by the parent window and the presentation iframe. */
@@ -2687,8 +2778,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     if (!st) return;
     if (e.touches.length !== 1) { touchRef.current = null; return; }
     const t = e.touches[0];
-    const dx = t.clientX - st.x;
-    const dy = t.clientY - st.y;
+    const { dx, dy } = presentLocalDelta(presentRootRef.current, t.clientX - st.x, t.clientY - st.y);
     if (Math.abs(dx) > 10 || Math.abs(dy) > 10) st.moved = true;
     if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
       try { e.preventDefault(); } catch { /* passive listener */ }
@@ -2704,8 +2794,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     if (!st) return;
     const t = e.changedTouches && e.changedTouches[0];
     if (!t) return;
-    const dx = t.clientX - st.x;
-    const dy = t.clientY - st.y;
+    const { dx, dy } = presentLocalDelta(presentRootRef.current, t.clientX - st.x, t.clientY - st.y);
     if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.2) {
       try { e.preventDefault(); } catch { /* ignore */ }
       presentNavigateRef.current(presentIndexRef.current + (dx < 0 ? 1 : -1));
@@ -2766,16 +2855,18 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
       el.classList.toggle("__ppt_sel__", on);
       if (on) {
         el.style.transform = `scale(${scale})`;
-        el.style.left = left + "px";
-        el.style.top = top + "px";
+        // PRESENT_CSS pins left/top with !important; use the priority API so the
+        // computed centering offsets on the stage actually win.
+        el.style.setProperty("left", left + "px", "important");
+        el.style.setProperty("top", top + "px", "important");
         el.classList.remove("__ppt_anim__");
         void el.offsetWidth;
         el.classList.add("__ppt_anim__");
         setPresentNotes(el.getAttribute("data-pptx-notes") || "");
       } else {
         el.style.transform = "";
-        el.style.left = "";
-        el.style.top = "";
+        el.style.removeProperty("left");
+        el.style.removeProperty("top");
       }
     });
   }, [current]);
@@ -6970,13 +7061,23 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     ) : null}
 
     {presenting ? (
-      <div ref={presentRootRef} tabIndex={-1} data-aiti-no-dialog-ai="1" data-player={presentPlayerDef.id} style={presentStyle} className={"ppt-present" + (chromeHidden ? " chrome-hidden" : "")}>
+      <div ref={presentRootRef} tabIndex={-1} data-aiti-no-dialog-ai="1" data-player={presentPlayerDef.id} style={presentStyle} className={"ppt-present" + (chromeHidden ? " chrome-hidden" : "") + presentRotClass}>
         <div className="ppt-present-top">
           <span className="ppt-present-count">{slideCount ? `${current + 1} / ${slideCount}` : "没有 .slide"}</span>
           {showPresentTimer ? <span className="ppt-present-count" title="已用时间" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><Ic name="clock" size={13} />{String(Math.floor(presentElapsed / 60)).padStart(2, "0")}:{String(presentElapsed % 60).padStart(2, "0")}</span> : null}
           <span className="ppt-present-hint ppt-present-hint-desktop">← → / 空格翻页 · N 备注 · F 全屏 · Esc 退出</span>
           <span className="ppt-present-hint ppt-present-hint-touch">左右滑动翻页 · 点按画面切换控制栏</span>
           <div className="ppt-present-actions">
+            <button
+              type="button"
+              className="ppt-btn ppt-orient-btn"
+              title={presentDisplayOrient === "landscape" ? "切换为竖屏显示" : "切换为横屏显示"}
+              aria-label={presentDisplayOrient === "landscape" ? "切换为竖屏显示" : "切换为横屏显示"}
+              onClick={togglePresentOrientation}
+            >
+              <Ic name="rotate" size={13} />
+              <span>{presentDisplayOrient === "landscape" ? "竖屏" : "横屏"}</span>
+            </button>
             <select className="ppt-sel" value={presentPlayerDef.id} title="切换播放器" aria-label="播放器" onChange={(e: any) => patchPresentPlayer((e.target as HTMLSelectElement).value)}>
               {presentPlayerOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
