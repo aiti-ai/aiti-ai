@@ -649,7 +649,7 @@ async function runPipeline(job: JobState, dir: string, scene: DemoScene, runDir:
     const sceneHeadless = typeof scene.target.headless === "boolean" ? scene.target.headless : null;
     const headlessResolution = resolveJobHeadless({ display: job.display, sceneHeadless, sessionId: opts.sessionId });
     const jobHeadless = headlessResolution.headless;
-    if (!jobHeadless && !vncDisplay && sceneHeadless === null) {
+    if (!jobHeadless && !vncDisplay && sceneHeadless === null && !desktop && !film) {
       job.warnings.push(`browser window: headed (${headlessResolution.source}; debugging mode from session environment)`);
     }
 

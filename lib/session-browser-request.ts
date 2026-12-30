@@ -15,6 +15,8 @@ import {
  */
 export interface SessionBrowserSelection {
   browser: SessionBrowserChoice;
+  /** Explicit headed override staged for the first session spawn (null = follow global). */
+  headed?: boolean | null;
   env: Record<string, string>;
 }
 
@@ -24,12 +26,14 @@ export type SessionBrowserSelectionResult =
 
 /**
  * Validate a requested browser and resolve what it means:
- *   - "default": clear the binding, no env (follows global default);
+ *   - "default": clear the binding, no env (follows global default; unless a staged
+ *     headed override was supplied — then the global browser env is emitted with it);
  *   - built-in token / custom:<id>: explicit choice + env for the next spawn.
  */
 export function resolveSessionBrowserSelection(
   value: unknown,
   agentDir: string = getAgentDir(),
+  opts: { headed?: boolean | null } = {},
 ): SessionBrowserSelectionResult {
   if (!validSessionBrowserChoice(value)) {
     return {
@@ -42,7 +46,17 @@ export function resolveSessionBrowserSelection(
       },
     };
   }
-  if (value === "default") return { ok: true, selection: { browser: "default", env: {} } };
+  const headed = typeof opts.headed === "boolean" ? opts.headed : null;
+  if (value === "default") {
+    if (headed === null) return { ok: true, selection: { browser: "default", headed: null, env: {} } };
+    try {
+      const settings = readBrowserSettings(agentDir);
+      const env = browserEnvForChoice("default", settings, { env: process.env, headedOverride: headed }).env;
+      return { ok: true, selection: { browser: "default", headed, env } };
+    } catch (error) {
+      return { ok: false, status: 500, body: { ok: false, error: error instanceof Error ? error.message : String(error) } };
+    }
+  }
   let settings;
   try {
     settings = readBrowserSettings(agentDir);
@@ -62,8 +76,11 @@ export function resolveSessionBrowserSelection(
     };
   }
   try {
-    const env = browserEnvForChoice(value, settings, { env: process.env }).env;
-    return { ok: true, selection: { browser: value, env } };
+    const env = browserEnvForChoice(value, settings, {
+      env: process.env,
+      ...(headed !== null ? { headedOverride: headed } : {}),
+    }).env;
+    return { ok: true, selection: { browser: value, headed, env } };
   } catch (error) {
     if (error instanceof BrowserSettingsError) {
       return { ok: false, status: error.status, body: { ok: false, code: error.code, error: error.message } };

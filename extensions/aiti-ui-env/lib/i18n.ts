@@ -404,6 +404,7 @@ const en: Record<string, string> = {
   "显示浏览器窗口（调试用 / headed）": "Show browser window (debug / headed)",
   "关闭 = 无头（默认）；开启后 Playwright / MCP 会弹出可见窗口，便于观察调试过程。仅对之后启动的进程生效；Linux 无桌面需配合虚拟屏/VNC。": "Off = headless (default). On opens a visible Playwright / MCP browser window so you can watch the run while debugging. Applies to processes started afterwards; on Linux without a desktop combine it with the virtual display / VNC.",
   "当前会话显示窗口": "Show browser window for this session",
+  "新会话显示窗口": "Show browser window for the new session",
   "跟随全局": "Follow global",
   "显示窗口": "Show window",
   "无头": "Headless",

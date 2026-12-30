@@ -36,12 +36,12 @@ function onOpenEvent(ev?: Event): void {
   requestOpen(target);
 }
 
-type StudioPanelComponent = (props: { face?: VsFace; active?: boolean }) => any;
+type StudioPanelComponent = (props: { face?: VsFace; active?: boolean; sessionId?: string | null }) => any;
 
 /** Heavy panel chunk (scene/export/runs/assets + codemirror): loaded on first open.
  *  This eager entry keeps the global wiring (transcribe-watch, interaction card,
  *  event-bus service, toolbar item); the panel UI chunk loads only when a face is active. */
-function LazyStudioPanel(props: { face: VsFace; active: boolean }): any {
+function LazyStudioPanel(props: { face: VsFace; active: boolean; sessionId?: string | null }): any {
   const [Panel, setPanel] = useState<StudioPanelComponent | null>(null);
   useEffect(() => {
     if (!props.active || Panel) return;
@@ -57,10 +57,15 @@ function LazyStudioPanel(props: { face: VsFace; active: boolean }): any {
   return <Panel {...props} />;
 }
 
-/** Float face (pages slot): renders only while the state machine says "floating". */
-function FloatFace(): any {
+/** Float face (pages slot): renders only while the state machine says "floating".
+ *  The host pages slot passes the selected session id, so panel runs can honour
+ *  per-session browser / headed settings when launched from the floating panel. */
+function FloatFace(props?: { sessionId?: unknown; currentSession?: { id?: string } | null }): any {
   const floating = useGate(VS_KEY, "float");
-  return <LazyStudioPanel face="float" active={floating} />;
+  const sid = typeof props?.sessionId === "string" && props.sessionId
+    ? props.sessionId
+    : (typeof props?.currentSession?.id === "string" && props.currentSession.id ? props.currentSession.id : null);
+  return <LazyStudioPanel face="float" active={floating} sessionId={sid} />;
 }
 
 /** Shared dock-face wrapper: gate on the docked state, wrap content in DockBody. */

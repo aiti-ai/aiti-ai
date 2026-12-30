@@ -1043,8 +1043,9 @@ function segmentText(text: string): Array<{ text?: string; pause?: number }> {
   return out;
 }
 
-export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () => void; cwd?: string; filePath?: string; embedded?: boolean }) {
+export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onClose?: () => void; cwd?: string; filePath?: string; embedded?: boolean; sessionId?: string | null }) {
   ensureStyles();
+  const panelSessionId = typeof sessionId === "string" && sessionId ? sessionId : "";
   const [html, setHtml] = useState(SAMPLE);
   const [lazy, setLazy] = useState<LazyDeckState | null>(null);
   const [lazyVer, setLazyVer] = useState(0);
@@ -2620,7 +2621,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     if (!list.length) return;
     setBatchMsg(`导出 ${list.length} 份…`);
     try {
-      const r = await fetch(apiUrl(API + "/export-batch"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPaths: list }) });
+      const r = await fetch(apiUrl(API + "/export-batch"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPaths: list, ...(panelSessionId ? { sessionId: panelSessionId } : {}) }) });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) {
         const ok = (d && d.results ? d.results.filter((x: any) => x.ok).length : 0);
@@ -3615,7 +3616,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     try {
       const target = deckPath || (await persistDeck());
       if (!target) throw new Error("需要工作区来保存项目文件");
-      const r = await fetch(apiUrl(API + "/video"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPath: target }) });
+      const r = await fetch(apiUrl(API + "/video"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPath: target, ...(panelSessionId ? { sessionId: panelSessionId } : {}) }) });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
       setVideoResult({ path: String(d.video || "") });
@@ -3633,7 +3634,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     try {
       const target = deckPath || (await persistDeck());
       if (!target) throw new Error("需要工作区来保存项目文件");
-      const r = await fetch(apiUrl(API + "/export-pdf"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPath: target, mode: pdfMode }) });
+      const r = await fetch(apiUrl(API + "/export-pdf"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPath: target, mode: pdfMode, ...(panelSessionId ? { sessionId: panelSessionId } : {}) }) });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
       setPdfResult({ path: String(d.path || d.output || ""), mode: String(d.mode || pdfMode) });
@@ -3657,6 +3658,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({
           deckPath: target, target: pubTarget, deploy,
+          ...(panelSessionId ? { sessionId: panelSessionId } : {}),
           voice: pubVoice,
           inlineAssets: exportOpts.inlineAssets === true,
           player: exportOpts.player,
@@ -3697,6 +3699,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
           mode,
           deckPath: (lz?.path || deckPath) || undefined,
           template: template ? { name: template.name, base64: template.base64 } : undefined,
+          ...(panelSessionId ? { sessionId: panelSessionId } : {}),
         }),
       });
       const d = await r.json().catch(() => null);

@@ -1362,6 +1362,7 @@ async function handleApi(
       const body = await readBody(req);
       const id = String(body.project || "");
       if (!id) return json({ ok: false, error: "project required" }, 400);
+      const sessionId = typeof body.sessionId === "string" && body.sessionId.trim() ? body.sessionId.trim() : undefined;
       const composeDefault = featureGet("record.composeOnFinish") !== false;
       const viewport = parseViewport(body.viewport);
       if (body.viewport !== undefined && !viewport) return json({ ok: false, error: "viewport must be {width:200..3840,height:200..2160,deviceScaleFactor?:1..4}" }, 400);
@@ -1377,13 +1378,14 @@ async function handleApi(
       if (body.checks !== undefined && body.checks !== "" && checks === null) return json({ ok: false, error: "checks must be on|off" }, 400);
       // variant scene file (any *.json inside the project dir; resolveSceneFile validates downstream)
       const sceneFile = typeof body.sceneFile === "string" && body.sceneFile ? body.sceneFile : undefined;
-      const r = startRecord(id, { compose: body.compose === undefined ? composeDefault : body.compose === true, mode: "record", viewport: viewport || undefined, display: display || undefined, language, setupCleanup: setupCleanup || undefined, checks: checks || undefined, genConcurrency, ...(sceneFile ? { sceneFile } : {}) });
+      const r = startRecord(id, { compose: body.compose === undefined ? composeDefault : body.compose === true, mode: "record", viewport: viewport || undefined, display: display || undefined, language, setupCleanup: setupCleanup || undefined, checks: checks || undefined, genConcurrency, ...(sceneFile ? { sceneFile } : {}), ...(sessionId ? { sessionId } : {}) });
       return json(r, r.ok ? 202 : 400);
     }
     if (route === "live" && req.method === "POST") {
       const body = await readBody(req);
       const id = String(body.project || "");
       if (!id) return json({ ok: false, error: "project required" }, 400);
+      const sessionId = typeof body.sessionId === "string" && body.sessionId.trim() ? body.sessionId.trim() : undefined;
       // live: headed main window + caption-bar window; compose=true additionally archives video
       const viewport = parseViewport(body.viewport);
       if (body.viewport !== undefined && !viewport) return json({ ok: false, error: "viewport must be {width:200..3840,height:200..2160,deviceScaleFactor?:1..4}" }, 400);
@@ -1396,13 +1398,14 @@ async function handleApi(
       const checksLive = parseChecksMode(body.checks);
       if (body.checks !== undefined && body.checks !== "" && checksLive === null) return json({ ok: false, error: "checks must be on|off" }, 400);
       const sceneFileLive = typeof body.sceneFile === "string" && body.sceneFile ? body.sceneFile : undefined;
-      const r = startRecord(id, { compose: body.compose === true, mode: "live", viewport: viewport || undefined, display: display || undefined, language, setupCleanup: setupCleanupLive || undefined, checks: checksLive || undefined, ...(sceneFileLive ? { sceneFile: sceneFileLive } : {}) });
+      const r = startRecord(id, { compose: body.compose === true, mode: "live", viewport: viewport || undefined, display: display || undefined, language, setupCleanup: setupCleanupLive || undefined, checks: checksLive || undefined, ...(sceneFileLive ? { sceneFile: sceneFileLive } : {}), ...(sessionId ? { sessionId } : {}) });
       return json(r, r.ok ? 202 : 400);
     }
     if (route === "dryrun" && req.method === "POST") {
       const body = await readBody(req);
       const id = String(body.project || "");
       if (!id) return json({ ok: false, error: "project required" }, 400);
+      const sessionId = typeof body.sessionId === "string" && body.sessionId.trim() ? body.sessionId.trim() : undefined;
       const until = body.until === undefined ? undefined : Math.max(0, Math.round(Number(body.until)));
       const viewport = parseViewport(body.viewport);
       if (body.viewport !== undefined && !viewport) return json({ ok: false, error: "viewport must be {width:200..3840,height:200..2160,deviceScaleFactor?:1..4}" }, 400);
@@ -1415,7 +1418,7 @@ async function handleApi(
       const checksCheck = parseChecksMode(body.checks);
       if (body.checks !== undefined && body.checks !== "" && checksCheck === null) return json({ ok: false, error: "checks must be on|off" }, 400);
       const sceneFileCheck = typeof body.sceneFile === "string" && body.sceneFile ? body.sceneFile : undefined;
-      const r = startRecord(id, { compose: false, mode: "check", until, viewport: viewport || undefined, display: display || undefined, language, setupCleanup: setupCleanupCheck || undefined, checks: checksCheck || undefined, ...(sceneFileCheck ? { sceneFile: sceneFileCheck } : {}) });
+      const r = startRecord(id, { compose: false, mode: "check", until, viewport: viewport || undefined, display: display || undefined, language, setupCleanup: setupCleanupCheck || undefined, checks: checksCheck || undefined, ...(sceneFileCheck ? { sceneFile: sceneFileCheck } : {}), ...(sessionId ? { sessionId } : {}) });
       return json(r, r.ok ? 202 : 400);
     }
     if (route === "decide-answer" && req.method === "POST") {
@@ -1430,7 +1433,8 @@ async function handleApi(
       const body = await readBody(req);
       const id = String(body.project || "");
       if (!id) return json({ ok: false, error: "project required" }, 400);
-      const r = startCompose(id, body.run ? String(body.run) : undefined, { resynth: body.resynth === true });
+      const sessionId = typeof body.sessionId === "string" && body.sessionId.trim() ? body.sessionId.trim() : undefined;
+      const r = startCompose(id, body.run ? String(body.run) : undefined, { resynth: body.resynth === true, ...(sessionId ? { sessionId } : {}) });
       return json(r, r.ok ? 202 : 400);
     }
     if (route === "clip" && req.method === "POST") {
@@ -1446,7 +1450,8 @@ async function handleApi(
       const body = await readBody(req);
       const composeDefault = featureGet("record.composeOnFinish") !== false;
       const mode = body.mode === "check" ? "check" : "record";
-      const results = startAll(body.compose === undefined ? (mode === "record" && composeDefault) : body.compose === true, mode, body.workspace ? String(body.workspace) : undefined);
+      const sessionId = typeof body.sessionId === "string" && body.sessionId.trim() ? body.sessionId.trim() : undefined;
+      const results = startAll(body.compose === undefined ? (mode === "record" && composeDefault) : body.compose === true, mode, body.workspace ? String(body.workspace) : undefined, sessionId);
       return json({ ok: results.some((r) => r.ok), results }, 202);
     }
     if (route === "interaction-answer" && req.method === "POST") {

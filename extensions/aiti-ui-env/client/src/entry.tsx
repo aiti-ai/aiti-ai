@@ -6,7 +6,7 @@
  * environment dialog / VNC / preview panel chunk loads on demand when opened.
  */
 import { __setCtx, useEffect, useState } from "./host-shim";
-import { getPendingDisplay, getPendingBrowser } from "./new-session-display";
+import { getPendingDisplay, getPendingBrowser, getPendingHeaded } from "./new-session-display";
 import { SessionDisplayPicker } from "./session-display-picker";
 import { usePresent, presentState, openFloat, closePanel } from "@aiti-ai/ext-shared/ext-float-dock";
 
@@ -57,9 +57,11 @@ export default function register(ctx: Record<string, unknown>) {
       prepare: async () => {
         const display = getPendingDisplay();
         const browser = getPendingBrowser();
+        const headed = getPendingHeaded();
         const request: Record<string, unknown> = {};
         if (display !== null) request.sessionDisplay = display;
         if (browser !== null) request.sessionBrowser = browser;
+        if (headed !== null) request.sessionHeaded = headed === "headed";
         return Object.keys(request).length ? { request } : undefined;
       },
     },

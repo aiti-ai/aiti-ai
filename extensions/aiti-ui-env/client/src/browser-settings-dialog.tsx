@@ -9,6 +9,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { apiUrl, currentLocale, extSvc, t } from "./host-shim";
+import { getPendingHeaded, setPendingHeaded } from "./new-session-display";
 
 const C = {
   panel: "var(--bg-panel, #1a1a22)",
@@ -171,7 +172,7 @@ export function BrowserSettingsDialog(props: {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [sessionBrowser, setSessionBrowser] = useState<string>("default");
   const [headed, setHeaded] = useState(false);
-  const [sessionHeaded, setSessionHeaded] = useState<"default" | "headed" | "headless">("default");
+  const [sessionHeaded, setSessionHeaded] = useState<"default" | "headed" | "headless">(() => getPendingHeaded() ?? "default");
   const [err, setErr] = useState<string | null>(null);
   const [formErr, setFormErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -210,9 +211,11 @@ export function BrowserSettingsDialog(props: {
         setCatalog(catalogRes);
         if (catalogRes.install) setInstallNote(catalogRes.install);
       }
-      if (sessionRes?.ok) {
+      if (sessionId && sessionRes?.ok) {
         setSessionBrowser(String(sessionRes.browser || "default"));
         setSessionHeaded(sessionRes.headed === true ? "headed" : sessionRes.headed === false ? "headless" : "default");
+      } else if (!sessionId) {
+        setSessionHeaded(getPendingHeaded() ?? "default");
       }
     } catch (e: any) {
       if (alive.current) setErr(String(e?.message || e));
@@ -278,7 +281,12 @@ export function BrowserSettingsDialog(props: {
   }
 
   async function setSessionHeadedChoice(value: "default" | "headed" | "headless") {
-    if (!sessionId) return;
+    if (!sessionId) {
+      setSessionHeaded(value);
+      setPendingHeaded(value === "default" ? null : value);
+      onChanged?.();
+      return;
+    }
     setBusy("session-headed"); setErr(null);
     try {
       const payload = value === "default" ? null : value === "headed";
@@ -522,6 +530,20 @@ export function BrowserSettingsDialog(props: {
               <div style={{ fontSize: 10.5, color: C.muted, margin: "6px 0 3px" }}>{t("当前会话显示窗口")}</div>
               <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                 <select style={{ ...inputStyle, flex: 1 }} value={sessionHeaded} disabled={busy === "session-headed"}
+                  onChange={(e: any) => void setSessionHeadedChoice(String((e.target as HTMLSelectElement).value) as "default" | "headed" | "headless")}>
+                  <option value="default">{t("跟随全局") + " (" + (headed ? t("显示窗口") : t("无头")) + ")"}</option>
+                  <option value="headed">{t("显示窗口（Headed）")}</option>
+                  <option value="headless">{t("后台运行（Headless）")}</option>
+                </select>
+              </div>
+            </>
+          ) : null}
+
+          {!sessionId ? (
+            <>
+              {sectionTitle(t("新会话显示窗口"))}
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <select style={{ ...inputStyle, flex: 1 }} value={sessionHeaded}
                   onChange={(e: any) => void setSessionHeadedChoice(String((e.target as HTMLSelectElement).value) as "default" | "headed" | "headless")}>
                   <option value="default">{t("跟随全局") + " (" + (headed ? t("显示窗口") : t("无头")) + ")"}</option>
                   <option value="headed">{t("显示窗口（Headed）")}</option>

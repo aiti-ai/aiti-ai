@@ -224,11 +224,16 @@ export function nativeBrowserSessionId(value: string): string {
 export function findSessionBrowserEntry(
   settings: BrowserSettings,
   sessionId?: string | null,
+  field: "any" | "browser" | "headed" = "any",
 ): { key: string; browser?: BrowserChoice; headed?: boolean; updatedAt: string } | null {
   if (!sessionId) return null;
   const id = String(sessionId).trim();
   if (!id) return null;
-  const hasBinding = (entry: SessionBrowserEntry) => validBrowserChoice(entry.browser) || typeof entry.headed === "boolean";
+  const hasBinding = (entry: SessionBrowserEntry) => field === "browser"
+    ? validBrowserChoice(entry.browser)
+    : field === "headed"
+      ? typeof entry.headed === "boolean"
+      : validBrowserChoice(entry.browser) || typeof entry.headed === "boolean";
   const shape = (key: string, entry: SessionBrowserEntry) => ({
     key,
     ...(validBrowserChoice(entry.browser) ? { browser: entry.browser } : {}),
@@ -255,7 +260,7 @@ export function findSessionBrowserBinding(
   settings: BrowserSettings,
   sessionId?: string | null,
 ): { key: string; browser: BrowserChoice; updatedAt: string } | null {
-  const entry = findSessionBrowserEntry(settings, sessionId);
+  const entry = findSessionBrowserEntry(settings, sessionId, "browser");
   if (!entry || !entry.browser || !validBrowserChoice(entry.browser)) return null;
   return { key: entry.key, browser: entry.browser, updatedAt: entry.updatedAt };
 }
@@ -336,7 +341,7 @@ export function effectiveBrowserHeaded(
   opts: { env?: NodeJS.ProcessEnv } = {},
 ): { headed: boolean; source: "session" | "global" | "env" | "default" } {
   if (sessionId) {
-    const entry = findSessionBrowserEntry(settings, sessionId);
+    const entry = findSessionBrowserEntry(settings, sessionId, "headed");
     if (entry && typeof entry.headed === "boolean") return { headed: entry.headed, source: "session" };
   }
   if (typeof settings.headed === "boolean") return { headed: settings.headed, source: "global" };
@@ -727,6 +732,8 @@ export interface BrowserEnvOptions {
   exists?: (path: string) => boolean;
   /** Session id used to resolve a per-session headed override (alias-aware). */
   sessionId?: string | null;
+  /** Explicit headed override for a not-yet-persisted pick (new-session staging). */
+  headedOverride?: boolean | null;
 }
 
 export interface BrowserEnvResult {
@@ -741,7 +748,9 @@ export function browserEnvForChoice(choice: SessionBrowserChoice | undefined, se
   const platform = opts.platform ?? process.platform;
   const exists = opts.exists ?? existsSync;
   const keys = Object.fromEntries(BROWSER_ENV_KEYS.map((k) => [k, ""])) as Record<string, string>;
-  const headed = effectiveBrowserHeaded(settings, opts.sessionId, { env }).headed;
+  const headed = typeof opts.headedOverride === "boolean"
+    ? opts.headedOverride
+    : effectiveBrowserHeaded(settings, opts.sessionId, { env }).headed;
   keys.AITI_BROWSER_HEADLESS = headed ? "0" : "1";
   keys.PLAYWRIGHT_MCP_HEADLESS = headed ? "false" : "true";
   let effective: BrowserChoice = !choice || choice === "default" ? settings.default : choice;
@@ -821,7 +830,7 @@ export function sessionBrowserEnvironment(
   opts: BrowserEnvOptions = {},
 ): BrowserEnvResult {
   const settings = readFile(agentDir);
-  const effective = effectiveBrowserChoice(settings, sessionId);
+  const effective = effectiveBrowserChoiceForSessionId(settings, sessionId);
   return browserEnvForChoice(effective.choice, settings, { ...opts, sessionId: sessionId ?? opts.sessionId });
 }
 

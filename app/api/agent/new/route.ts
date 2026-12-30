@@ -9,7 +9,7 @@ import { startRpcSession } from "@/lib/rpc-manager";
 import { createSessionHandle, getProvider } from "@/lib/session";
 import { setSessionDisplay } from "@/lib/session-display";
 import { resolveSessionDisplaySelection, type SessionDisplaySelection } from "@/lib/session-display-request";
-import { setSessionBrowserValue } from "@/lib/session-browser";
+import { setSessionBrowserValue, setSessionHeadedValue } from "@/lib/session-browser";
 import { resolveSessionBrowserSelection, type SessionBrowserSelection } from "@/lib/session-browser-request";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 import { isThinkingLevel } from "@/lib/thinking-levels";
@@ -41,11 +41,13 @@ export async function POST(req: Request) {
       sessionDisplay?: unknown;
       /** Per-session browser for the session this request creates: "default" | token. */
       sessionBrowser?: unknown;
+      /** Per-session headed-window override for the session this request creates: true | false | null. */
+      sessionHeaded?: unknown;
       /** Per-session detach preference for non-local backends (undefined = provider default). */
       detach?: boolean;
       [key: string]: unknown;
     };
-    const { cwd, providerType, socketPath, profile, sessionDisplay, sessionBrowser, ...command } = body;
+    const { cwd, providerType, socketPath, profile, sessionDisplay, sessionBrowser, sessionHeaded, ...command } = body;
     commandType = typeof command.type === "string" ? command.type : undefined;
 
     if (!cwd || typeof cwd !== "string") {
@@ -74,9 +76,18 @@ export async function POST(req: Request) {
       if (!resolved.ok) return NextResponse.json(resolved.body, { status: resolved.status });
       displaySelection = resolved.selection;
     }
+    let headedStaged: boolean | null | undefined;
+    if (sessionHeaded !== undefined) {
+      if (sessionHeaded === null || sessionHeaded === "default") headedStaged = null;
+      else if (typeof sessionHeaded === "boolean") headedStaged = sessionHeaded;
+      else if (sessionHeaded === "true") headedStaged = true;
+      else if (sessionHeaded === "false") headedStaged = false;
+      else return NextResponse.json({ ok: false, code: "invalid_headed", error: "sessionHeaded must be true, false or null" }, { status: 400 });
+    }
     let browserSelection: SessionBrowserSelection | undefined;
-    if (sessionBrowser !== undefined) {
-      const resolved = resolveSessionBrowserSelection(sessionBrowser, getAgentDir());
+    if (sessionBrowser !== undefined || headedStaged !== undefined) {
+      const browserValue = sessionBrowser === undefined ? "default" : sessionBrowser;
+      const resolved = resolveSessionBrowserSelection(browserValue, getAgentDir(), { headed: headedStaged });
       if (!resolved.ok) return NextResponse.json(resolved.body, { status: resolved.status });
       browserSelection = resolved.selection;
     }
@@ -110,6 +121,9 @@ export async function POST(req: Request) {
         }
         if (browserSelection && browserSelection.browser !== "default") {
           await setSessionBrowserValue(getAgentDir(), handle.id, browserSelection.browser);
+        }
+        if (browserSelection && typeof browserSelection.headed === "boolean") {
+          await setSessionHeadedValue(getAgentDir(), handle.id, browserSelection.headed);
         }
         // ensure_session only provisions; prompt flows through /api/agent/[id]
         // (handle adapter) exactly like local sessions.
@@ -153,6 +167,9 @@ export async function POST(req: Request) {
     }
     if (browserSelection && browserSelection.browser !== "default") {
       await setSessionBrowserValue(getAgentDir(), realSessionId, browserSelection.browser);
+    }
+    if (browserSelection && typeof browserSelection.headed === "boolean") {
+      await setSessionHeadedValue(getAgentDir(), realSessionId, browserSelection.headed);
     }
 
     // Keep the files-route allowed-roots cache (see app/api/files/[...path]/route.ts)

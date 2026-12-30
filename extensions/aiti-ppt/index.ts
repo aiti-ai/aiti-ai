@@ -21,7 +21,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import trash from "trash";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
-import { browserEnvForChoice, detectSystemBrowsers, effectiveBrowserChoice, readBrowserSettings } from "@aiti-ai/ext-shared/browser-env";
+import { browserEnvForChoice, detectSystemBrowsers, effectiveBrowserChoiceForSessionId, readBrowserSettings } from "@aiti-ai/ext-shared/browser-env";
 import { indexDeckFile, readDeckRange, readDeckRegion, resolveSlideVars, patchDeckSlide, withDeckMarker, withDeckHeader, hasDeckMarker, slideHtmlHash, collectSlideVarsCss } from "./deck-index.ts";
 import { BLANK_SLIDE_HTML, insertDeckSlide, deleteDeckSlide, setDeckSlideHidden, readSlideRaw } from "./deck-pages.ts";
 import { recordRevision, findBaseHtml, hasRevisionWithHash, listHistory, getRevision, shiftHistoryForPageOp } from "./edit-history.ts";
@@ -107,13 +107,13 @@ function depVersion(dir: string, name: string): string | null {
 
 type ExportRun = { code: number | null; stdout: string; stderr: string };
 
-/** Environment for ppt-deck child scripts: the global browser choice mapped to env
+/** Environment for ppt-deck child scripts: the session/global browser choice mapped to env
  *  tokens (keys with "" delete inherited values). */
-function pptBrowserProcessEnv(): NodeJS.ProcessEnv {
+function pptBrowserProcessEnv(sessionId?: string | null): NodeJS.ProcessEnv {
   try {
     const settings = readBrowserSettings(agentDir());
-    const effective = effectiveBrowserChoice(settings, null);
-    const record = browserEnvForChoice(effective.choice, settings, { env: process.env }).env;
+    const effective = effectiveBrowserChoiceForSessionId(settings, sessionId ?? null);
+    const record = browserEnvForChoice(effective.choice, settings, { env: process.env, sessionId: sessionId ?? undefined }).env;
     const env: NodeJS.ProcessEnv = { ...process.env };
     for (const [key, value] of Object.entries(record)) {
       if (value === "") delete env[key];
@@ -125,11 +125,17 @@ function pptBrowserProcessEnv(): NodeJS.ProcessEnv {
   }
 }
 
-function runScript(skillDir: string, script: string, args: string[], timeoutMs = 900_000): Promise<ExportRun> {
+function bodySessionId(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null;
+  const raw = (body as { sessionId?: unknown }).sessionId;
+  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+}
+
+function runScript(skillDir: string, script: string, args: string[], timeoutMs = 900_000, sessionId?: string | null): Promise<ExportRun> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [path.join(skillDir, "scripts", script), ...args], {
       cwd: skillDir,
-      env: pptBrowserProcessEnv(),
+      env: pptBrowserProcessEnv(sessionId),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -1196,7 +1202,7 @@ export default {
         if (lenHeader > 40 * 1024 * 1024) return json({ ok: false, error: "request too large (40MB limit)" }, 413);
         const body = (await req.json().catch(() => null)) as null | {
           html?: unknown; mode?: unknown; selector?: unknown; width?: unknown; height?: unknown; deckPath?: unknown;
-          template?: { name?: unknown; base64?: unknown }; baseLayout?: unknown; lang?: unknown; outDir?: unknown;
+          template?: { name?: unknown; base64?: unknown }; baseLayout?: unknown; lang?: unknown; outDir?: unknown; sessionId?: unknown;
         };
         const html = typeof body?.html === "string" ? body.html : "";
         const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
@@ -1233,7 +1239,7 @@ export default {
 
         let run: ExportRun;
         try {
-          run = await runScript(skill.dir, "export.mjs", args);
+          run = await runScript(skill.dir, "export.mjs", args, 900_000, bodySessionId(body));
         } catch (e) {
           return json({ ok: false, error: "failed to start export: " + ((e as Error)?.message || e) }, 500);
         }
@@ -1990,7 +1996,7 @@ export default {
 
       // POST /video { deckPath } -> render MP4 through Video Studio
       if (p[0] === "video" && p.length === 1 && req.method === "POST") {
-        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; outDir?: unknown };
+        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; outDir?: unknown; sessionId?: unknown };
         const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
         if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
         const outDirPick = resolveOutDir(body?.outDir);
@@ -2005,7 +2011,7 @@ export default {
         let run: ExportRun = { code: -1, stdout: "", stderr: "" };
         let summary: any = null;
         for (let attempt = 0; attempt < 3; attempt++) {
-          run = await runScript(skill.dir, "video.mjs", [deckPath, "--out", videoPath, "--vs-api", vsApi, "--json"], 1_200_000);
+          run = await runScript(skill.dir, "video.mjs", [deckPath, "--out", videoPath, "--vs-api", vsApi, "--json"], 1_200_000, bodySessionId(body));
           summary = parseSummary(run.stdout);
           if (run.code === 0) break;
           if (!/tts produced no audio/i.test(run.stderr || run.stdout)) break;
@@ -2017,7 +2023,7 @@ export default {
 
       // POST /export-pdf { deckPath, mode? ("formatted"|"image"), outDir? } -> write <stem>.pdf next to the deck or into outDir
       if (p[0] === "export-pdf" && p.length === 1 && req.method === "POST") {
-        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; mode?: unknown; outDir?: unknown };
+        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; mode?: unknown; outDir?: unknown; sessionId?: unknown };
         const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
         if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
         const outDirPick = resolveOutDir(body?.outDir);
@@ -2030,7 +2036,7 @@ export default {
         const outPath = outDirPick.dir ? path.join(outDirPick.dir, stem + ".pdf") : deckPath.replace(/\.ppt\.html$/i, ".pdf");
         let run: ExportRun;
         try {
-          run = await runScript(skill.dir, "export-pdf.mjs", [deckPath, "-o", outPath, "--mode", mode, "--json"], 900_000);
+          run = await runScript(skill.dir, "export-pdf.mjs", [deckPath, "-o", outPath, "--mode", mode, "--json"], 900_000, bodySessionId(body));
         } catch (e) {
           return json({ ok: false, error: "failed to start PDF export: " + ((e as Error)?.message || e) }, 500);
         }
@@ -2047,7 +2053,7 @@ export default {
         const body = (await req.json().catch(() => null)) as null | {
           deckPath?: unknown; target?: unknown; deploy?: unknown; repo?: unknown; voice?: unknown; tts?: unknown; outDir?: unknown;
           player?: unknown; playerAccent?: unknown; playerTheme?: unknown; playerConfig?: unknown;
-          inlineAssets?: unknown;
+          inlineAssets?: unknown; sessionId?: unknown;
         };
         const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
         if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
@@ -2170,7 +2176,7 @@ export default {
           } else if (target === "edgeone") runArgs.push("--deploy");
         }
         try {
-          const run = await runScript(skill.dir, "publish.mjs", runArgs, 900_000);
+          const run = await runScript(skill.dir, "publish.mjs", runArgs, 900_000, bodySessionId(body));
           if (run.code !== 0) return json({ ok: false, error: (run.stderr || run.stdout).slice(-4000) }, 500);
           if (runDeck !== deckPath) {
             try {
@@ -2280,7 +2286,7 @@ export default {
 
       // POST /export-batch { deckPaths, outDir? } -> export every deck to <deck>.pptx (or outDir/<stem>.pptx)
       if (p[0] === "export-batch" && p.length === 1 && req.method === "POST") {
-        const body = (await req.json().catch(() => null)) as null | { deckPaths?: unknown; outDir?: unknown };
+        const body = (await req.json().catch(() => null)) as null | { deckPaths?: unknown; outDir?: unknown; sessionId?: unknown };
         const deckPaths = Array.isArray(body?.deckPaths) ? body.deckPaths.map(String).filter((d) => isPptHtml(d)) : [];
         if (!deckPaths.length) return json({ ok: false, error: "deckPaths required" }, 400);
         const outDirPick = resolveOutDir(body?.outDir);
@@ -2292,7 +2298,7 @@ export default {
           if (!existsSync(deckPath)) { results.push({ path: deckPath, ok: false, error: "not found" }); continue; }
           const stem = path.basename(deckPath).replace(/\.ppt\.html$/i, "");
           const outPath = outDirPick.dir ? path.join(outDirPick.dir, stem + ".pptx") : deckPath.replace(/\.ppt\.html$/i, ".pptx");
-          const run = await runScript(skill.dir, "export.mjs", [deckPath, "-o", outPath, "--json"], 900_000);
+          const run = await runScript(skill.dir, "export.mjs", [deckPath, "-o", outPath, "--json"], 900_000, bodySessionId(body));
           results.push({ path: deckPath, ok: run.code === 0, output: outPath, summary: parseSummary(run.stdout), error: run.code === 0 ? undefined : (run.stderr || run.stdout).slice(-800) });
         }
         return json({ ok: results.every((r) => r.ok), results });

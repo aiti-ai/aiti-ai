@@ -8,7 +8,12 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { apiUrl, currentLocale, t } from "./host-shim";
-import { getPendingDisplay, setPendingDisplay, getPendingBrowser, setPendingBrowser, type PendingDisplay, type PendingBrowser } from "./new-session-display";
+import {
+  getPendingDisplay, setPendingDisplay,
+  getPendingBrowser, setPendingBrowser,
+  getPendingHeaded, setPendingHeaded,
+  type PendingDisplay, type PendingBrowser, type PendingHeaded,
+} from "./new-session-display";
 import { BrowserSettingsDialog, browserDisplayName } from "./browser-settings-dialog";
 
 const C = {
@@ -63,6 +68,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
   const [browserSettings, setBrowserSettings] = useState<BrowserSettingsClient | null>(null);
   const [currentBrowser, setCurrentBrowser] = useState<string>("default");
+  const [pendingHeaded, setPendingHeadedState] = useState<PendingHeaded | null>(() => getPendingHeaded());
   const [browserDialog, setBrowserDialog] = useState(false);
 
   async function load() {
@@ -93,6 +99,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
           setBrowserSettings({ default: String(bs.default || "auto"), custom: Array.isArray(bs.custom) ? bs.custom : [] });
           setBrowserSupported(true);
           setCurrentBrowser(getPendingBrowser() ?? "default");
+          setPendingHeadedState(getPendingHeaded());
         } else {
           setBrowserSupported(false);
         }
@@ -151,6 +158,8 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
     if (sessionId) {
       setPendingDisplay(null);
       setPendingBrowser(null);
+      setPendingHeaded(null);
+      setPendingHeadedState(null);
     }
     void load();
   }, [sessionId]);
@@ -242,7 +251,10 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
   const winLabel = typeof current === "string" && current.startsWith("win:") ? "#" + current.slice(4) : null;
   const displayLabel = mode === "auto" ? t("跟随默认") : mode === "sys" ? t("系统桌面") + (desktopDisplay ? " " + desktopDisplay : "") : (winLabel ?? ":" + current);
   const browserLabel = browserDisplayName(currentBrowser, browserSettings);
-  const title = t("会话环境") + " · " + (displaySupported ? displayLabel + " · " : "") + t("浏览器") + ": " + browserLabel + (!sessionId && (current !== "default" || currentBrowser !== "default") ? " · " + t("待应用") : "");
+  const headedLabel = pendingHeaded === "headed" ? t("显示窗口") : pendingHeaded === "headless" ? t("无头") : "";
+  const title = t("会话环境") + " · " + (displaySupported ? displayLabel + " · " : "") + t("浏览器") + ": " + browserLabel
+    + (!sessionId && pendingHeaded ? " · " + headedLabel : "")
+    + (!sessionId && (current !== "default" || currentBrowser !== "default" || pendingHeaded) ? " · " + t("待应用") : "");
   const row = (selected: boolean): Record<string, unknown> => ({
     display: "flex", alignItems: "center", gap: 6, width: "100%", textAlign: "left",
     padding: "6px 8px", borderRadius: 6, border: "none",

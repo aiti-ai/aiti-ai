@@ -140,6 +140,8 @@ test("browserEnvForChoice: mapping table, auto env overrides, delete semantics",
     assert.equal(envOf("custom:c2").PLAYWRIGHT_MCP_EXECUTABLE_PATH, exe);
     // default session value follows global default
     assert.equal(envOf("default").AITI_BROWSER, "");
+    assert.equal(envOf("msedge", { headedOverride: true }).AITI_BROWSER_HEADLESS, "0");
+    assert.equal(envOf("msedge", { headedOverride: false }).PLAYWRIGHT_MCP_HEADLESS, "true");
 
     // auto + startup env override preserved
     assert.deepEqual(envOf("auto", { env: { AITI_BROWSER_EXECUTABLE: "/opt/chrome" } }), {

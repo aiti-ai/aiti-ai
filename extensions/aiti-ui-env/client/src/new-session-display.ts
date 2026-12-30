@@ -80,3 +80,40 @@ export function setPendingBrowser(browser: PendingBrowser | null): void {
     /* module state still covers this page lifetime */
   }
 }
+
+
+/** Pre-session headed-window override staged on the new-session page. */
+export type PendingHeaded = "headed" | "headless";
+
+const HEADED_KEY = "pi-web:ui-env:pending-session-headed";
+
+function validHeaded(value: unknown): value is PendingHeaded {
+  return value === "headed" || value === "headless";
+}
+
+function readHeaded(): PendingHeaded | null {
+  try {
+    const raw = sessionStorage.getItem(HEADED_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { headed?: unknown };
+    return validHeaded(parsed?.headed) ? parsed.headed : null;
+  } catch {
+    return null;
+  }
+}
+
+let pendingHeaded: PendingHeaded | null = readHeaded();
+
+export function getPendingHeaded(): PendingHeaded | null {
+  return pendingHeaded;
+}
+
+export function setPendingHeaded(headed: PendingHeaded | null): void {
+  pendingHeaded = headed;
+  try {
+    if (headed === null) sessionStorage.removeItem(HEADED_KEY);
+    else sessionStorage.setItem(HEADED_KEY, JSON.stringify({ headed }));
+  } catch {
+    /* module state still covers this page lifetime */
+  }
+}

@@ -80,7 +80,7 @@ export async function launchBrowser(options = {}) {
   return chromium.launch({ headless: browserHeadlessFromEnv(process.env), ...options, executablePath });
 }
 
-/** Launch a headless browser and open a local HTML deck. */
+/** Launch a browser (headless unless AITI_BROWSER_HEADLESS=0) and open a local HTML deck. */
 export async function openDeck(htmlPath, { width = 1920, height = 1080, staticMode = true } = {}) {
   const browser = await launchBrowser();
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });

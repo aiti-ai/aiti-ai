@@ -1,11 +1,13 @@
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
   addCustomBrowser,
+  findSessionBrowserBinding,
   findSessionBrowserEntry,
   relocateSessionBrowserBinding,
   browserEnvForChoice,
   BrowserSettingsError,
   effectiveBrowserChoice,
+  effectiveBrowserChoiceForSessionId,
   effectiveBrowserHeaded,
   getBrowserSettingsPath,
   readBrowserSettings,
@@ -128,7 +130,7 @@ export function sessionBrowserEnvironment(
   processEnv: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
   const settings = readBrowserSettings(agentDir);
-  const effective = effectiveBrowserChoice(settings, sessionId);
+  const effective = effectiveBrowserChoiceForSessionId(settings, sessionId);
   return browserEnvForChoice(effective.choice, settings, { env: processEnv, sessionId }).env;
 }
 
@@ -147,9 +149,10 @@ export function explicitSessionBrowserEnvironment(
   processEnv: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> | null {
   const settings = readBrowserSettings(agentDir);
-  const entry = findSessionBrowserEntry(settings, sessionId);
-  if (!entry) return null;
-  return browserEnvForChoice(entry.browser ?? "default", settings, { env: processEnv, sessionId }).env;
+  const browserBinding = findSessionBrowserBinding(settings, sessionId);
+  const headedBinding = findSessionBrowserEntry(settings, sessionId, "headed");
+  if (!browserBinding && !headedBinding) return null;
+  return browserEnvForChoice(browserBinding?.browser ?? "default", settings, { env: processEnv, sessionId }).env;
 }
 
 export async function relocateSessionBrowserValues(

@@ -158,9 +158,10 @@ function Modal({ title, children, onClose }: { title: string; children: any; onC
 
 // ── panel ────────────────────────────────────────────────────────────────────
 
-export function DemoStudioPanel(props?: { face?: VsFace; active?: boolean }): any {
+export function DemoStudioPanel(props?: { face?: VsFace; active?: boolean; sessionId?: string | null }): any {
   const face: VsFace = props?.face || "float";
   const active = props?.active ?? false;
+  const panelSessionId = typeof props?.sessionId === "string" && props.sessionId ? props.sessionId : "";
   const [, setLocaleTick] = useState(0);
   const [tab, setTab] = useState<"overview" | "scene" | "assets" | "export" | "runs">(() => (vsSnapshot().tab as "overview" | "scene" | "assets" | "export" | "runs") || "overview");
   const [fullscreen, setFullscreen] = useState(false);
@@ -772,6 +773,7 @@ export function DemoStudioPanel(props?: { face?: VsFace; active?: boolean }): an
     if (kind !== "cancel" && sceneDirty.current && !(await saveScene())) return;
     setBusy(true);
     let body: Record<string, unknown> = { project: projectId };
+    if (panelSessionId) body.sessionId = panelSessionId;
     if (kind === "compose") body.resynth = resynth;
     // viewport override applies to every browser mode (record / live / dryrun)
     const vp = effectiveViewport();
@@ -794,7 +796,7 @@ export function DemoStudioPanel(props?: { face?: VsFace; active?: boolean }): an
     if (!projectId) return;
     if (sceneDirty.current && !(await saveScene())) return;
     setBusy(true);
-    const d = await post<{ ok?: boolean; error?: string }>("/dryrun", { project: projectId, until: index });
+    const d = await post<{ ok?: boolean; error?: string }>("/dryrun", { project: projectId, until: index, ...(panelSessionId ? { sessionId: panelSessionId } : {}) });
     setBusy(false);
     setSceneMsg(d?.ok ? { kind: "ok", text: `试运行到第 ${index} 步已开始（概览看结果）` } : { kind: "error", text: d?.error || "dryrun failed" });
     if (d?.ok) setTab("overview");
@@ -804,7 +806,7 @@ export function DemoStudioPanel(props?: { face?: VsFace; active?: boolean }): an
   const batch = async (mode: "record" | "check") => {
     if (sceneDirty.current && !(await uiConfirm({ message: translateUiText("当前工程有未保存修改；批量任务使用磁盘上的 scene.json。继续？"), danger: true }))) return;
     setBusy(true);
-    const d = await post<{ ok?: boolean; results?: Array<{ projectId: string; ok: boolean; queued?: boolean; skipped?: boolean; error?: string }> }>("/record-all", { ...(mode === "check" ? { compose: false, mode: "check" } : { compose: true }), ...(checksOff ? { checks: "off" } : {}), workspace: activeWorkspace });
+    const d = await post<{ ok?: boolean; results?: Array<{ projectId: string; ok: boolean; queued?: boolean; skipped?: boolean; error?: string }> }>("/record-all", { ...(mode === "check" ? { compose: false, mode: "check" } : { compose: true }), ...(checksOff ? { checks: "off" } : {}), workspace: activeWorkspace, ...(panelSessionId ? { sessionId: panelSessionId } : {}) });
     setBusy(false);
     const skipped = (d?.results || []).filter((r) => r.skipped).length;
     const started = (d?.results || []).filter((r) => r.ok && !r.queued && !r.skipped).length;

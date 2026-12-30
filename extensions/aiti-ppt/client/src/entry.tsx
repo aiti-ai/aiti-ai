@@ -70,7 +70,10 @@ function PanelHost(props: Record<string, any>) {
     };
   }, []);
   const cwd = String(props?.activeCwd || (props?.currentSession && props.currentSession.cwd) || "");
-  return open ? <PptPanel onClose={() => setPanelOpen(false)} cwd={cwd} filePath={panelPath || undefined} /> : null;
+  const sid = typeof props?.sessionId === "string" && props.sessionId
+    ? props.sessionId
+    : (typeof props?.currentSession?.id === "string" && props.currentSession.id ? props.currentSession.id : null);
+  return open ? <PptPanel onClose={() => setPanelOpen(false)} cwd={cwd} filePath={panelPath || undefined} sessionId={sid} /> : null;
 }
 
 function PptFileView(props: Record<string, any>) {
