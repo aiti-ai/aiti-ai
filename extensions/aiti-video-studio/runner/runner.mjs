@@ -2223,7 +2223,7 @@ async function main(job) {
     }
   }
   // A virtual-VNC run is headed even in check mode (the user asked to see that display).
-  const headless = mode === "live" ? false : (job.display.startsWith("vnc") ? false : (typeof job.headless === "boolean" ? job.headless : browserHeadlessFromEnv(process.env)));
+  const headless = mode === "live" ? false : (String(job.display || "").startsWith("vnc") ? false : (typeof job.headless === "boolean" ? job.headless : browserHeadlessFromEnv(process.env)));
   const dsf = Math.max(1, Math.min(4, Number(job.viewport?.deviceScaleFactor) || 1));
   const viewport = job.viewport && job.viewport.width ? { width: job.viewport.width, height: job.viewport.height } : undefined;
   // CDP screencast captures at the surface resolution; --force-device-scale-factor is the
