@@ -666,6 +666,29 @@ export async function updateAdapterServerFields(
     }
     const record = entry as Record<string, unknown>;
     let changed = created;
+    const cleanup = (fields: readonly string[]) => {
+      for (const field of fields) {
+        if (Object.hasOwn(patch, field)) continue;
+        if (Object.hasOwn(record, field)) {
+          delete record[field];
+          changed = true;
+        }
+      }
+    };
+    if (typeof patch.command === "string" && patch.command.length > 0) {
+      cleanup([
+        "url", "headers", "requestHeadersCommand", "caFile", "auth", "bearerToken",
+        "bearerTokenEnv", "bearerTokenStore", "oauth", "httpTransport", "socket",
+      ]);
+    } else if (typeof patch.url === "string" && patch.url.length > 0) {
+      cleanup(["command", "args", "env", "cwd", "pluginDataDir", "literalEnv", "inheritEnv", "socket"]);
+    } else if (typeof patch.socket === "string" && patch.socket.length > 0) {
+      cleanup([
+        "command", "args", "env", "cwd", "pluginDataDir", "literalEnv", "inheritEnv", "url",
+        "headers", "requestHeadersCommand", "caFile", "auth", "bearerToken", "bearerTokenEnv",
+        "bearerTokenStore", "oauth", "httpTransport",
+      ]);
+    }
     for (const [key, value] of Object.entries(patch)) {
       if (value === null) {
         if (Object.hasOwn(record, key)) {

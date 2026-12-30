@@ -735,7 +735,7 @@ export function mcpAddRequest(draft: McpAddDraft, analysis: McpAddAnalysis, conf
 }
 
 /** The visible reason under the scope switch while Project is unavailable. */
-export function mcpAddProjectBlockText(block: McpAddProjectBlock, t: Translate, displayPath: (path: string) => string): string {
+export function mcpAddProjectBlockText(block: McpAddProjectBlock, t: Translate, displayPath: (path: string) => string, fileLabel?: string): string {
   switch (block.kind) {
     case "trust-too-broad":
       return t(MCP_ADD_BREADTH_KEYS[block.breadth.kind], { path: displayPath(block.breadth.path) });
@@ -744,9 +744,18 @@ export function mcpAddProjectBlockText(block: McpAddProjectBlock, t: Translate, 
     case "file-problem":
       return t("mcp.add.projectBlocked.file-problem", { path: displayPath(block.path), reason: t(`mcp.fileProblem.${block.reason}`) });
     default:
-      return t(MCP_ADD_PROJECT_BLOCK_KEYS[block.kind]);
+      return fileLabel ? t(MCP_ADD_PROJECT_FILE_BLOCK_KEYS[block.kind], { file: fileLabel }) : t(MCP_ADD_PROJECT_BLOCK_KEYS[block.kind]);
   }
 }
+
+const MCP_ADD_PROJECT_FILE_BLOCK_KEYS: Record<Exclude<McpAddProjectBlock["kind"], "trust-too-broad" | "secret" | "file-problem">, MessageKey> = {
+  "no-project": "mcp.add.projectFile.no-project",
+  "project-not-listed": "mcp.add.projectFile.project-not-listed",
+  "trust-unreadable": "mcp.add.projectFile.trust-unreadable",
+  "project-untrusted": "mcp.add.projectFile.project-untrusted",
+  "untrusted-decision": "mcp.add.projectFile.untrusted-decision",
+  "folder-not-fresh": "mcp.add.projectBlocked.folder-not-fresh",
+};
 
 export const MCP_ADD_PROJECT_BLOCK_KEYS: Record<Exclude<McpAddProjectBlock["kind"], "trust-too-broad" | "secret" | "file-problem">, MessageKey> = {
   "no-project": "mcp.add.projectBlocked.no-project",

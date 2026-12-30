@@ -20,7 +20,14 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const entry = await readConnectableMcpEntry(req);
   if (isMcpEntryRefusal(entry)) return mcpEntryRefusalResponse(entry);
-  const { scope, name, sourcePath, configKey, config, cwd, project, agentDir, internals } = entry;
+  const { scope, name, backend, sourcePath, configKey, config, cwd, project, agentDir, internals } = entry;
+  if (backend !== undefined && backend !== "pi") {
+    return NextResponse.json({
+      error: "pi-mcp-adapter keeps its own OAuth credentials; sign in from a Pi session with /mcp-auth",
+      reason: "sign-in-not-oauth",
+      name,
+    } satisfies McpErrorResponse, { status: 409 });
+  }
   const url = mcpOAuthUrl(config);
   if (url === undefined) {
     return NextResponse.json({

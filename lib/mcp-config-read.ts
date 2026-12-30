@@ -622,7 +622,7 @@ function describeServer(
   let configKey = "";
   let keyError: string | undefined;
   try {
-    configKey = mcpEntryConfigKey(input, validation);
+    configKey = isAdapterBackend(backend) ? mcpConfigKey(value) : mcpEntryConfigKey(input, validation);
   } catch (error) {
     keyError = `server "${name}": cannot be read: ${errorMessage(error)}`;
   }

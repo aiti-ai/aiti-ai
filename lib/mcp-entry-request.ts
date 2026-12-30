@@ -33,6 +33,8 @@ export type McpRequestProject = { cwd: string; allowedRoots: Set<string> };
 export interface McpConnectableEntry {
   scope: McpScope;
   name: string;
+  /** Which backend's file the entry came from; absent means pi. */
+  backend?: McpBackend;
   /** The panel's project, checked like any cwd. */
   project?: McpRequestProject;
   agentDir: string;
@@ -244,6 +246,7 @@ export async function readConnectableMcpEntry(req: Request): Promise<McpConnecta
     return {
       scope,
       name,
+      ...(backend !== "pi" ? { backend } : {}),
       ...(project ? { project } : {}),
       agentDir,
       internals,

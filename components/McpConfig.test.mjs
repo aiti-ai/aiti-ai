@@ -1608,3 +1608,25 @@ test("recommended detail reflects adapter effective enable state and offers adap
   assert.match(shownText, /This project is untrusted or the server awaits adapter approval/);
   assert.match(shownText, /Disabled/);
 });
+
+test("recommended add pane shows the adapter target file when the visible backend is Pi", () => {
+  const data = overview({
+    backend: "pi",
+    backends: ["pi", "pi-mcp-adapter", "pi-mcp-adapter-shared"],
+    adapter: {
+      active: true,
+      globalConfigPath: "/Users/me/.pi/agent/mcp-adapter.json",
+      projectConfigPath: "/Users/me/repo/.pi/mcp-adapter.json",
+    },
+    files: [{ scope: "global", path: "/Users/me/.pi/agent/mcp.json", exists: true, problems: [] }],
+  });
+  const shown = text(view({
+    backend: "pi",
+    addTargetBackend: "pi-mcp-adapter",
+    adding: true,
+    addDraft: { text: "npx -y @playwright/mcp@0.0.88", rawPi: false, server: 0, values: {}, references: {}, secretReferences: {} },
+    load: { state: "loaded", data },
+  }));
+  assert.match(shown, /mcp-adapter\.json/);
+  assert.doesNotMatch(shown, /add a server to its \.pi\/mcp\.json/);
+});

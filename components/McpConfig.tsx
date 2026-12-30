@@ -796,7 +796,7 @@ export function McpConfig({
     const current = loadRef.current;
     const adapterActive = current.state === "loaded" && current.data.adapter?.active === true;
     const recommended = adapterActive ? recommendedAddItem : null;
-    const targetBackend = adapterActive ? "pi-mcp-adapter" as const : undefined;
+    const targetBackend = recommended ? "pi-mcp-adapter" as const : undefined;
     const payload: McpAddActionRequest = recommended?.adapter ? { ...request, adapter: recommended.adapter } : request;
     const result = await runAction(payload, "add", (data) => (data.added ? mcpServerKey(data.added) : undefined), targetBackend);
     if (!result) return;
@@ -968,6 +968,7 @@ export function McpConfig({
       cwd={cwd}
       load={load}
       backend={backend}
+      addTargetBackend={recommendedAddItem && load.state === "loaded" && load.data.adapter?.active === true ? "pi-mcp-adapter" : undefined}
       selected={selected}
       refreshing={refreshing}
       embedded={embedded}
@@ -1044,6 +1045,7 @@ export function McpConfigView({
   cwd,
   load,
   backend,
+  addTargetBackend,
   selected,
   refreshing,
   embedded,
@@ -1094,6 +1096,8 @@ export function McpConfigView({
   load: McpConfigLoad;
   /** The config files being edited; absent follows the loaded overview's backend. */
   backend?: McpBackend;
+  /** Backend the open add pane writes to, when a recommended item overrides the visible backend. */
+  addTargetBackend?: McpBackend;
   selected: string | null;
   refreshing: boolean;
   embedded: boolean;
@@ -1450,6 +1454,7 @@ export function McpConfigView({
               <McpAddServer
                 data={data}
                 cwd={cwd}
+                targetBackend={addTargetBackend}
                 draft={addDraft}
                 busy={busy === "add"}
                 controlsBusy={controlsBusy}

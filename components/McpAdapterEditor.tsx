@@ -47,7 +47,7 @@ function listText(values: unknown): string {
 }
 
 function parseList(text: string): string[] {
-  return [...new Set(text.split(/[\n,]/).map((item) => item.trim()).filter(Boolean))];
+  return [...new Set(text.split(/\n/).map((item) => item.trim()).filter(Boolean))];
 }
 
 function boolText(value: boolean | undefined): string {
@@ -237,7 +237,13 @@ export function McpAdapterServerFieldsForm({
           setError(t("mcp.adapter.invalidJson"));
           return;
         }
-        Object.assign(fields, parsed);
+        for (const [key, value] of Object.entries(parsed)) {
+          if (key === "__proto__" || key === "constructor" || key === "prototype") {
+            setError(t("mcp.adapter.invalidJson"));
+            return;
+          }
+          fields[key] = value;
+        }
       }
       if (Object.keys(fields).length === 0) {
         setError(t("mcp.adapter.noChanges"));
@@ -425,7 +431,18 @@ function settingText(value: unknown, meta: McpAdapterSettingMeta): string {
 }
 
 function parseSettingText(text: string, meta: McpAdapterSettingMeta): unknown {
-  if (meta.kind === "string" || meta.kind === "enum") return text === "" ? null : text;
+  if (meta.kind === "string") return text === "" ? null : text;
+  if (meta.kind === "enum") {
+    if (text === "") return null;
+    if (meta.numeric) {
+      const parsed = Number(text);
+      if (!Number.isInteger(parsed) || !(meta.options ?? []).includes(String(parsed))) {
+        throw new Error(`${meta.key} must be one of ${(meta.options ?? []).join(", ")}`);
+      }
+      return parsed;
+    }
+    return text;
+  }
   if (meta.kind === "number") {
     if (text.trim() === "") return null;
     const parsed = Number(text);

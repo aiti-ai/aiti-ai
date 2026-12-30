@@ -16,6 +16,8 @@ export interface McpAdapterSettingMeta {
   kind: McpAdapterSettingKind;
   group: "runtime" | "tools" | "search" | "plugins" | "ui";
   options?: readonly string[];
+  /** Enum options are numbers (serialized as select option strings). */
+  numeric?: boolean;
   /** Only a user-global source may set it; project sources are ignored. */
   userGlobalOnly?: boolean;
 }
@@ -43,7 +45,7 @@ export const MCP_ADAPTER_SETTING_FIELDS: readonly McpAdapterSettingMeta[] = [
   { key: "semanticSearch", kind: "json", group: "search" },
   { key: "extraction", kind: "json", group: "search" },
   { key: "toolResultRendering", kind: "enum", options: ["compact", "boxed"], group: "ui" },
-  { key: "collapsedResultLines", kind: "enum", options: ["1", "2", "3"], group: "ui" },
+  { key: "collapsedResultLines", kind: "enum", options: ["1", "2", "3"], numeric: true, group: "ui" },
   { key: "approveTools", kind: "json", group: "tools" },
   { key: "disableProxyTool", kind: "boolean", group: "tools" },
   { key: "freezeDirectTools", kind: "boolean", group: "tools" },
@@ -177,6 +179,51 @@ export function validateAdapterServerPatch(patch: Record<string, unknown>): stri
   return undefined;
 }
 
+function validateJsonSetting(key: string, value: unknown): string | undefined {
+  const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+  switch (key) {
+    case "directTools":
+      return typeof value === "boolean" || value === "search" ? undefined : "directTools must be a boolean or \"search\"";
+    case "approveTools":
+      return typeof value === "boolean" || value === "destructive" || isStringArray(value)
+        ? undefined
+        : "approveTools must be a boolean, \"destructive\" or a list of patterns";
+    case "semanticSearch":
+      if (value === false) return undefined;
+      if (!isRecord(value)) return "semanticSearch must be false or an object";
+      if (value.allowedServers !== undefined && !isStringArray(value.allowedServers)) return "semanticSearch.allowedServers must be a list of server names";
+      if (value.model !== undefined && typeof value.model !== "string") return "semanticSearch.model must be a string";
+      if (value.candidateLimit !== undefined && (!isNumber(value.candidateLimit) || value.candidateLimit < 2 || value.candidateLimit > 127)) {
+        return "semanticSearch.candidateLimit must be a number from 2 to 127";
+      }
+      if (value.minProbability !== undefined && (!isNumber(value.minProbability) || value.minProbability < 0 || value.minProbability > 1)) {
+        return "semanticSearch.minProbability must be a number from 0 to 1";
+      }
+      return undefined;
+    case "extraction":
+      if (value === false) return undefined;
+      if (!isRecord(value)) return "extraction must be false or an object";
+      if (!isStringArray(value.allowedServers) || value.allowedServers.length === 0) {
+        return "extraction.allowedServers must be a non-empty list of server names";
+      }
+      if (value.model !== undefined && typeof value.model !== "string") return "extraction.model must be a string";
+      return undefined;
+    case "outputGuard":
+      if (typeof value === "boolean") return undefined;
+      if (!isRecord(value)) return "outputGuard must be a boolean or an object";
+      for (const field of ["maxBytes", "maxLines", "detailsMaxBytes"] as const) {
+        if (value[field] !== undefined && (!isNumber(value[field]) || value[field] <= 0)) {
+          return `outputGuard.${field} must be a positive number`;
+        }
+      }
+      return undefined;
+    case "trace":
+      return isRecord(value) ? undefined : "trace must be an object";
+    default:
+      return undefined;
+  }
+}
+
 export function validateAdapterSettingValue(key: string, value: unknown): string | undefined {
   if (DANGEROUS_KEYS.has(key)) return `setting "${key}" is not allowed`;
   const meta = MCP_ADAPTER_SETTING_FIELDS.find((field) => field.key === key);
@@ -189,13 +236,18 @@ export function validateAdapterSettingValue(key: string, value: unknown): string
     case "boolean":
       return typeof value === "boolean" ? undefined : `${key} must be a boolean`;
     case "enum":
+      if (meta.numeric) {
+        return typeof value === "number" && Number.isInteger(value) && (meta.options ?? []).includes(String(value))
+          ? undefined
+          : `${key} must be one of ${(meta.options ?? []).join(", ")}`;
+      }
       return typeof value === "string" && (meta.options ?? []).includes(value)
         ? undefined
         : `${key} must be one of ${(meta.options ?? []).join(", ")}`;
     case "string-list":
       return isStringArray(value) ? undefined : `${key} must be a list of strings`;
     case "json":
-      return undefined;
+      return validateJsonSetting(key, value);
   }
 }
 

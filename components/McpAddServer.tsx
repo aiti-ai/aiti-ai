@@ -2,7 +2,7 @@
 
 import { useId, useMemo } from "react";
 import type { McpServerConfig } from "@earendil-works/pi-coding-agent";
-import type { McpResponse } from "@/lib/api-types";
+import type { McpBackend, McpResponse } from "@/lib/api-types";
 import { useI18n } from "@/hooks/useI18n";
 import type { McpImportField, McpImportNote } from "@/lib/mcp-import";
 import { isReferenceOnly } from "@/lib/mcp-secrets";
@@ -146,12 +146,15 @@ export function McpAddServer({
   busy,
   controlsBusy,
   failure,
+  targetBackend,
   onDraftChange,
   onSubmit,
   onTrustProject,
 }: {
   data: McpResponse;
   cwd: string | null;
+  /** Recommended adds stay on the adapter backend even while the panel edits Pi files. */
+  targetBackend?: McpBackend;
   draft: McpAddDraft;
   /** The Add request is on its way. */
   busy: boolean;
@@ -184,11 +187,16 @@ export function McpAddServer({
     if (canSubmit) onSubmit(mcpAddRequest(draft, analysis));
   };
   const change = (patch: Partial<McpAddDraft>) => onDraftChange({ ...draft, ...patch });
-  const backend = data.backend ?? "pi";
+  const backend = targetBackend ?? data.backend ?? "pi";
   const fallbackProject = backend === "pi-mcp-adapter" ? ".pi/mcp-adapter.json" : backend === "pi-mcp-adapter-shared" ? ".mcp.json" : ".pi/mcp.json";
   const fallbackGlobal = backend === "pi-mcp-adapter" ? "mcp-adapter.json" : "mcp.json";
-  const targetFile = data.files.find((file) => file.scope === analysis.scope)?.path
-    ?? (analysis.scope === "project" && cwd ? `${cwd.replace(/[\\/]+$/, "")}/${fallbackProject}` : fallbackGlobal);
+  const adapterProjectFile = backend === "pi-mcp-adapter" ? ".pi/mcp-adapter.json" : backend === "pi-mcp-adapter-shared" ? ".mcp.json" : undefined;
+  const targetFile = backend === "pi-mcp-adapter" && targetBackend !== undefined
+    ? (analysis.scope === "project"
+      ? (data.adapter?.projectConfigPath ?? (cwd ? `${cwd.replace(/[\\/]+$/, "")}/${fallbackProject}` : fallbackProject))
+      : (data.adapter?.globalConfigPath ?? fallbackGlobal))
+    : data.files.find((file) => file.scope === analysis.scope)?.path
+      ?? (analysis.scope === "project" && cwd ? `${cwd.replace(/[\\/]+$/, "")}/${fallbackProject}` : fallbackGlobal);
   // Why Add waits, under it. Project picked, then blocked (a secret typed since) is said here too:
   // the switch at the top explains only a disabled option, and the way out is often in the fields above Add.
   const ownBlockLine = submitBlock && (draft.text.trim() !== "" || submitBlock.kind === "mcp-off")
@@ -211,7 +219,7 @@ export function McpAddServer({
             { value: "project", label: scopeLabel("project", t), disabled: projectBlock !== undefined && analysis.scope !== "project" },
           ]}
           path={displayMcpPath(targetFile)}
-          disabledReason={projectBlock ? mcpAddProjectBlockText(projectBlock, t, displayMcpPath) : null}
+          disabledReason={projectBlock ? mcpAddProjectBlockText(projectBlock, t, displayMcpPath, adapterProjectFile) : null}
           onChange={(scope) => change({ scope })}
         >
           {trustable && (
@@ -220,7 +228,11 @@ export function McpAddServer({
             </span>
           )}
           {analysis.trustFolder && analysis.projectMode.kind === "trust-and-write" && (
-            <p className="mcp-config-line is-warning">{t("mcp.add.trustExplain", { path: displayMcpPath(analysis.projectMode.folder) })}</p>
+            <p className="mcp-config-line is-warning">
+              {adapterProjectFile
+                ? t("mcp.add.trustExplainFile", { file: adapterProjectFile, path: displayMcpPath(analysis.projectMode.folder) })
+                : t("mcp.add.trustExplain", { path: displayMcpPath(analysis.projectMode.folder) })}
+            </p>
           )}
         </ConfigSaveTarget>
       }

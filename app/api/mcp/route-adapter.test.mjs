@@ -26,6 +26,7 @@ await writeFile(join(agentDir, "settings.json"), JSON.stringify({ extensions: ["
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
 const { allowFileRoot } = await jiti.import("../../../lib/file-access.ts");
 const { GET, POST } = await jiti.import("./route.ts");
+const { POST: signInPost } = await jiti.import("./sign-in/route.ts");
 allowFileRoot(cwd);
 
 after(async () => {
@@ -266,4 +267,82 @@ test("adapter doctor requires explicit confirmation", async () => {
   assert.deepEqual([refused.status, refused.body.reason], [400, "invalid-request"]);
   const nonAdapter = await post({ action: "adapter-doctor", backend: "pi", confirm: true });
   assert.deepEqual([nonAdapter.status, nonAdapter.body.reason], [400, "invalid-request"]);
+});
+
+test("adapter field patch cleans incompatible transport fields and rejects dangerous keys", async () => {
+  await writeFile(adapterPath, JSON.stringify({
+    mcpServers: { web: { url: "https://old.example.com/mcp", headers: { Authorization: "Bearer x" } } },
+  }, null, 2));
+  const updated = await post({
+    action: "update-adapter-server",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    name: "web",
+    fields: { command: "node", args: ["web.js"] },
+  });
+  assert.equal(updated.status, 200);
+  const entry = (await readJson(adapterPath)).mcpServers.web;
+  assert.deepEqual(entry, { command: "node", args: ["web.js"] });
+  assert.equal(entry.url, undefined);
+  assert.equal(entry.headers, undefined);
+
+  const dangerous = JSON.parse('{"__proto__":{"polluted":true}}');
+  const refused = await post({
+    action: "update-adapter-server",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    name: "web",
+    fields: dangerous,
+  });
+  assert.deepEqual([refused.status, refused.body.reason], [400, "invalid-request"]);
+});
+
+test("adapter settings validate numeric enums and known JSON-shaped settings", async () => {
+  const badEnum = await post({
+    action: "set-adapter-settings",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    patch: { collapsedResultLines: "2" },
+  });
+  assert.deepEqual([badEnum.status, badEnum.body.reason], [400, "invalid-request"]);
+
+  const badJson = await post({
+    action: "set-adapter-settings",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    patch: { directTools: "all" },
+  });
+  assert.deepEqual([badJson.status, badJson.body.reason], [400, "invalid-request"]);
+
+  const badExtraction = await post({
+    action: "set-adapter-settings",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    patch: { extraction: { allowedServers: [] } },
+  });
+  assert.deepEqual([badExtraction.status, badExtraction.body.reason], [400, "invalid-request"]);
+
+  const good = await post({
+    action: "set-adapter-settings",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    patch: { collapsedResultLines: 2, directTools: "search", semanticSearch: { model: "x/y", minProbability: 0.3 }, extraction: { allowedServers: ["a"] } },
+  });
+  assert.equal(good.status, 200);
+  const doc = await readJson(adapterPath);
+  assert.equal(doc.settings.collapsedResultLines, 2);
+  assert.equal(doc.settings.directTools, "search");
+  assert.deepEqual(doc.settings.extraction, { allowedServers: ["a"] });
+});
+
+
+test("sign-in refuses pi-mcp-adapter entries instead of using Pi's OAuth store", async () => {
+  const response = await signInPost(new Request("http://localhost/api/mcp/sign-in", {
+    method: "POST",
+    headers: { host: "localhost", "Content-Type": "application/json" },
+    body: JSON.stringify({ backend: "pi-mcp-adapter", scope: "global", name: "chrome" }),
+  }));
+  assert.equal(response.status, 409);
+  const body = await response.json();
+  assert.equal(body.reason, "sign-in-not-oauth");
 });
