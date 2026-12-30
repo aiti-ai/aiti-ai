@@ -6,6 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl } from "./host-shim";
+import { uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
 
 const API = "/api/extensions/aiti-ppt";
 
@@ -285,6 +286,30 @@ export function PageSetupPanel(props: {
     }
   }
 
+  async function uploadImageFromServer() {
+    const addr = await uiPrompt({ message: "服务端图片地址（服务器上的绝对路径或 http(s) URL）", value: "" });
+    const v = String(addr || "").trim();
+    if (!v) return;
+    setBusy(true); setErr(""); setMsg("");
+    try {
+      const isUrl = /^https?:\/\//i.test(v);
+      const r = await fetch(apiUrl(API + "/deck/background"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ deckPath, ...(isUrl ? { sourceUrl: v } : { sourcePath: v }) }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      const value = String(d.dataUrl || d.rel || "");
+      setBg((b) => ({ ...b, preset: "image", image: value }));
+      setMsg(d.inline ? `小图已内联为 data URL（${Math.round(Number(d.bytes || 0) / 1024)} KB，点“应用背景”写入）` : `已从服务端读取背景图：${d.rel}（点“应用背景”写入）`);
+    } catch (e) {
+      setErr("读取服务端背景图失败：" + ((e as Error).message || e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!deckPath) {
     return <div className="ppt-dock-body ppt-es"><div className="ppt-msg">请先将演示保存为工作区内的 `.ppt.html` 文件，再使用页面设置。</div></div>;
   }
@@ -411,6 +436,7 @@ export function PageSetupPanel(props: {
               <span className="ppt-es-k">图片</span>
               <input className="ppt-lib-input ppt-es-grow" placeholder="图片 URL 或上传后的相对路径" value={bg.image} onChange={(e: any) => setBg({ ...bg, image: e.target.value })} />
               <button className="ppt-btn" disabled={busy} onClick={() => fileRef.current?.click()}>上传…</button>
+              <button className="ppt-btn" disabled={busy} onClick={() => { void uploadImageFromServer(); }} title="从服务端路径或 URL 读取图片">服务端地址…</button>
               <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" style={{ display: "none" }}
                 onChange={(e: any) => { const f = e.target.files?.[0]; if (f) void uploadImage(f); e.target.value = ""; }} />
             </div>

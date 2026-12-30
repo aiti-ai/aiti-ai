@@ -50,9 +50,15 @@ This extension is part of the **aiti** ecosystem — a personal AI development w
 - Lazy multi-page loading: a streaming index splits `*.ppt.html` into byte-range
   slide chunks (image CSS vars resolved per chunk); preview/presentation fetch
   only the current page window and the raw source editor loads on demand.
-- Editable split view: drag the divider between the HTML source and preview to
-  resize the panes, double-click it to reset to the default ratio, and collapse
-  or reopen the left source pane; the ratio and collapsed state persist locally.
+- Stage-first workspace: the slide preview fills the stage by default; a collapsible
+  left rail shows virtualized slide thumbnails (lazy-loaded chunks), the HTML source
+  opens on demand from the Edit menu as a resizable drawer, and a persistent AI command
+  bar at the bottom accepts instructions for the whole deck or the current page.
+- Workspace menu (top-left): switch/add workspaces, search, and open decks scanned from
+  the current workspace; create/import/refresh from the same popover.
+- Dual-channel import/export: every file import/export supports browser upload/download
+  and a server address (absolute path or http(s) URL for imports; absolute directory for
+  exports). Exports live in one dialog with PPTX / PDF / video / site tabs.
 - Deck format: every `.ppt.html` keeps the byte-0 `<!-- aiti-ppt-deck:1 -->`
   marker and a versioned AI authoring note (`<!-- aiti-ppt-deck-ai:2 ... -->`)
   right after `<!DOCTYPE html>` pointing to the full spec at

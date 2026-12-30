@@ -15,6 +15,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync, copyFileSync } from "node:fs";
+import { readFile as readFileAsync } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -252,8 +253,25 @@ async function normalizeCustomPlayer(skillDir: string, candidate: any, existing:
 }
 
 /** id -> exported artifact (kept for the current process; pruned after an hour). */
-const artifacts = new Map<string, { file: string; name: string; createdAt: number }>();
+type ArtifactMeta = { file: string; name: string; createdAt: number; contentType?: string };
+const artifacts = new Map<string, ArtifactMeta>();
 const ARTIFACT_TTL_MS = 60 * 60 * 1000;
+const ARTIFACT_MIME: Record<string, string> = {
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".pdf": "application/pdf",
+  ".mp4": "video/mp4",
+  ".zip": "application/zip",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".webm": "audio/webm",
+};
+function artifactContentType(file: string, name?: string): string {
+  const ext = path.extname(String(name || file || "")).toLowerCase();
+  return ARTIFACT_MIME[ext] || "application/octet-stream";
+}
 
 /** Published static sites for the in-app "open site" action (random token -> directory). */
 const publishedSites = new Map<string, { dir: string; createdAt: number }>();
@@ -596,6 +614,180 @@ function pruneArtifacts() {
   for (const [id, a] of artifacts) if (now - a.createdAt > ARTIFACT_TTL_MS) artifacts.delete(id);
 }
 
+/** Register a generated file for GET /download/<id> (any export type; browser download channel). */
+function registerArtifact(file: string, name: string, contentType?: string) {
+  pruneArtifacts();
+  let id = "";
+  for (let i = 0; i < 5; i++) {
+    const cand = "aiti-ppt-" + randomUUID().replace(/-/g, "").slice(0, 12);
+    if (!artifacts.has(cand)) { id = cand; break; }
+  }
+  if (!id) id = "aiti-ppt-" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+  const type = contentType || artifactContentType(file, name);
+  artifacts.set(id, { file, name, createdAt: Date.now(), contentType: type });
+  let size = 0;
+  try { size = statSync(file).size; } catch { /* ignore */ }
+  return { id, name, size, contentType: type, downloadUrl: `/download/${id}` };
+}
+
+/** Resolve a file source supplied by the client: base64 upload, server path, or http(s) URL. */
+type FileSourceValue = { buf: Buffer; text: string; name: string; from: "base64" | "path" | "url" };
+type FileSourceResult = { ok: true; value: FileSourceValue } | { ok: false; status: number; error: string };
+const SOURCE_URL_TIMEOUT_MS = 60_000;
+const SOURCE_MAX_REDIRECTS = 3;
+const SOURCE_EXT_BY_MIME: Record<string, string> = {
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+  "application/pdf": ".pdf",
+  "text/html": ".html",
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/webp": ".webp",
+  "image/gif": ".gif",
+  "audio/mpeg": ".mp3",
+  "audio/wav": ".wav",
+  "audio/x-wav": ".wav",
+  "audio/ogg": ".ogg",
+  "audio/mp4": ".m4a",
+  "audio/aac": ".aac",
+  "audio/webm": ".webm",
+};
+
+function sourceSafeBase(raw: string, fallback: string): string {
+  const s = String(raw || "").split(/[?#]/)[0];
+  const base = s.split(/[\\/]/).filter(Boolean).pop() || "";
+  try { return decodeURIComponent(base) || fallback; } catch { return base || fallback; }
+}
+
+async function readCappedResponse(res: Response, maxBytes: number): Promise<Buffer | null> {
+  if (!res.body) {
+    const ab = Buffer.from(await res.arrayBuffer());
+    return ab.length > maxBytes ? null : ab;
+  }
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > maxBytes) { try { await reader.cancel(); } catch { /* ignore */ } return null; }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
+}
+
+async function resolveFileSource(
+  input: { base64?: unknown; path?: unknown; url?: unknown; name?: unknown },
+  opts: { maxBytes: number; allowExt?: string[]; kind?: "binary" | "text"; label?: string },
+): Promise<FileSourceResult> {
+  const label = opts.label || "文件";
+  const allow = (opts.allowExt || []).map((x) => x.toLowerCase());
+  const extOk = (ext: string) => !allow.length || allow.includes(ext.toLowerCase());
+  const rawPath = typeof input.path === "string" ? input.path.trim() : "";
+  const rawUrl = typeof input.url === "string" ? input.url.trim() : "";
+  const rawBase64 = typeof input.base64 === "string" ? input.base64 : "";
+  if (rawPath) {
+    if (!path.isAbsolute(rawPath)) return { ok: false, status: 400, error: `服务端路径必须是绝对路径：${rawPath}` };
+    let st: ReturnType<typeof statSync>;
+    try { st = statSync(rawPath); } catch { return { ok: false, status: 400, error: `服务端路径不存在：${rawPath}` }; }
+    if (!st.isFile()) return { ok: false, status: 400, error: `服务端路径不是文件：${rawPath}` };
+    if (st.size > opts.maxBytes) return { ok: false, status: 413, error: `${label}过大（上限 ${Math.round(opts.maxBytes / 1024 / 1024)}MB）` };
+    const ext = path.extname(rawPath);
+    if (!extOk(ext)) return { ok: false, status: 415, error: `不支持的文件类型 ${ext || "(无扩展名)"}，需要 ${allow.join(" / ")}` };
+    let buf: Buffer;
+    try { buf = await readFileAsync(rawPath); } catch (e) { return { ok: false, status: 400, error: `读取服务端文件失败：${(e as Error)?.message || e}` }; }
+    if (buf.length > opts.maxBytes) return { ok: false, status: 413, error: `${label}过大（上限 ${Math.round(opts.maxBytes / 1024 / 1024)}MB）` };
+    const name = typeof input.name === "string" && input.name.trim() ? input.name.trim() : path.basename(rawPath);
+    return { ok: true, value: { buf, text: buf.toString("utf8"), name, from: "path" } };
+  }
+  if (rawUrl) {
+    let current = rawUrl;
+    let res: Response | null = null;
+    let finalUrl = rawUrl;
+    for (let hop = 0; hop <= SOURCE_MAX_REDIRECTS; hop++) {
+      let u: URL;
+      try { u = new URL(current); } catch { return { ok: false, status: 400, error: `无效的服务端 URL：${current}` }; }
+      if (u.protocol !== "http:" && u.protocol !== "https:") return { ok: false, status: 400, error: "服务端 URL 只支持 http(s) 协议" };
+      let r: Response;
+      try {
+        r = await fetch(u, { method: "GET", redirect: "manual", headers: { "user-agent": "aiti-ppt" }, signal: AbortSignal.timeout(SOURCE_URL_TIMEOUT_MS) });
+      } catch (e) {
+        const msg = (e as Error)?.name === "TimeoutError" ? "请求超时" : ((e as Error)?.message || String(e));
+        return { ok: false, status: 502, error: `拉取 URL 失败：${msg}` };
+      }
+      if ([301, 302, 303, 307, 308].includes(r.status)) {
+        const loc = r.headers.get("location") || "";
+        try { await r.body?.cancel(); } catch { /* ignore */ }
+        if (!loc) return { ok: false, status: 502, error: `URL 重定向缺少 Location（HTTP ${r.status}）` };
+        if (hop === SOURCE_MAX_REDIRECTS) return { ok: false, status: 502, error: "URL 重定向次数过多" };
+        try { current = new URL(loc, u).toString(); } catch { return { ok: false, status: 502, error: "URL 重定向地址无效" }; }
+        continue;
+      }
+      if (!r.ok) { try { await r.body?.cancel(); } catch { /* ignore */ } return { ok: false, status: 502, error: `拉取 URL 失败（HTTP ${r.status}）` }; }
+      res = r;
+      finalUrl = u.toString();
+      break;
+    }
+    if (!res) return { ok: false, status: 502, error: "拉取 URL 失败" };
+    const ctype = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    const lenHeader = Number(res.headers.get("content-length") || 0);
+    if (lenHeader && lenHeader > opts.maxBytes) { try { await res.body?.cancel(); } catch { /* ignore */ } return { ok: false, status: 413, error: `${label}过大（上限 ${Math.round(opts.maxBytes / 1024 / 1024)}MB）` }; }
+    let buf: Buffer | null;
+    try { buf = await readCappedResponse(res, opts.maxBytes); } catch { buf = null; }
+    if (!buf) return { ok: false, status: 413, error: `${label}过大（上限 ${Math.round(opts.maxBytes / 1024 / 1024)}MB）` };
+    const urlPath = (() => { try { return new URL(finalUrl).pathname; } catch { return ""; } })();
+    let ext = path.extname(urlPath).toLowerCase();
+    const mapped = SOURCE_EXT_BY_MIME[ctype] || "";
+    if (!ext && mapped) ext = mapped;
+    if (!extOk(ext)) {
+      if (mapped && extOk(mapped)) ext = mapped;
+      else return { ok: false, status: 415, error: `不支持的文件类型 ${ext || ctype || "(未知)"}，需要 ${allow.join(" / ")}` };
+    }
+    const base = sourceSafeBase(urlPath, "url-source");
+    const fname = path.extname(base) ? base : base + (ext || "");
+    const name = typeof input.name === "string" && input.name.trim() ? input.name.trim() : fname;
+    return { ok: true, value: { buf, text: buf.toString("utf8"), name, from: "url" } };
+  }
+  if (rawBase64) {
+    const buf = Buffer.from(rawBase64, "base64");
+    if (!buf.length) return { ok: false, status: 400, error: `缺少${label}内容` };
+    if (buf.length > opts.maxBytes) return { ok: false, status: 413, error: `${label}过大（上限 ${Math.round(opts.maxBytes / 1024 / 1024)}MB）` };
+    const name = typeof input.name === "string" && input.name.trim() ? input.name.trim() : "file";
+    return { ok: true, value: { buf, text: buf.toString("utf8"), name, from: "base64" } };
+  }
+  return { ok: false, status: 400, error: `缺少${label}内容（上传、服务端路径或 URL 至少提供一种）` };
+}
+
+async function addZipDir(zip: any, dir: string, rel = ""): Promise<void> {
+  for (const name of readdirSync(dir)) {
+    const abs = path.join(dir, name);
+    const r = rel ? `${rel}/${name}` : name;
+    const st = statSync(abs);
+    if (st.isDirectory()) await addZipDir(zip, abs, r);
+    else if (st.isFile()) zip.file(r, await readFileAsync(abs));
+  }
+}
+
+async function writeZipFromDir(dir: string, zipPath: string): Promise<void> {
+  const JSZip = (await import("jszip")).default as any;
+  const zip = new JSZip();
+  await addZipDir(zip, dir);
+  const buf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } });
+  writeFileSync(zipPath, buf);
+}
+
+async function writeZipFromFiles(files: Array<{ file: string; name: string }>, zipPath: string): Promise<void> {
+  const JSZip = (await import("jszip")).default as any;
+  const zip = new JSZip();
+  for (const f of files) {
+    if (!existsSync(f.file)) continue;
+    try { if (statSync(f.file).isFile()) zip.file(f.name, await readFileAsync(f.file)); } catch { /* skip */ }
+  }
+  const buf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } });
+  writeFileSync(zipPath, buf);
+}
+
 /** Parse the JSON summary printed by the toolkit scripts (compact or pretty). */
 function parseSummary(stdout: string): unknown {
   const raw = stdout.trim();
@@ -890,17 +1082,26 @@ export default {
         return json({ ok: false, error: "unsupported op" }, 400);
       }
 
-      // POST /deck/background { deckPath, name, mime, base64 } -> save an uploaded image into the deck asset dir (hash filename)
+      // POST /deck/background { deckPath, name, mime, base64?, sourcePath?, sourceUrl? } -> save an uploaded image into the deck asset dir (hash filename)
       if (p[0] === "deck" && p[1] === "background" && p.length === 2 && req.method === "POST") {
-        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; name?: unknown; mime?: unknown; base64?: unknown };
+        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; name?: unknown; mime?: unknown; base64?: unknown; sourcePath?: unknown; sourceUrl?: unknown };
         const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
         if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
-        const buf = typeof body?.base64 === "string" ? Buffer.from(body.base64, "base64") : Buffer.alloc(0);
-        if (!buf.length) return json({ ok: false, error: "base64 image is required" }, 400);
-        if (buf.length > 20 * 1024 * 1024) return json({ ok: false, error: "image must be under 20MB" }, 400);
         const IMG_MIME: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
+        let srcName = String(body?.name || "");
         const mime = String(body?.mime || "").toLowerCase();
-        let ext = (path.extname(String(body?.name || "")) || "").toLowerCase();
+        let buf: Buffer;
+        if (typeof body?.sourcePath === "string" && body.sourcePath.trim() || typeof body?.sourceUrl === "string" && body.sourceUrl.trim()) {
+          const resolved = await resolveFileSource({ path: body?.sourcePath, url: body?.sourceUrl, name: body?.name }, { maxBytes: 20 * 1024 * 1024, allowExt: Object.keys(IMG_MIME), kind: "binary", label: "背景图片" });
+          if (!resolved.ok) return json({ ok: false, error: (resolved as any).error }, (resolved as any).status);
+          buf = resolved.value.buf;
+          srcName = resolved.value.name || srcName;
+        } else {
+          buf = typeof body?.base64 === "string" ? Buffer.from(body.base64, "base64") : Buffer.alloc(0);
+          if (!buf.length) return json({ ok: false, error: "base64 image is required" }, 400);
+          if (buf.length > 20 * 1024 * 1024) return json({ ok: false, error: "image must be under 20MB" }, 400);
+        }
+        let ext = (path.extname(srcName) || "").toLowerCase();
         if (!IMG_MIME[ext]) { const byMime = Object.entries(IMG_MIME).find(([, m]) => m === mime)?.[0]; if (byMime) ext = byMime; }
         if (!IMG_MIME[ext]) return json({ ok: false, error: `unsupported image type ${ext || mime}` }, 400);
         // Small images are inlined as data URLs; larger ones are stored hash-named in the deck asset dir.
@@ -1211,7 +1412,7 @@ export default {
         if (lenHeader > 40 * 1024 * 1024) return json({ ok: false, error: "request too large (40MB limit)" }, 413);
         const body = (await req.json().catch(() => null)) as null | {
           html?: unknown; mode?: unknown; selector?: unknown; width?: unknown; height?: unknown; deckPath?: unknown;
-          template?: { name?: unknown; base64?: unknown }; baseLayout?: unknown; lang?: unknown; outDir?: unknown; sessionId?: unknown;
+          template?: { name?: unknown; base64?: unknown; sourcePath?: unknown; sourceUrl?: unknown }; baseLayout?: unknown; lang?: unknown; outDir?: unknown; sessionId?: unknown;
         };
         const html = typeof body?.html === "string" ? body.html : "";
         const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
@@ -1237,11 +1438,20 @@ export default {
         if (body?.width != null) args.push("--width", String(body.width));
         if (body?.height != null) args.push("--height", String(body.height));
         if (typeof body?.lang === "string" && body.lang.trim()) args.push("--lang", body.lang.trim());
-        if (body?.template && typeof body.template.base64 === "string" && body.template.base64) {
-          const buf = Buffer.from(body.template.base64, "base64");
-          if (!buf.length || buf.length > 30 * 1024 * 1024) return json({ ok: false, error: "template must be a non-empty .pptx under 30MB" }, 400);
+        const tplIn = body?.template;
+        const hasTpl = !!tplIn && (
+          (typeof tplIn.base64 === "string" && !!tplIn.base64)
+          || (typeof tplIn.sourcePath === "string" && !!tplIn.sourcePath.trim())
+          || (typeof tplIn.sourceUrl === "string" && !!tplIn.sourceUrl.trim())
+        );
+        if (hasTpl && tplIn) {
+          const tsrc = await resolveFileSource(
+            { base64: tplIn.base64, path: tplIn.sourcePath, url: tplIn.sourceUrl, name: tplIn.name },
+            { maxBytes: 30 * 1024 * 1024, allowExt: [".pptx"], kind: "binary", label: "PPTX 母版" },
+          );
+          if (!tsrc.ok) return json({ ok: false, error: (tsrc as any).error }, (tsrc as any).status);
           const tplPath = path.join(workDir, "template.pptx");
-          writeFileSync(tplPath, buf);
+          writeFileSync(tplPath, tsrc.value.buf);
           args.push("--template", tplPath);
           if (typeof body.baseLayout === "string" && body.baseLayout.trim()) args.push("--base-layout", body.baseLayout.trim());
         }
@@ -1258,7 +1468,7 @@ export default {
         }
         const id = path.basename(workDir);
         const name = `deck-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}.pptx`;
-        artifacts.set(id, { file: outPath, name, createdAt: Date.now() });
+        artifacts.set(id, { file: outPath, name, createdAt: Date.now(), contentType: ARTIFACT_MIME[".pptx"] });
         // Keep a project copy next to the deck (or in the chosen export folder) so the AI (and the user) can open it later.
         let savedPath: string | null = null;
         if (isPptHtml(deckPath) && existsSync(path.dirname(deckPath))) {
@@ -1266,7 +1476,7 @@ export default {
           savedPath = outDirPick.dir ? path.join(outDirPick.dir, stem + ".pptx") : deckPath.replace(/\.ppt\.html$/i, ".pptx");
           try { copyFileSync(outPath, savedPath); } catch { savedPath = null; }
         }
-        return json({ ok: true, id, name, size: statSync(outPath).size, summary, skill: skill.source, savedPath });
+        return json({ ok: true, id, name, size: statSync(outPath).size, summary, skill: skill.source, savedPath, downloadUrl: `/download/${id}` });
       }
 
       // POST /source { deckPath, name?, base64 } -> keep the original PPTX next to the imported deck
@@ -1282,21 +1492,23 @@ export default {
         return json({ ok: true, path: target });
       }
 
-      // POST /import { base64, name?, cwd? } -> PPTX -> editable HTML deck file (returns path + manifest)
+      // POST /import { base64? | sourcePath? | sourceUrl?, name?, cwd? } -> PPTX -> editable HTML deck file (returns path + manifest)
       if (p[0] === "import" && p.length === 1 && req.method === "POST") {
         const lenHeader = Number(req.headers.get("content-length") || 0);
         if (lenHeader > 60 * 1024 * 1024) return json({ ok: false, error: "request too large (60MB limit)" }, 413);
-        const body = (await req.json().catch(() => null)) as null | { base64?: unknown; name?: unknown; cwd?: unknown; returnHtml?: unknown };
-        const base64 = typeof body?.base64 === "string" ? body.base64 : "";
-        const buf = base64 ? Buffer.from(base64, "base64") : Buffer.alloc(0);
-        if (!buf.length) return json({ ok: false, error: "base64 PPTX is required" }, 400);
-        if (buf.length > 40 * 1024 * 1024) return json({ ok: false, error: "PPTX must be under 40MB" }, 400);
+        const body = (await req.json().catch(() => null)) as null | { base64?: unknown; name?: unknown; cwd?: unknown; returnHtml?: unknown; sourcePath?: unknown; sourceUrl?: unknown };
+        const resolved = await resolveFileSource(
+          { base64: body?.base64, path: body?.sourcePath, url: body?.sourceUrl, name: body?.name },
+          { maxBytes: 40 * 1024 * 1024, allowExt: [".pptx"], kind: "binary", label: "PPTX" },
+        );
+        if (!resolved.ok) return json({ ok: false, error: (resolved as any).error }, (resolved as any).status);
+        const buf = resolved.value.buf;
         const skill = resolveSkillDir();
         if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found (set AITI_PPT_SKILL_DIR or install skills/ppt-deck)" }, 503);
         const workDir = mkdtempSync(path.join(os.tmpdir(), "aiti-ppt-import-"));
         const pptxPath = path.join(workDir, "source.pptx");
         writeFileSync(pptxPath, buf);
-        const rawName = typeof body?.name === "string" && body.name ? body.name : "deck.pptx";
+        const rawName = typeof body?.name === "string" && body.name ? body.name : (resolved.value.name || "deck.pptx");
         const bare = rawName.replace(/\.pptx$/i, "").replace(/\.ppt\.html$/i, "").replace(/\.html?$/i, "");
         const stem = bare.replace(/[^\w.\u4e00-\u9fff-]+/g, "-").replace(/^-+|-+$/g, "") || "deck";
         const cwd = typeof body?.cwd === "string" ? body.cwd : "";
@@ -1342,11 +1554,14 @@ export default {
         if (!ID_RE.test(id)) return json({ ok: false, error: "bad id" }, 400);
         const artifact = artifacts.get(id);
         if (!artifact || !existsSync(artifact.file)) return json({ ok: false, error: "artifact expired or missing; export again" }, 404);
-        const buf = readFileSync(artifact.file);
+        const buf = await readFileAsync(artifact.file);
+        const type = artifact.contentType || artifactContentType(artifact.file, artifact.name);
+        const asciiName = String(artifact.name || "download").replace(/[^\x20-\x7E]/g, "_").replace(/["\\]/g, "_");
         return new Response(new Uint8Array(buf), {
           headers: {
-            "content-type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            "content-disposition": `attachment; filename="${artifact.name}"`,
+            "content-type": type,
+            "content-disposition": `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(artifact.name || "download")}`,
+            "content-length": String(buf.length),
             "cache-control": "no-store",
           },
         });
@@ -1354,14 +1569,22 @@ export default {
 
       // ---- deck project: one visible *.ppt.html file per project (no hidden directories) ----
 
-      // POST /deck { html, cwd, name? } -> create <cwd>/<name>.ppt.html and return its path
+      // POST /deck { html? | sourcePath? | sourceUrl?, cwd, name? } -> create <cwd>/<name>.ppt.html and return its path
       if (p[0] === "deck" && p.length === 1 && req.method === "POST") {
-        const body = (await req.json().catch(() => null)) as null | { html?: unknown; cwd?: unknown; name?: unknown };
-        const html = typeof body?.html === "string" ? body.html : "";
+        const body = (await req.json().catch(() => null)) as null | { html?: unknown; cwd?: unknown; name?: unknown; sourcePath?: unknown; sourceUrl?: unknown };
+        let html = typeof body?.html === "string" ? body.html : "";
         const cwd = typeof body?.cwd === "string" ? body.cwd : "";
-        if (!html.trim() || !cwd || !path.isAbsolute(cwd)) return json({ ok: false, error: "html and an absolute cwd are required" }, 400);
+        if (!cwd || !path.isAbsolute(cwd)) return json({ ok: false, error: "html (or sourcePath/sourceUrl) and an absolute cwd are required" }, 400);
         try { if (!statSync(cwd).isDirectory()) return json({ ok: false, error: "cwd is not a directory" }, 400); } catch { return json({ ok: false, error: "cwd does not exist" }, 400); }
-        const raw = typeof body?.name === "string" ? body.name : "";
+        let sourceName = "";
+        if (!html.trim() && (typeof body?.sourcePath === "string" && body.sourcePath.trim() || typeof body?.sourceUrl === "string" && body.sourceUrl.trim())) {
+          const resolved = await resolveFileSource({ path: body?.sourcePath, url: body?.sourceUrl, name: body?.name }, { maxBytes: 10 * 1024 * 1024, allowExt: [".html", ".htm"], kind: "text", label: "HTML" });
+          if (!resolved.ok) return json({ ok: false, error: (resolved as any).error }, (resolved as any).status);
+          html = resolved.value.text;
+          sourceName = resolved.value.name || "";
+        }
+        if (!html.trim()) return json({ ok: false, error: "html (or sourcePath/sourceUrl) and an absolute cwd are required" }, 400);
+        const raw = typeof body?.name === "string" && body.name ? body.name : sourceName;
         // Accept "deck", "deck.html" or "deck.ppt.html" and always land on *.ppt.html.
         const bare = raw.replace(/\.ppt\.html$/i, "").replace(/\.html?$/i, "");
         const stem = bare.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || `deck-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}`;
@@ -1741,12 +1964,22 @@ export default {
         let nextHtml = raw;
         let extra: Record<string, unknown> = {};
         if (op === "attach") {
-          const buf = typeof body?.base64 === "string" ? Buffer.from(body.base64, "base64") : Buffer.alloc(0);
-          if (!buf.length) return json({ ok: false, error: "base64 audio is required" }, 400);
-          if (buf.length > MAX_RECORDING_BYTES) return json({ ok: false, error: `audio must be under ${Math.round(MAX_RECORDING_BYTES / 1024 / 1024)}MB` }, 400);
+          let srcName = String(body?.name || "");
+          let buf: Buffer;
+          let srcMime = String(body?.mime || "").split(";")[0].trim().toLowerCase();
+          if (typeof body?.sourcePath === "string" && body.sourcePath.trim() || typeof body?.sourceUrl === "string" && body.sourceUrl.trim()) {
+            const resolved = await resolveFileSource({ path: body?.sourcePath, url: body?.sourceUrl, name: body?.name }, { maxBytes: MAX_RECORDING_BYTES, allowExt: Object.keys(AUDIO_MIME), kind: "binary", label: "音频" });
+            if (!resolved.ok) return json({ ok: false, error: (resolved as any).error }, (resolved as any).status);
+            buf = resolved.value.buf;
+            srcName = resolved.value.name || srcName;
+          } else {
+            buf = typeof body?.base64 === "string" ? Buffer.from(body.base64, "base64") : Buffer.alloc(0);
+            if (!buf.length) return json({ ok: false, error: "base64 audio is required" }, 400);
+            if (buf.length > MAX_RECORDING_BYTES) return json({ ok: false, error: `audio must be under ${Math.round(MAX_RECORDING_BYTES / 1024 / 1024)}MB` }, 400);
+          }
           const source = body?.source === "record" ? "record" : "upload";
-          let ext = path.extname(String(body?.name || "")).toLowerCase();
-          const mime = String(body?.mime || "").split(";")[0].trim().toLowerCase();
+          let ext = path.extname(srcName).toLowerCase();
+          const mime = srcMime;
           if (!AUDIO_MIME[ext]) {
             const byMime = Object.entries(AUDIO_MIME).find(([, v]) => v === mime)?.[0];
             if (byMime) ext = byMime;
@@ -1788,6 +2021,55 @@ export default {
           narrations: m2.narrations || [],
           mtimeMs: m2.mtimeMs, bytes: m2.bytes, slideCount: m2.slideCount,
         });
+      }
+
+      // POST /deck/audio-export { deckPath, index, src? | text? + tts?, outDir? } -> save one page's narration audio
+      // server-side (outDir) or register a downloadable artifact (no outDir).
+      if (p[0] === "deck" && p[1] === "audio-export" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | {
+          deckPath?: unknown; index?: unknown; src?: unknown; text?: unknown; tts?: Record<string, unknown>; outDir?: unknown;
+        };
+        const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
+        if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
+        const outDirPick = resolveOutDir(body?.outDir);
+        if (outDirPick.error) return json({ ok: false, error: outDirPick.error }, 400);
+        const index = Number(body?.index);
+        let buf: Buffer;
+        let ext = ".mp3";
+        const src = typeof body?.src === "string" ? body.src.trim() : "";
+        if (src) {
+          const abs = audioFileOf(deckPath, src);
+          if (!abs || !existsSync(abs)) return json({ ok: false, error: "audio file not found" }, 404);
+          buf = await readFileAsync(abs);
+          ext = path.extname(abs).toLowerCase() || ".mp3";
+        } else {
+          const text = typeof body?.text === "string" ? body.text.trim() : "";
+          if (!text) return json({ ok: false, error: "src or text is required" }, 400);
+          const rawTts = body?.tts && typeof body.tts === "object" ? body.tts as Record<string, unknown> : {};
+          const spoken = text.replace(/\[\[\s*pause[^\]]*\]\]/gi, "").trim();
+          if (!spoken) return json({ ok: false, error: "text is required" }, 400);
+          const cache = await writeTtsCache(ctx, deckPath, spoken, {
+            ...(rawTts.engine != null ? { engine: rawTts.engine } : {}),
+            ...(typeof rawTts.voice === "string" ? { voice: rawTts.voice } : {}),
+            ...(typeof rawTts.localVoice === "string" ? { localVoice: rawTts.localVoice } : {}),
+            ...(typeof rawTts.provider === "string" ? { provider: rawTts.provider } : {}),
+            ...(typeof rawTts.rate === "string" ? { rate: rawTts.rate } : {}),
+          });
+          if (!cache.ok || !cache.buffer) return json({ ok: false, error: cache.error || "TTS failed" }, cache.status || 502);
+          buf = cache.buffer;
+          ext = cache.ext || ".mp3";
+        }
+        const stem = path.basename(deckPath).replace(/\.ppt\.html$/i, "");
+        const name = `${stem}-slide-${Number.isInteger(index) ? index + 1 : "audio"}${ext}`;
+        if (!outDirPick.dir) {
+          const tmp = path.join(os.tmpdir(), `aiti-ppt-audio-${randomUUID().replace(/-/g, "").slice(0, 12)}${ext}`);
+          writeFileSync(tmp, buf);
+          const artifact = registerArtifact(tmp, name, AUDIO_MIME[ext]);
+          return json({ ok: true, ...artifact, inline: true });
+        }
+        const outPath = path.join(outDirPick.dir, name);
+        writeFileSync(outPath, buf);
+        return json({ ok: true, path: outPath, name, size: buf.length, saved: true });
       }
 
       // PUT /deck { path, html, baseMtimeMs? } -> save a project file (optimistic mtime lock for auto-save)
@@ -2027,7 +2309,8 @@ export default {
         }
         if (run.code !== 0) return json({ ok: false, error: (run.stderr || run.stdout).slice(-4000), summary }, 500);
         if (summary && typeof summary === "object" && "deck" in summary) summary.deck = deckPath;
-        return json({ ok: true, video: videoPath, summary });
+        const artifact = registerArtifact(videoPath, path.basename(videoPath), ARTIFACT_MIME[".mp4"]);
+        return json({ ok: true, video: videoPath, summary, id: artifact.id, name: artifact.name, size: artifact.size, downloadUrl: artifact.downloadUrl });
       }
 
       // POST /export-pdf { deckPath, mode? ("formatted"|"image"), outDir? } -> write <stem>.pdf next to the deck or into outDir
@@ -2051,7 +2334,8 @@ export default {
         }
         const summary = parseSummary(run.stdout);
         if (run.code !== 0) return json({ ok: false, error: (run.stderr || run.stdout || `pdf export exited ${run.code}`).slice(-4000), summary }, 500);
-        return json({ ok: true, path: outPath, output: outPath, mode, size: statSync(outPath).size, summary });
+        const artifact = registerArtifact(outPath, path.basename(outPath), ARTIFACT_MIME[".pdf"]);
+        return json({ ok: true, path: outPath, output: outPath, mode, size: statSync(outPath).size, summary, id: artifact.id, name: artifact.name, downloadUrl: artifact.downloadUrl });
       }
 
       // POST /publish { deckPath, target, deploy?, repo?, voice?: boolean, tts?: {...}, outDir?: string, player?: string, playerAccent?: string, playerTheme?: string }
@@ -2062,7 +2346,7 @@ export default {
         const body = (await req.json().catch(() => null)) as null | {
           deckPath?: unknown; target?: unknown; deploy?: unknown; repo?: unknown; voice?: unknown; tts?: unknown; outDir?: unknown;
           player?: unknown; playerAccent?: unknown; playerTheme?: unknown; playerConfig?: unknown;
-          inlineAssets?: unknown; sessionId?: unknown;
+          inlineAssets?: unknown; sessionId?: unknown; browser?: unknown;
         };
         const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
         if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
@@ -2200,10 +2484,17 @@ export default {
           prunePublishedSites();
           const siteToken = randomUUID().replace(/-/g, "").slice(0, 20);
           publishedSites.set(siteToken, { dir: outDir, createdAt: Date.now() });
+          let zipMeta: ReturnType<typeof registerArtifact> | null = null;
+          if (body?.browser === true) {
+            const zipPath = path.join(os.tmpdir(), `aiti-ppt-site-${randomUUID().replace(/-/g, "").slice(0, 12)}.zip`);
+            await writeZipFromDir(outDir, zipPath);
+            zipMeta = registerArtifact(zipPath, `publish-${stem}.zip`, ARTIFACT_MIME[".zip"]);
+          }
           return json({
             ok: true, dir: outDir, target, deployed: !!body?.deploy, siteToken,
             ...(withVoice ? { voice: { generated, reused, failed } } : {}),
             ...(out.length ? { warnings: out } : {}),
+            ...(zipMeta ? { zip: zipMeta, id: zipMeta.id, downloadUrl: zipMeta.downloadUrl } : {}),
             log: run.stdout.slice(-4000),
           });
         } finally {
@@ -2295,7 +2586,7 @@ export default {
 
       // POST /export-batch { deckPaths, outDir? } -> export every deck to <deck>.pptx (or outDir/<stem>.pptx)
       if (p[0] === "export-batch" && p.length === 1 && req.method === "POST") {
-        const body = (await req.json().catch(() => null)) as null | { deckPaths?: unknown; outDir?: unknown; sessionId?: unknown };
+        const body = (await req.json().catch(() => null)) as null | { deckPaths?: unknown; outDir?: unknown; sessionId?: unknown; browser?: unknown };
         const deckPaths = Array.isArray(body?.deckPaths) ? body.deckPaths.map(String).filter((d) => isPptHtml(d)) : [];
         if (!deckPaths.length) return json({ ok: false, error: "deckPaths required" }, 400);
         const outDirPick = resolveOutDir(body?.outDir);
@@ -2310,7 +2601,16 @@ export default {
           const run = await runScript(skill.dir, "export.mjs", [deckPath, "-o", outPath, "--json"], 900_000, bodySessionId(body));
           results.push({ path: deckPath, ok: run.code === 0, output: outPath, summary: parseSummary(run.stdout), error: run.code === 0 ? undefined : (run.stderr || run.stdout).slice(-800) });
         }
-        return json({ ok: results.every((r) => r.ok), results });
+        let zipMeta: ReturnType<typeof registerArtifact> | null = null;
+        if (body?.browser === true) {
+          const files = results.filter((r) => r.ok && r.output && existsSync(r.output)).map((r) => ({ file: r.output, name: path.basename(r.output) }));
+          if (files.length) {
+            const zipPath = path.join(os.tmpdir(), `aiti-ppt-batch-${randomUUID().replace(/-/g, "").slice(0, 12)}.zip`);
+            await writeZipFromFiles(files, zipPath);
+            zipMeta = registerArtifact(zipPath, `aiti-ppt-batch-${new Date().toISOString().slice(0, 10)}.zip`, ARTIFACT_MIME[".zip"]);
+          }
+        }
+        return json({ ok: results.every((r) => r.ok), results, ...(zipMeta ? { zip: zipMeta, id: zipMeta.id, downloadUrl: zipMeta.downloadUrl } : {}) });
       }
 
       // GET /site/<token>/<rel...> -> serve a published static site (index.html + assets)

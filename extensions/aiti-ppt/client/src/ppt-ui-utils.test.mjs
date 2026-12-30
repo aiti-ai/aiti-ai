@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  normalizeLeftPanel, slideTitleFromPath, workspaceNameFromPath, thumbVisibleRange,
+  aiScopeLabel, buildAiInstructionMessage, formatDeckTime,
+} from "./ppt-ui-utils.ts";
+
+test("normalizeLeftPanel accepts only known values", () => {
+  assert.equal(normalizeLeftPanel("source"), "source");
+  assert.equal(normalizeLeftPanel("hidden"), "hidden");
+  assert.equal(normalizeLeftPanel("bogus"), "thumbs");
+  assert.equal(normalizeLeftPanel(null, "hidden"), "hidden");
+});
+
+test("slideTitleFromPath strips directory and .ppt.html suffix", () => {
+  assert.equal(slideTitleFromPath("/tmp/decks/客户提案.ppt.html"), "客户提案");
+  assert.equal(slideTitleFromPath("C:\\decks\\sample.ppt.html"), "sample");
+  assert.equal(slideTitleFromPath(""), "未命名演示");
+});
+
+test("workspaceNameFromPath returns last segment", () => {
+  assert.equal(workspaceNameFromPath("/tmp/ws/产品部/"), "产品部");
+  assert.equal(workspaceNameFromPath(""), "工作区");
+});
+
+test("thumbVisibleRange clamps rows and overscans", () => {
+  assert.deepEqual(thumbVisibleRange(12, 0, 400, 108, 2), { start: 0, end: 5 });
+  assert.deepEqual(thumbVisibleRange(12, 432, 400, 108, 1), { start: 3, end: 8 });
+  assert.deepEqual(thumbVisibleRange(3, 9999, 400, 108, 2), { start: 2, end: 2 });
+  assert.deepEqual(thumbVisibleRange(0, 0, 400, 108), { start: 0, end: -1 });
+});
+
+test("ai scope label differs for page vs deck", () => {
+  assert.match(aiScopeLabel("page", 2, 12), /仅第 3 页/);
+  assert.match(aiScopeLabel("deck", 2, 12), /整份演示/);
+  const msg = buildAiInstructionMessage({ scope: "page", current: 2, total: 12, instruction: "精简本页", filePath: "/tmp/decks/b.ppt.html" });
+  assert.match(msg, /文件：\/tmp\/decks\/b\.ppt\.html/);
+  assert.match(msg, /仅第 3 页/);
+  assert.match(msg, /要求：精简本页/);
+  const inline = buildAiInstructionMessage({ scope: "deck", current: 0, total: 2, instruction: "换主题", html: "<html></html>" });
+  assert.match(inline, /HTML：/);
+});
+
+test("formatDeckTime handles invalid/valid input", () => {
+  assert.equal(formatDeckTime("bad"), "");
+  assert.match(formatDeckTime(Date.now()), /今天/);
+});

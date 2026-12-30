@@ -26,6 +26,7 @@ import { WebEditorModal } from "./web-editor";
 import type { WebEditUi, WebEditConflict, WebHistUi } from "./web-editor";
 import { PageSetupPanel } from "./page-setup";
 import { slideSpans, slideHiddenFlags, extractSlideForEdit, replaceSlideHtml, insertSlideHtml, duplicateSlideHtml, deleteSlideHtml, setSlideHidden, blankSlideHtml, conflictPromptLang, buildConflictMergePrompt } from "./web-edit-utils";
+import { normalizeLeftPanel, LEFT_PANEL_KEY, slideTitleFromPath, workspaceNameFromPath, thumbVisibleRange, buildAiInstructionMessage, formatDeckTime, type LeftPanelMode } from "./ppt-ui-utils";
 
 const API = "/api/extensions/aiti-ppt";
 
@@ -537,6 +538,352 @@ html.dark .ppt-pubbox { color-scheme: dark; }
 }
 `;
 
+const CSS_V2 = `
+/* ================= stage-first workspace UI (v2) ================= */
+.ppt-panel { position: relative; }
+.ppt-shell { position: relative; }
+.ppt-ic { display: block; flex: 0 0 auto; }
+.ppt-head { height: 48px; padding: 0 12px; gap: 8px; background: var(--bg-panel, #f5f5f5); border-bottom: 1px solid var(--border, #e0e0e0); overflow: visible; position: relative; z-index: 20; }
+.ppt-v2-doc { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.ppt-v2-title { font-size: 13.5px; font-weight: 600; letter-spacing: -.1px; color: var(--text, #1a1a1a); max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ppt-v2-save { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-dim, #888); white-space: nowrap; }
+.ppt-v2-save.dirty { color: var(--warn, #b45309); font-weight: 600; }
+.ppt-v2-save .ppt-ic { color: var(--ok, #15803d); }
+.ppt-v2-spacer { flex: 1; min-width: 4px; }
+.ppt-v2-actions { display: flex; align-items: center; gap: 4px; }
+.ppt-menuhost { position: relative; display: inline-flex; }
+.ppt-hbtn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--text, #1a1a1a); font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background .12s ease, border-color .12s ease; }
+.ppt-hbtn:hover:not(:disabled) { background: var(--bg-hover, #eeeeee); }
+.ppt-hbtn:disabled { opacity: .5; cursor: not-allowed; }
+.ppt-hbtn.primary { background: var(--accent, #245bce); color: var(--accent-contrast, #fff); font-weight: 600; padding: 0 12px; }
+.ppt-hbtn.primary:hover:not(:disabled) { background: var(--accent-hover, #1d4ed8); }
+.ppt-hbtn.outline { border-color: var(--border, #e0e0e0); }
+.ppt-hbtn.active { background: color-mix(in srgb, var(--accent, #245bce) 14%, transparent); color: var(--accent, #245bce); }
+.ppt-hbtn.sm { height: 26px; padding: 0 8px; font-size: 11.5px; border-color: var(--border, #e0e0e0); }
+.ppt-hbtn.warn { color: var(--warn, #b45309); border-color: color-mix(in srgb, var(--warn, #b45309) 45%, var(--border, #e0e0e0)); }
+.ppt-hbtn .ppt-chev { width: 13px; height: 13px; opacity: .7; }
+.ppt-hbtn-label { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.ppt-icbtn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: none; border-radius: 7px; background: transparent; color: var(--text-muted, #666); cursor: pointer; flex: 0 0 auto; }
+.ppt-icbtn:hover:not(:disabled) { background: var(--bg-hover, #eeeeee); color: var(--text, #1a1a1a); }
+.ppt-icbtn:disabled { opacity: .45; cursor: not-allowed; }
+.ppt-head .ppt-x { margin-left: 2px; }
+.ppt-head:has(> [data-ext-corner-group]) > .ppt-x { margin-left: 0; }
+.ppt-hbtn:focus-visible, .ppt-icbtn:focus-visible, .ppt-sbtn:focus-visible, .ppt-btn:focus-visible, .ppt-input:focus-visible, .ppt-ai-input:focus-visible, .ppt-ai-scope:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent, #245bce) 55%, transparent); outline-offset: 2px; }
+.ppt-hbtn:focus:not(:focus-visible), .ppt-btn:focus:not(:focus-visible) { outline: none; }
+
+/* menus */
+.ppt-menu { position: absolute; z-index: 60; min-width: 250px; padding: 6px; display: flex; flex-direction: column; background: var(--bg, #fff); border: 1px solid var(--border, #e0e0e0); border-radius: 11px; box-shadow: 0 18px 50px rgba(0,0,0,.35); color: var(--text, #1a1a1a); font-size: 12.5px; }
+.ppt-menu.right { right: 0; top: calc(100% + 6px); }
+.ppt-menu.left { left: 0; top: calc(100% + 6px); }
+.ppt-menu-title { padding: 5px 9px 4px; font-size: 11px; color: var(--text-dim, #888); }
+.ppt-menu-item { width: 100%; display: flex; align-items: flex-start; gap: 9px; text-align: left; border: none; background: transparent; color: inherit; padding: 7px 9px; border-radius: 7px; cursor: pointer; }
+.ppt-menu-item:hover:not(:disabled) { background: var(--bg-hover, #eeeeee); }
+.ppt-menu-item:disabled { opacity: .45; cursor: not-allowed; }
+.ppt-menu-ic { width: 16px; height: 16px; margin-top: 2px; color: var(--text-muted, #666); display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.ppt-menu-check { width: 16px; margin-top: 2px; color: var(--accent, #245bce); display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.ppt-menu-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ppt-menu-txt b { font-size: 12.5px; font-weight: 500; }
+.ppt-menu-txt small { font-size: 11px; color: var(--text-dim, #888); }
+.ppt-menu-sep { height: 1px; background: var(--border, #e0e0e0); margin: 5px 4px; opacity: .6; }
+.ppt-menu-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px; border: none; background: transparent; border-radius: 7px; color: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.ppt-menu-row:hover { background: var(--bg-hover, #eeeeee); }
+
+/* workspace popover */
+.ppt-wspop { width: 376px; max-width: calc(100vw - 24px); padding: 0; overflow: hidden; }
+.ppt-ws-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px; }
+.ppt-ws-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ppt-ws-title b { font-size: 12.5px; font-weight: 600; }
+.ppt-ws-path { font-size: 10.5px; color: var(--text-dim, #888); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.ppt-ws-chips { display: flex; gap: 5px; flex-wrap: wrap; padding: 0 12px 9px; }
+.ppt-ws-chip { border: 1px solid var(--border, #e0e0e0); background: transparent; color: var(--text-muted, #666); font-size: 11px; padding: 2px 9px; border-radius: 999px; cursor: pointer; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ppt-ws-chip:hover { background: var(--bg-hover, #eeeeee); color: var(--text, #1a1a1a); }
+.ppt-ws-chip.on { background: color-mix(in srgb, var(--accent, #245bce) 14%, transparent); border-color: color-mix(in srgb, var(--accent, #245bce) 45%, var(--border, #e0e0e0)); color: var(--accent, #245bce); font-weight: 600; }
+.ppt-ws-chip.add { border-style: dashed; }
+.ppt-ws-addrow { display: flex; gap: 6px; padding: 0 10px 8px; align-items: center; }
+.ppt-input { width: 100%; height: 32px; border: 1px solid var(--border, #e0e0e0); border-radius: 8px; background: var(--bg, #fff); color: var(--text, #1a1a1a); padding: 0 10px; font-size: 12.5px; outline: none; box-sizing: border-box; }
+.ppt-input::placeholder { color: var(--text-dim, #888); }
+.ppt-input:focus { border-color: var(--accent, #245bce); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #245bce) 20%, transparent); }
+.ppt-ws-searchrow { display: flex; align-items: center; gap: 6px; margin: 0 10px 6px; height: 30px; padding: 0 8px; border: 1px solid var(--border, #e0e0e0); border-radius: 8px; background: var(--bg, #fff); color: var(--text-dim, #888); }
+.ppt-ws-searchrow input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; font-size: 12px; color: var(--text, #1a1a1a); }
+.ppt-ws-sec { padding: 6px 12px 4px; font-size: 10.5px; color: var(--text-dim, #888); display: flex; justify-content: space-between; }
+.ppt-ws-list { max-height: 268px; overflow: auto; padding: 0 6px 6px; display: flex; flex-direction: column; gap: 1px; }
+.ppt-ws-item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: none; background: transparent; padding: 6px 7px; border-radius: 7px; color: var(--text, #1a1a1a); cursor: pointer; }
+.ppt-ws-item:hover { background: var(--bg-hover, #eeeeee); }
+.ppt-ws-item.on { background: var(--bg-selected, #e8e8e8); }
+.ppt-ws-ico { width: 26px; height: 26px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; background: var(--bg, #fff); border: 1px solid var(--border, #e0e0e0); color: var(--text-muted, #666); flex: 0 0 auto; }
+.ppt-ws-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ppt-ws-main b { font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ppt-ws-main small { font-size: 10.5px; color: var(--text-dim, #888); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ppt-ws-chk { color: var(--accent, #245bce); display: inline-flex; flex: 0 0 auto; }
+.ppt-ws-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; border-top: 1px solid var(--border, #e0e0e0); background: color-mix(in srgb, var(--bg-panel, #f5f5f5) 60%, transparent); }
+.ppt-sbtn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--border, #e0e0e0); background: transparent; color: var(--text, #1a1a1a); font-size: 11.5px; white-space: nowrap; cursor: pointer; }
+.ppt-sbtn:hover:not(:disabled) { background: var(--bg-hover, #eeeeee); }
+.ppt-sbtn:disabled { opacity: .5; cursor: not-allowed; }
+.ppt-sbtn.primary { background: var(--accent, #245bce); border-color: var(--accent, #245bce); color: var(--accent-contrast, #fff); font-weight: 600; }
+.ppt-sbtn.primary:hover:not(:disabled) { background: var(--accent-hover, #1d4ed8); }
+
+/* workspace layout */
+.ppt-main { flex: 1; min-height: 0; min-width: 0; display: flex; position: relative; overflow: hidden; }
+.ppt-rail { width: 156px; flex: 0 0 156px; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: color-mix(in srgb, var(--bg-panel, #f5f5f5) 88%, var(--bg, #fff)); border-right: 1px solid var(--border, #e0e0e0); overflow: hidden; }
+.ppt-rail-head { height: 38px; flex: 0 0 38px; display: flex; align-items: center; justify-content: space-between; padding: 0 4px 0 12px; color: var(--text-muted, #666); font-size: 11.5px; font-weight: 600; }
+.ppt-rail-count { color: var(--text-dim, #888); font-weight: 500; margin-left: 4px; }
+.ppt-rail-list { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 8px 8px; scrollbar-width: thin; }
+.ppt-rail-foot { flex: 0 0 auto; padding: 8px; border-top: 1px solid var(--border, #e0e0e0); }
+.ppt-rail-new { width: 100%; height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 8px; border: 1px solid var(--border, #e0e0e0); background: transparent; color: var(--text-muted, #666); font-size: 12px; font-weight: 500; cursor: pointer; }
+.ppt-rail-new:hover:not(:disabled) { background: var(--bg-hover, #eeeeee); color: var(--text, #1a1a1a); }
+.ppt-rail-new:disabled { opacity: .5; cursor: not-allowed; }
+.ppt-thumb-item { display: block; width: 100%; height: 104px; padding: 6px; margin: 0 0 4px; border: none; border-radius: 8px; background: transparent; color: var(--text, #1a1a1a); text-align: left; box-sizing: border-box; cursor: pointer; }
+.ppt-thumb-item:hover { background: var(--bg-hover, #eeeeee); }
+.ppt-thumb-item.active { background: var(--bg-selected, #e8e8e8); }
+.ppt-thumb-meta { display: flex; align-items: center; justify-content: space-between; height: 16px; margin-bottom: 4px; }
+.ppt-thumb-num { font-size: 11px; color: var(--text-dim, #888); line-height: 1; padding-left: 2px; font-variant-numeric: tabular-nums; }
+.ppt-thumb-item.active .ppt-thumb-num { color: var(--accent, #245bce); font-weight: 700; }
+.ppt-thumb-hidden { display: inline-flex; color: var(--text-dim, #888); }
+.ppt-thumb-item.is-hidden .ppt-thumb-clip { opacity: .45; }
+.ppt-thumb-clip { display: block; position: relative; width: 128px; height: 72px; border-radius: 5px; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.16); }
+.ppt-thumb-item.active .ppt-thumb-clip { box-shadow: 0 0 0 2px var(--accent, #245bce), 0 2px 8px rgba(0,0,0,.18); }
+.ppt-thumb-frame { position: absolute; left: 0; top: 0; border: 0; transform-origin: top left; pointer-events: none; background: transparent; display: block; }
+.ppt-thumb-ph { display: block; width: 100%; height: 100%; background: color-mix(in srgb, var(--bg-panel, #f5f5f5) 80%, var(--bg, #fff)); }
+
+/* source drawer */
+.ppt-left.ppt-source-pane { background: var(--bg, #fff); border-right: 1px solid var(--border, #e0e0e0); }
+.ppt-source-inner { display: flex; flex-direction: column; height: 100%; min-height: 0; flex: 1; }
+.ppt-source-head { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-bottom: 1px solid var(--border, #e0e0e0); flex: 0 0 auto; background: var(--bg-panel, #f5f5f5); font-size: 12px; }
+.ppt-source-head b { font-weight: 600; }
+.ppt-source-head .muted { flex: 1; min-width: 0; color: var(--text-dim, #888); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ppt-source-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-top: 1px solid var(--border, #e0e0e0); flex: 0 0 auto; background: var(--bg-panel, #f5f5f5); }
+.ppt-source-hint { width: 100%; color: var(--text-dim, #888); font-size: 11px; }
+.ppt-source-modebar { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border, #e0e0e0); flex-wrap: wrap; flex-shrink: 0; }
+.ppt-source-pane .ppt-ta { background: var(--bg, #fff); }
+.ppt-left.ppt-source-pane > div[style] { height: 100%; } /* legacy lazy container resets if any */
+
+/* stage */
+.ppt-stage { flex: 1; min-width: 0; min-height: 0; position: relative; display: flex; flex-direction: column; background: color-mix(in srgb, var(--bg-panel, #f5f5f5) 72%, #000 4%); overflow: hidden; }
+.ppt-framewrap { flex: 1; min-height: 0; overflow: auto; padding: 20px; display: flex; justify-content: center; align-items: center; position: relative; }
+.ppt-frame { display: block; max-width: 100%; flex-shrink: 0; border: 1px solid var(--border, #e0e0e0); border-radius: 7px; background: var(--bg, #fff); box-shadow: 0 10px 34px rgba(0,0,0,.16); }
+.ppt-hidden-badge { top: 22px; right: 22px; }
+.ppt-stage-arrow { position: absolute; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border, #e0e0e0); background: color-mix(in srgb, var(--bg, #fff) 88%, transparent); color: var(--text-muted, #666); z-index: 4; cursor: pointer; opacity: .75; }
+.ppt-stage-arrow:hover:not(:disabled) { opacity: 1; color: var(--text, #1a1a1a); }
+.ppt-stage-arrow:disabled { opacity: .25; cursor: default; }
+.ppt-stage-arrow.left { left: 12px; }
+.ppt-stage-arrow.right { right: 12px; }
+.ppt-empty { width: 100%; display: flex; align-items: center; justify-content: center; }
+.ppt-empty-card { width: min(520px, 92%); background: var(--bg, #fff); border: 1px solid var(--border, #e0e0e0); border-radius: 14px; padding: 28px 24px; text-align: center; box-shadow: 0 10px 34px rgba(0,0,0,.12); }
+.ppt-empty-card h2 { margin: 0 0 6px; font-size: 16px; font-weight: 600; color: var(--text, #1a1a1a); }
+.ppt-empty-card p { margin: 0 0 18px; font-size: 12.5px; color: var(--text-dim, #888); }
+.ppt-empty-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.ppt-stage-banners { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 12; max-width: min(760px, 92%); display: flex; flex-direction: column; align-items: center; gap: 6px; width: max-content; pointer-events: none; }
+.ppt-stage-banner { max-width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 10px 7px 12px; border-radius: 9px; border: 1px solid var(--border, #e0e0e0); background: var(--bg, #fff); box-shadow: 0 8px 24px rgba(0,0,0,.18); font-size: 12px; color: var(--text, #1a1a1a); pointer-events: auto; }
+.ppt-stage-banner.err { border-color: color-mix(in srgb, var(--danger, #b71c1c) 45%, var(--border, #e0e0e0)); color: var(--danger, #b71c1c); }
+.ppt-stage-banner.warn { border-color: color-mix(in srgb, var(--warn, #b45309) 45%, var(--border, #e0e0e0)); color: var(--warn, #b45309); }
+.ppt-stage-banner span { min-width: 0; overflow-wrap: anywhere; }
+.ppt-pagepill { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 6; display: inline-flex; align-items: center; gap: 2px; height: 34px; padding: 3px; border-radius: 999px; background: color-mix(in srgb, var(--bg, #fff) 92%, transparent); border: 1px solid var(--border, #e0e0e0); box-shadow: 0 6px 20px rgba(0,0,0,.22); backdrop-filter: blur(10px); }
+.ppt-pill-arrow { border: none; background: transparent; color: var(--text-muted, #666); width: 28px; height: 26px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.ppt-pill-arrow:hover:not(:disabled) { background: var(--bg-hover, #eeeeee); color: var(--text, #1a1a1a); }
+.ppt-pill-arrow:disabled { opacity: .35; cursor: not-allowed; }
+.ppt-pill-mid { border: none; background: transparent; color: var(--text, #1a1a1a); height: 26px; border-radius: 999px; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.ppt-pill-mid:hover, .ppt-pill-mid.open { background: var(--bg-hover, #eeeeee); }
+.ppt-pill-mid b { font-weight: 600; }
+.ppt-pill-mid .total { color: var(--text-dim, #888); }
+.ppt-pagepop { position: absolute; left: 50%; bottom: 56px; transform: translateX(-50%); width: min(340px, 92%); z-index: 30; display: flex; flex-direction: column; background: var(--bg, #fff); border: 1px solid var(--border, #e0e0e0); border-radius: 12px; box-shadow: 0 18px 50px rgba(0,0,0,.35); overflow: hidden; }
+.ppt-pagepop-list { max-height: 310px; overflow: auto; padding: 6px; }
+.ppt-pagepop-item { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; border: none; background: transparent; border-radius: 7px; padding: 7px 8px; color: var(--text, #1a1a1a); cursor: pointer; }
+.ppt-pagepop-item:hover { background: var(--bg-hover, #eeeeee); }
+.ppt-pagepop-item.active { background: color-mix(in srgb, var(--accent, #245bce) 14%, transparent); }
+.ppt-pagepop-item .n { width: 22px; text-align: right; color: var(--text-dim, #888); font-size: 11.5px; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.ppt-pagepop-item.active .n { color: var(--accent, #245bce); font-weight: 700; }
+.ppt-pagepop-item .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.ppt-pagepop-item.is-hidden .t { color: var(--text-dim, #888); }
+.ppt-pagepop-item .hidden-ic { color: var(--text-dim, #888); display: inline-flex; }
+.ppt-pagepop-foot { border-top: 1px solid var(--border, #e0e0e0); padding: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
+.ppt-pagepop-foot button { border: none; background: transparent; border-radius: 7px; padding: 5px 8px; font-size: 11.5px; color: var(--text-muted, #666); display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.ppt-pagepop-foot button:hover:not(:disabled) { background: var(--bg-hover, #eeeeee); color: var(--text, #1a1a1a); }
+.ppt-pagepop-foot button:disabled { opacity: .45; cursor: not-allowed; }
+.ppt-pagepop-foot button.danger:hover:not(:disabled) { color: var(--danger, #b71c1c); background: color-mix(in srgb, var(--danger, #b71c1c) 10%, transparent); }
+
+/* right task pane */
+.ppt-pane { width: 360px; flex: 0 0 360px; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg-panel, #f5f5f5); border-left: 1px solid var(--border, #e0e0e0); overflow: hidden; }
+.ppt-pane-head { height: 42px; flex: 0 0 42px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 14px; border-bottom: 1px solid var(--border, #e0e0e0); background: var(--bg-panel, #f5f5f5); }
+.ppt-pane-head b { font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.ppt-pane-head .sub { color: var(--text-dim, #888); font-size: 11.5px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ppt-pane-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.ppt-pane .ppt-dock-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px 16px; display: flex; flex-direction: column; gap: 10px; align-items: stretch; flex-wrap: nowrap; }
+.ppt-pane .ppt-narr-head, .ppt-pane .ppt-narr-actions { width: 100%; margin-bottom: 0; }
+.ppt-pane .ppt-narr-ta { min-height: 150px; flex: 1 1 auto; }
+.ppt-pane .ppt-narr-actions .ppt-muted { flex: 1 1 100%; }
+@media (max-width: 1180px) {
+  .ppt-pane { position: absolute; right: 0; top: 0; bottom: 0; z-index: 25; width: min(360px, 94%); flex: none; box-shadow: -12px 0 34px rgba(0,0,0,.25); background: var(--bg, #fff); }
+}
+
+/* AI command bar */
+.ppt-ai { flex: 0 0 auto; min-height: 58px; background: var(--bg-panel, #f5f5f5); border-top: 1px solid var(--border, #e0e0e0); display: flex; align-items: center; padding: 8px 14px; z-index: 15; }
+.ppt-ai-inner { width: 100%; max-width: 1480px; margin: 0 auto; display: flex; align-items: center; gap: 8px; }
+.ppt-ai-mark { display: inline-flex; align-items: center; gap: 5px; color: var(--accent, #245bce); font-weight: 700; font-size: 12px; flex: 0 0 auto; padding: 0 2px; }
+.ppt-ai-scope { height: 32px; border-radius: 8px; border: 1px solid var(--border, #e0e0e0); background: var(--bg, #fff); color: var(--text-muted, #666); font-size: 11.5px; padding: 0 6px; max-width: 150px; flex: 0 0 auto; outline: none; }
+.ppt-ai-input { flex: 1; min-width: 0; height: 36px; max-height: 92px; resize: none; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border, #e0e0e0); background: var(--bg, #fff); color: var(--text, #1a1a1a); outline: none; font-size: 12.5px; line-height: 1.5; font-family: inherit; box-sizing: border-box; }
+.ppt-ai-input::placeholder { color: var(--text-dim, #888); }
+.ppt-ai-input:focus { border-color: var(--accent, #245bce); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #245bce) 20%, transparent); }
+.ppt-ai-input:disabled { opacity: .6; }
+.ppt-ai-send { height: 36px; padding: 0 16px; border-radius: 10px; border: 1px solid transparent; background: var(--accent, #245bce); color: var(--accent-contrast, #fff); font-size: 12.5px; font-weight: 600; flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.ppt-ai-send:hover:not(:disabled) { background: var(--accent-hover, #1d4ed8); }
+.ppt-ai-send:disabled { opacity: .5; cursor: not-allowed; }
+
+/* dialogs / toasts */
+.ppt-dlg-mask { position: absolute; inset: 0; z-index: 70; background: rgba(0,0,0,.42); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.ppt-dlg { width: min(560px, 100%); max-height: calc(100% - 24px); background: var(--bg, #fff); color: var(--text, #1a1a1a); border: 1px solid var(--border, #e0e0e0); border-radius: 14px; box-shadow: 0 22px 70px rgba(0,0,0,.42); display: flex; flex-direction: column; overflow: hidden; }
+.ppt-dlg.wide { width: min(660px, 100%); }
+.ppt-dlg-head { display: flex; align-items: center; gap: 8px; padding: 13px 14px 12px 16px; border-bottom: 1px solid var(--border, #e0e0e0); background: var(--bg-panel, #f5f5f5); flex: 0 0 auto; }
+.ppt-dlg-head b { font-size: 14px; font-weight: 600; }
+.ppt-dlg-sub { font-size: 11.5px; color: var(--text-dim, #888); flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ppt-dlg-tabs { display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--border, #e0e0e0); flex: 0 0 auto; background: var(--bg-panel, #f5f5f5); }
+.ppt-dlg-tab { border: none; background: transparent; padding: 9px 12px 8px; font-size: 12.5px; color: var(--text-muted, #666); border-bottom: 2px solid transparent; cursor: pointer; }
+.ppt-dlg-tab:hover { color: var(--text, #1a1a1a); }
+.ppt-dlg-tab.on { color: var(--accent, #245bce); border-bottom-color: var(--accent, #245bce); font-weight: 600; }
+.ppt-dlg-body { padding: 14px 16px 16px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.ppt-dlg-section { margin-bottom: 14px; }
+.ppt-dlg-section:last-child { margin-bottom: 0; }
+.ppt-dlg-label { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--text, #1a1a1a); margin-bottom: 7px; }
+.ppt-dlg-label .opt { font-weight: 400; color: var(--text-dim, #888); font-size: 11px; }
+.ppt-dlg-hint { font-size: 11px; line-height: 1.55; color: var(--text-dim, #888); margin-top: 7px; word-break: break-word; }
+.ppt-dlg-hint code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; color: var(--text-muted, #666); background: var(--bg-panel, #f5f5f5); border: 1px solid var(--border, #e0e0e0); border-radius: 4px; padding: 1px 4px; word-break: break-all; }
+.ppt-dlg-hint.err { color: var(--danger, #b71c1c); }
+.ppt-seg { display: inline-flex; background: var(--bg-panel, #f5f5f5); border: 1px solid var(--border, #e0e0e0); border-radius: 9px; padding: 3px; gap: 2px; max-width: 100%; flex-wrap: wrap; }
+.ppt-seg button { display: inline-flex; align-items: center; gap: 5px; border: none; background: transparent; color: var(--text-muted, #666); font-size: 12px; padding: 5px 11px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+.ppt-seg button:hover { color: var(--text, #1a1a1a); }
+.ppt-seg button.on { background: color-mix(in srgb, var(--accent, #245bce) 14%, transparent); color: var(--accent, #245bce); font-weight: 600; }
+.ppt-pathrow { display: flex; gap: 7px; align-items: center; }
+.ppt-pathrow .ppt-input { flex: 1; min-width: 0; }
+.ppt-pathrow .ppt-sbtn { height: 32px; white-space: nowrap; }
+.ppt-dropzone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 100%; border: 1.5px dashed var(--border, #e0e0e0); border-radius: 10px; padding: 26px 16px; text-align: center; background: var(--bg-panel, #f5f5f5); color: var(--text-muted, #666); font-size: 12.5px; cursor: pointer; box-sizing: border-box; }
+.ppt-dropzone:hover { border-color: var(--accent, #245bce); color: var(--text, #1a1a1a); }
+.ppt-dropzone b { font-weight: 500; }
+.ppt-dropzone small { color: var(--text-dim, #888); font-size: 11px; }
+.ppt-dropzone .ppt-ic { color: var(--text-dim, #888); }
+.ppt-radio-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ppt-radio-card { display: flex; align-items: flex-start; gap: 8px; padding: 10px 11px; border: 1px solid var(--border, #e0e0e0); border-radius: 9px; background: var(--bg, #fff); cursor: pointer; }
+.ppt-radio-card:hover { background: var(--bg-hover, #eeeeee); }
+.ppt-radio-card.on { border-color: color-mix(in srgb, var(--accent, #245bce) 60%, var(--border, #e0e0e0)); background: color-mix(in srgb, var(--accent, #245bce) 10%, transparent); }
+.ppt-radio-card input { accent-color: var(--accent, #245bce); margin: 2px 0 0; }
+.ppt-radio-card b { display: block; font-size: 12px; font-weight: 600; }
+.ppt-radio-card small { display: block; font-size: 10.5px; color: var(--text-dim, #888); line-height: 1.4; margin-top: 2px; }
+.ppt-dlg-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--border, #e0e0e0); background: var(--bg-panel, #f5f5f5); flex: 0 0 auto; }
+.ppt-dlg-foot .ppt-sbtn { height: 32px; padding: 0 13px; font-size: 12.5px; }
+.ppt-dlg-foot .ppt-sbtn.primary { padding: 0 16px; }
+.ppt-dlg-result { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--border, #e0e0e0); border-radius: 8px; background: var(--bg-panel, #f5f5f5); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; }
+.ppt-dlg-result .ppt-msg { margin: 0; }
+.ppt-toasts { position: absolute; left: 50%; bottom: 70px; transform: translateX(-50%); z-index: 50; width: min(640px, calc(100% - 32px)); display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
+.ppt-toast { pointer-events: auto; width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 12px; background: var(--bg, #fff); color: var(--text, #1a1a1a); border: 1px solid var(--border, #e0e0e0); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.25); font-size: 12px; }
+.ppt-toast.ok { border-color: color-mix(in srgb, var(--ok, #15803d) 40%, var(--border, #e0e0e0)); }
+.ppt-toast.err { border-color: color-mix(in srgb, var(--danger, #b71c1c) 45%, var(--border, #e0e0e0)); color: var(--danger, #b71c1c); }
+.ppt-toast.warn { border-color: color-mix(in srgb, var(--warn, #b45309) 45%, var(--border, #e0e0e0)); }
+.ppt-toast-msg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ppt-toast-act { border: none; background: transparent; color: var(--accent, #245bce); font-size: 11.5px; font-weight: 600; padding: 4px 6px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.ppt-toast-act:hover { background: color-mix(in srgb, var(--accent, #245bce) 12%, transparent); }
+.ppt-toast-x { border: none; background: transparent; color: var(--text-dim, #888); display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 6px; cursor: pointer; flex: 0 0 auto; }
+.ppt-toast-x:hover { background: var(--bg-hover, #eeeeee); }
+.ppt-optsrow, .ppt-optssub, .ppt-optslabel { display: flex; }
+.ppt-optsrow { align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--text, #1a1a1a); padding: 4px 0; }
+.ppt-optssub { font-size: 11px; line-height: 1.5; color: var(--text-dim, #888); margin-top: 2px; }
+.ppt-optssub.warn { color: var(--warn, #b45309); }
+.ppt-optslabel { font-size: 12px; font-weight: 600; margin: 6px 0 4px; color: var(--text, #1a1a1a); }
+.ppt-mobile-export { display: none; }
+.ppt-compact-only { display: none !important; }
+
+@media (max-width: 1180px) {
+  .ppt-hbtn-label { max-width: 84px; }
+  .ppt-v2-title { max-width: 140px; }
+}
+/* container-aware compact layout (docked narrow panel on a wide screen) */
+.ppt-shell { container-type: inline-size; }
+@container (max-width: 1100px) {
+  .ppt-pane { position: absolute; right: 0; top: 0; bottom: 0; z-index: 25; width: min(360px, 96%); flex: none; box-shadow: -12px 0 34px rgba(0,0,0,.25); background: var(--bg, #fff); }
+}
+@container (max-width: 900px) {
+  .ppt-v2-actions .ppt-hbtn-label { display: none; }
+  .ppt-v2-actions .ppt-hbtn { padding: 0 8px; }
+  .ppt-head { gap: 4px; padding: 0 8px; }
+  .ppt-v2-title { max-width: 120px; }
+  .ppt-rail { display: none; }
+  .ppt-act-rail { display: none !important; }
+  .ppt-ai-mark { display: none; }
+  .ppt-ai { padding: 6px 10px; }
+  .ppt-ai-scope { max-width: 96px; }
+  .ppt-framewrap { padding: 14px; }
+  .ppt-dlg { width: min(560px, calc(100% - 16px)); }
+  .ppt-dlg.wide { width: min(660px, calc(100% - 16px)); }
+}
+@container (max-width: 700px) {
+  .ppt-v2-doc { display: inline-flex; }
+  .ppt-v2-title { display: none; }
+  .ppt-v2-doc .ppt-v2-save:not(.dirty) { display: none; }
+  .ppt-head .ppt-menuhost:not(.ppt-ws-only) .ppt-hbtn-label { display: none; }
+  .ppt-act-secondary, .ppt-act-edit { display: none !important; }
+  .ppt-compact-only { display: inline-flex !important; }
+  .ppt-wsbtn .ppt-hbtn-label { max-width: 64px; }
+  .ppt-head { gap: 2px; padding: 0 6px; }
+  .ppt-head .ppt-x { padding: 4px 4px; }
+  .ppt-ai-scope { max-width: 78px; font-size: 10.5px; }
+  .ppt-ai-send { padding: 0 9px; font-size: 11.5px; }
+  .ppt-pagepop { width: min(300px, 94%); }
+}
+@container (max-width: 500px) {
+  .ppt-wsbtn .ppt-hbtn-label { display: none; }
+  .ppt-head { gap: 0; padding: 0 4px; }
+  .ppt-v2-actions { gap: 1px; }
+  .ppt-v2-actions .ppt-hbtn { padding: 0 5px; }
+  .ppt-head > .ppt-menuhost .ppt-hbtn { padding: 0 5px; }
+  .ppt-v2-spacer { min-width: 0; }
+  .ppt-ai-inner { gap: 5px; }
+}
+@container (max-width: 380px) {
+  .ppt-ai-scope { display: none; }
+}
+
+/* mobile: keep the existing tab model (lib / edit / preview / export) */
+@media (max-width: 860px), (max-height: 560px) {
+  .ppt-shell { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); box-sizing: border-box; }
+  .ppt-head { height: 42px; padding: 0 8px; gap: 4px; }
+  .ppt-head .ppt-v2-doc, .ppt-head .ppt-v2-spacer, .ppt-head .ppt-menuhost:not(.ppt-ws-only):not(.ppt-compact-only) { display: none; }
+  .ppt-head .ppt-v2-actions { display: flex; margin-left: auto; }
+  .ppt-head .ppt-v2-actions > .ppt-hbtn, .ppt-head .ppt-v2-actions > .ppt-menuhost:not(.ppt-compact-only), .ppt-head .ppt-v2-actions > span { display: none !important; }
+  .ppt-head .ppt-v2-actions .ppt-compact-only { display: inline-flex !important; }
+  .ppt-head .ppt-ws-only .ppt-hbtn-label { display: inline; max-width: 90px; }
+  .ppt-mobile-tabs { display: flex; flex-shrink: 0; background: var(--bg-panel, #f5f5f5); border-bottom: 1px solid var(--border, #e0e0e0); }
+  .ppt-mtab { flex: 1 1 0; min-width: 0; border: none; border-bottom: 2px solid transparent; background: none; padding: 10px 4px; font-size: 13px; font-weight: 500; color: var(--text-muted, #666); cursor: pointer; }
+  .ppt-mtab.on { color: var(--accent, #245bce); border-bottom-color: var(--accent, #245bce); font-weight: 700; }
+  .ppt-body { flex-direction: column; }
+  .ppt-lib { display: none; width: auto; max-height: none; flex: 1 1 auto; min-height: 0; border-right: none; border-bottom: none; overflow: hidden; }
+  .ppt-panel.ppt-m-lib .ppt-lib { display: flex; }
+  .ppt-panel.ppt-m-lib .ppt-work { display: none; }
+  .ppt-work { flex: 1 1 auto; }
+  .ppt-main { flex-direction: column; flex: 1 1 auto; min-height: 0; }
+  .ppt-rail { display: none; }
+  .ppt-source-pane { flex: 1 1 auto !important; width: auto !important; min-height: 0; border-right: none !important; }
+  .ppt-stage { flex: 1 1 auto; min-height: 0; }
+  .ppt-splitter { display: none !important; }
+  .ppt-panel.ppt-m-edit .ppt-stage, .ppt-panel.ppt-m-edit .ppt-pane { display: none; }
+  .ppt-panel.ppt-m-edit .ppt-source-pane { display: flex; }
+  .ppt-panel.ppt-m-preview .ppt-source-pane, .ppt-panel.ppt-m-lib .ppt-source-pane { display: none; }
+  .ppt-panel.ppt-m-lib .ppt-main, .ppt-panel.ppt-m-export .ppt-main { display: none; }
+  .ppt-panel.ppt-m-export .ppt-mobile-export { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: 8px; padding: 12px; overflow: auto; }
+  .ppt-mobile-export .ppt-hbtn, .ppt-mobile-export .ppt-sbtn { width: 100%; justify-content: center; height: 40px; font-size: 13px; }
+  .ppt-stage-arrow { display: none; }
+  .ppt-framewrap { padding: 10px; align-items: center; }
+  .ppt-ai { min-height: 54px; padding: 6px 8px; }
+  .ppt-ai-mark { display: none; }
+  .ppt-ai-scope { max-width: 104px; }
+  .ppt-ai-send { padding: 0 11px; }
+  .ppt-pane { width: 100%; flex-basis: 100%; position: absolute; inset: 0; z-index: 30; border-left: none; }
+  .ppt-pane-head { height: 46px; flex-basis: 46px; }
+  .ppt-dlg-mask { padding: 8px; }
+  .ppt-dlg { max-height: calc(100% - 12px); }
+  .ppt-radio-cards { grid-template-columns: 1fr; }
+  .ppt-stage-banners { top: 6px; font-size: 11.5px; }
+  .ppt-toasts { bottom: 62px; width: calc(100% - 16px); }
+  .ppt-thumb-item { height: auto; }
+}
+`;
+
 const PREVIEW_CSS = `
 html, body { margin: 0 !important; padding: 0 !important; background: #eef1f7 !important; overflow: hidden !important; }
 .slide { visibility: hidden !important; position: absolute !important; left: 0 !important; top: 0 !important; }
@@ -590,9 +937,70 @@ function ensureStyles(): void {
   if (typeof document === "undefined" || document.getElementById(STYLE_ID)) return;
   const el = document.createElement("style");
   el.id = STYLE_ID;
-  el.textContent = CSS;
+  el.textContent = CSS + CSS_V2;
   document.head.appendChild(el);
 }
+
+/* ---------- v2 icons + helpers (lucide-style line icons, no emoji in chrome) ---------- */
+const PPT_ICONS: Record<string, string[]> = {
+  folder: ["M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"],
+  file: ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z", "M14 2v4a2 2 0 0 0 2 2h4"],
+  "plus-doc": ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z", "M14 2v4a2 2 0 0 0 2 2h4", "M9 15h6", "M12 12v6"],
+  upload: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "m17 8-5-5-5 5", "M12 3v12"],
+  link: ["M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71", "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"],
+  download: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "m7 10 5 5 5-5", "M12 15V3"],
+  film: ["M3 3h18v18H3z", "M7 3v18", "M17 3v18", "M3 7.5h4", "M17 7.5h4", "M3 12h18", "M3 16.5h4", "M17 16.5h4"],
+  globe: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M2 12h20", "M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20Z"],
+  settings: ["M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"],
+  monitor: ["M2 3h20v14H2z", "M8 21h8", "M12 17v4"],
+  search: ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z", "m21 21-4.3-4.3"],
+  refresh: ["M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5"],
+  pen: ["M12 20h9", "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"],
+  play: ["M8 5v14l11-7z"],
+  square: ["M6 6h12v12H6z"],
+  message: ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z", "M8 9h8", "M8 13h5"],
+  sliders: ["M4 21v-7", "M4 10V3", "M12 21v-9", "M12 8V3", "M20 21v-5", "M20 12V3", "M2 14h4", "M10 8h4", "M18 16h4"],
+  history: ["M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5", "M12 7v5l4 2"],
+  "panel-left": ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z", "M9 3v18"],
+  "chevron-down": ["m6 9 6 6 6-6"],
+  "chevron-left": ["m15 18-6-6 6-6"],
+  "chevron-right": ["m9 18 6-6-6-6"],
+  "chevrons-left": ["m11 17-5-5 5-5", "m18 17-5-5 5-5"],
+  plus: ["M5 12h14", "M12 5v14"],
+  check: ["M20 6 9 17l-5-5"],
+  x: ["M18 6 6 18", "m6 6 12 12"],
+  sparkles: ["M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z", "M20 3v4", "M22 5h-4"],
+  "eye-off": ["M9.88 9.88a3 3 0 1 0 4.24 4.24", "M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68", "M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61", "m2 2 20 20"],
+  mic: ["M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 19v3"],
+  more: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
+  clock: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M12 6v6l4 2"],
+  pause: ["M9 4v16", "M15 4v16"],
+  volume: ["M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6A1.4 1.4 0 0 1 5.4 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5Z", "M16 9a5 5 0 0 1 0 6", "M19.4 18.4a9 9 0 0 0 0-12.8"],
+  "volume-x": ["M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6A1.4 1.4 0 0 1 5.4 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5Z", "m22 9-6 6", "m16 9 6 6"],
+};
+function Ic({ name, size = 16 }: { name: string; size?: number }) {
+  const paths = PPT_ICONS[name] || [];
+  return (
+    <svg className="ppt-ic" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {paths.map((d, i) => <path key={i} d={d} />)}
+    </svg>
+  );
+}
+function MenuItem(props: { icon?: string; title: string; sub?: string; onClick?: () => void; disabled?: boolean; checked?: boolean }) {
+  const { icon, title, sub, onClick, disabled, checked } = props;
+  return (
+    <button type="button" className="ppt-menu-item" disabled={disabled} onClick={onClick}>
+      {checked !== undefined
+        ? <span className="ppt-menu-check">{checked ? <Ic name="check" size={14} /> : null}</span>
+        : <span className="ppt-menu-ic">{icon ? <Ic name={icon} size={16} /> : null}</span>}
+      <span className="ppt-menu-txt"><b>{title}</b>{sub ? <small>{sub}</small> : null}</span>
+    </button>
+  );
+}
+const THUMB_CSS = `html,body{margin:0!important;padding:0!important;background:#fff!important;overflow:hidden!important;} .slide{visibility:visible!important;position:absolute!important;left:0!important;top:0!important;transform-origin:top left!important;}`;
+const RAIL_ROW_H = 108;
+const THUMB_W = 128;
+
 
 const DECK_AI_HINT = `<!-- aiti-ppt-deck-ai:2
   AI authoring note: this is a .ppt.html slide deck (aiti-ppt v1). Each slide is one .slide
@@ -719,7 +1127,6 @@ type PlayerDraft = {
 const PLAYER_THEME_DEFAULT_ACCENT: Record<string, string> = { classic: "#4f8cff", midnight: "#5b9cff", paper: "#315f4d", neon: "#38bdf8" };
 const PLAYER_THEME_LABEL: Record<string, string> = { default: "经典默认", midnight: "午夜影院", paper: "纸感编辑", neon: "霓虹赛博" };
 const SPLIT_LEFT_KEY = "aiti-ppt:split-left";
-const LEFT_COLLAPSED_KEY = "aiti-ppt:left-collapsed";
 const SPLIT_MIN_PCT = 20;
 const SPLIT_MAX_PCT = 80;
 function readSplitLeftPct(): number {
@@ -729,8 +1136,8 @@ function readSplitLeftPct(): number {
   } catch { /* storage unavailable */ }
   return 46;
 }
-function readLeftCollapsed(): boolean {
-  try { return localStorage.getItem(LEFT_COLLAPSED_KEY) === "1"; } catch { return false; }
+function readLeftPanelMode(): LeftPanelMode {
+  try { return normalizeLeftPanel(localStorage.getItem(LEFT_PANEL_KEY), "thumbs"); } catch { return "thumbs"; }
 }
 const PRESENT_PLAYER_THEMES: Record<string, { bg: string; fg: string; muted: string; panel: string; border: string; accent: string }> = {
   default: { bg: "#0b0d12", fg: "#e5e7eb", muted: "#9aa4b2", panel: "#11141b", border: "#232a36", accent: "#4f8cff" },
@@ -777,9 +1184,9 @@ function readNewLang(): "zh" | "en" {
   return "zh";
 }
 
-type ExportResult = { id: string; name: string; size: number; summary: { slides?: number; textRuns?: number; pictures?: number; tables?: number; mediaBytes?: number; durationMs?: number; mode?: string } | null };
+type ExportResult = { id: string; name: string; size: number; savedPath?: string; downloadUrl?: string; summary: { slides?: number; textRuns?: number; pictures?: number; tables?: number; mediaBytes?: number; durationMs?: number; mode?: string } | null };
 type PubVoiceSummary = { generated?: number; reused?: number; failed?: number[] };
-type PubResult = { dir: string; siteToken?: string; target: string; deployed: boolean; voice?: PubVoiceSummary | null; warnings?: string[] };
+type PubResult = { dir: string; siteToken?: string; target: string; deployed: boolean; voice?: PubVoiceSummary | null; warnings?: string[]; zip?: { id: string; name: string; downloadUrl: string } | null };
 type SlideNarrationElement = {
   source: "tts" | "record" | "upload";
   src?: string;
@@ -1086,13 +1493,42 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<ExportResult | null>(null);
   const [error, setError] = useState("");
-  const [template, setTemplate] = useState<{ name: string; base64: string } | null>(null);
+  const [template, setTemplate] = useState<{ name: string; base64?: string; sourcePath?: string; sourceUrl?: string } | null>(null);
   const [aiText, setAiText] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
+  const [aiScope, setAiScope] = useState<"deck" | "page">("deck");
+  const [wsPopOpen, setWsPopOpen] = useState(false);
+  const [wsQuery, setWsQuery] = useState("");
+  const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const [editMenuOpen, setEditMenuOpen] = useState(false);
+  const [presentMenuOpen, setPresentMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [pagePopOpen, setPagePopOpen] = useState(false);
+  const [exportCenter, setExportCenter] = useState<{ open: boolean; tab: "pptx" | "pdf" | "video" | "site"; dest: "download" | "server" }>({ open: false, tab: "pptx", dest: "download" });
+  const [importDialog, setImportDialog] = useState<{ open: boolean; kind: "pptx" | "html"; source: "upload" | "server"; addr: string; busy: boolean; msg: string }>({ open: false, kind: "pptx", source: "upload", addr: "", busy: false, msg: "" });
+  const [masterServerOpen, setMasterServerOpen] = useState(false);
+  const [masterAddr, setMasterAddr] = useState("");
+  const [toolchainOpen, setToolchainOpen] = useState(false);
+  const [toasts, setToasts] = useState<Array<{ id: string; kind: "ok" | "err" | "warn" | "info"; text: string; actions?: Array<{ label: string; onClick: () => void }> }>>([]);
+  const toastSeqRef = useRef(0);
+  const toastTimersRef = useRef<Map<string, any>>(new Map());
+  const [thumbWin, setThumbWin] = useState({ start: 0, end: 12 });
+  const [slideBaseW, setSlideBaseW] = useState(1920);
+  const [thumbTick, setThumbTick] = useState(0);
+  const thumbCacheRef = useRef<Map<number, string>>(new Map());
+  const thumbDocCacheRef = useRef<Map<number, string>>(new Map());
+  const thumbFetchingRef = useRef<Set<number>>(new Set());
+  const thumbSigRef = useRef("");
+  const slideBaseWRef = useRef(1920);
+  const railListRef = useRef<HTMLDivElement | null>(null);
+  const aiInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const importFileRef = useRef<HTMLInputElement | null>(null);
+  const saveCurrentRef = useRef<() => void>(() => {});
   const [deckPath, setDeckPath] = useState(String(filePath || ""));
   const [dirty, setDirty] = useState(false);
   const [stale, setStale] = useState(false);
-  const [dockTab, setDockTab] = useState<"" | "narration" | "page" | "ai">("");
+  const [sidePanel, setSidePanel] = useState<"" | "narration" | "page">("");
   const [narration, setNarration] = useState<any | null>(null);
   const [narrations, setNarrations] = useState<Array<SlideNarrationElement | null>>([]);
   const [narrMsg, setNarrMsg] = useState("");
@@ -1105,16 +1541,15 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   const [autoPlay, setAutoPlay] = useState(false);
   const [videoBusy, setVideoBusy] = useState(false);
   const [videoMsg, setVideoMsg] = useState("");
-  const [videoResult, setVideoResult] = useState<{ path: string } | null>(null);
+  const [videoResult, setVideoResult] = useState<{ path: string; downloadUrl?: string; name?: string } | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfMode, setPdfMode] = useState<"formatted" | "image">("formatted");
   const [pdfMsg, setPdfMsg] = useState("");
-  const [pdfResult, setPdfResult] = useState<{ path: string; mode?: string } | null>(null);
+  const [pdfResult, setPdfResult] = useState<{ path: string; mode?: string; downloadUrl?: string; name?: string } | null>(null);
   const [pubTarget, setPubTarget] = useState<"local" | "github-pages" | "edgeone">("local");
   const [exportOpts, setExportOpts] = useState<ExportOptions>(readExportOptions);
   const [exportOptsMsg, setExportOptsMsg] = useState("");
   const [exportPickBusy, setExportPickBusy] = useState(false);
-  const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [playerLibOpen, setPlayerLibOpen] = useState(false);
   const [playerLib, setPlayerLib] = useState<{ presets: PlayerEntry[]; custom: PlayerEntry[] }>({ presets: [], custom: [] });
   const [playerLibLoading, setPlayerLibLoading] = useState(false);
@@ -1158,7 +1593,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   const [batchMsg, setBatchMsg] = useState("");
   const [mobileTab, setMobileTab] = useState<MobileTab>(embedded || filePath ? "preview" : "lib");
   const [splitLeftPct, setSplitLeftPct] = useState<number>(readSplitLeftPct);
-  const [leftCollapsed, setLeftCollapsed] = useState<boolean>(readLeftCollapsed);
+  const [leftPanel, setLeftPanel] = useState<LeftPanelMode>(readLeftPanelMode);
   const [splitDragging, setSplitDragging] = useState(false);
   const pptMainRef = useRef<HTMLDivElement | null>(null);
   const splitDragCleanupRef = useRef<(() => void) | null>(null);
@@ -1712,6 +2147,119 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     if (current > 0) void ensureSlides(current - 1, 1);
   }, [lazy, current]);
 
+  // ---------- left slide thumbnail navigation (virtualized, lazy chunks) ----------
+  const thumbSig = lazy ? `${lazy.path}|${lazy.manifest.mtimeMs}` : "full";
+  useEffect(() => {
+    if (thumbSigRef.current === thumbSig) return;
+    thumbSigRef.current = thumbSig;
+    thumbCacheRef.current.clear();
+    thumbDocCacheRef.current.clear();
+    thumbFetchingRef.current.clear();
+    setThumbTick((v) => v + 1);
+  }, [thumbSig, lazyVer]);
+  useEffect(() => {
+    if (lazy) return;
+    thumbDocCacheRef.current.clear();
+    setThumbTick((v) => v + 1);
+  }, [html, lazy]);
+
+  async function fetchThumbChunk(lz: LazyDeckState, indices: number[]) {
+    const pathNow = lz.path;
+    const sig = `${lz.path}|${lz.manifest.mtimeMs}`;
+    for (const i of indices) thumbFetchingRef.current.add(i);
+    try {
+      const r = await fetch(apiUrl(API + "/deck/slides"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: pathNow, indices }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) return;
+      const cur = lazyRef.current;
+      if (!cur || cur.path !== pathNow || `${cur.path}|${cur.manifest.mtimeMs}` !== sig) return;
+      const assets = Array.isArray(d.assets) ? d.assets : [];
+      for (const sl of d.slides || []) {
+        const i = Number(sl.i);
+        let pageHtml = String(sl.html || "");
+        for (const a of assets.filter((x: any) => Number(x.slide) === i)) {
+          const hash = String(a.hash || "");
+          const token = `__PPT_ASSET_${hash}__`;
+          if (!hash || !pageHtml.includes(token)) continue;
+          try {
+            const ar = await fetch(apiUrl(API + "/deck/asset"), {
+              method: "POST", headers: { "content-type": "application/json" },
+              body: JSON.stringify({ path: pathNow, index: i, hash }),
+            });
+            const ad = await ar.json().catch(() => null);
+            if (ad && ad.ok && typeof ad.dataUrl === "string") pageHtml = pageHtml.split(token).join(ad.dataUrl);
+          } catch { /* keep placeholder */ }
+        }
+        if (cur.path === pathNow && `${cur.path}|${cur.manifest.mtimeMs}` === sig) thumbCacheRef.current.set(i, pageHtml);
+      }
+      setThumbTick((v) => v + 1);
+    } catch { /* thumbnails stay as placeholders */ }
+    finally {
+      for (const i of indices) thumbFetchingRef.current.delete(i);
+    }
+  }
+  function ensureThumbs(indices: number[]) {
+    const lz = lazyRef.current;
+    if (!lz) return;
+    const want = [...new Set(indices)]
+      .filter((i) => Number.isInteger(i) && i >= 0 && i < lz.manifest.slideCount && !thumbCacheRef.current.has(i) && !thumbFetchingRef.current.has(i))
+      .sort((a, b) => a - b);
+    for (let k = 0; k < want.length; k += 8) void fetchThumbChunk(lz, want.slice(k, k + 8));
+  }
+  function thumbDocFor(i: number): string {
+    const lz = lazyRef.current;
+    if (lz) {
+      const cached = thumbDocCacheRef.current.get(i);
+      if (cached) return cached;
+      if (!lz.shellReady) return "";
+      const pageHtml = thumbCacheRef.current.get(i);
+      if (!pageHtml) return "";
+      const doc = resolvePreviewAssetUrls(`${lz.prefix}${pageHtml}${lz.suffix}`, lz.path) + `<style>${THUMB_CSS}</style>`;
+      thumbDocCacheRef.current.set(i, doc);
+      return doc;
+    }
+    const ex = extractSlideForEdit(html, i);
+    if (!ex) return "";
+    return resolvePreviewAssetUrls(`<!DOCTYPE html><html><head><meta charset="utf-8"><style>${ex.css}</style></head><body>${ex.html}</body></html>`, deckPath || undefined) + `<style>${THUMB_CSS}</style>`;
+  }
+  function computeThumbWin() {
+    const el = railListRef.current;
+    const total = slideCount;
+    if (!total) { setThumbWin({ start: 0, end: -1 }); return; }
+    if (!el) {
+      const end = Math.min(total - 1, 12);
+      setThumbWin((prev) => (prev.start === 0 && prev.end === end ? prev : { start: 0, end }));
+      return;
+    }
+    const next = thumbVisibleRange(total, el.scrollTop, el.clientHeight, RAIL_ROW_H, 2);
+    setThumbWin((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
+  }
+  function onRailScroll() {
+    computeThumbWin();
+  }
+  useEffect(() => {
+    if (leftPanel !== "thumbs") return;
+    computeThumbWin();
+    const indices: number[] = [];
+    if (thumbWin.end >= thumbWin.start) for (let i = thumbWin.start; i <= thumbWin.end; i++) indices.push(i);
+    for (let i = Math.max(0, current - 1); i <= Math.min(slideCount - 1, current + 1); i++) indices.push(i);
+    ensureThumbs(indices);
+  }, [leftPanel, thumbWin, current, lazy, lazyVer, slideCount, thumbTick, html]);
+  useEffect(() => {
+    if (leftPanel !== "thumbs") return;
+    const el = railListRef.current;
+    if (!el) return;
+    const top = current * RAIL_ROW_H;
+    const bottom = top + RAIL_ROW_H;
+    if (top < el.scrollTop) el.scrollTop = Math.max(0, top - 4);
+    else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = Math.max(0, bottom - el.clientHeight + 4);
+    computeThumbWin();
+  }, [current, leftPanel, slideCount]);
+  void thumbTick;
+
   function lazyAutoNarration(m: DeckManifestLite): any {
     return { version: 1, slides: (m.textBriefs || []).map((t) => ({ text: String(t || ""), durationMs: 0 })) };
   }
@@ -1848,6 +2396,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
       first.style.transform = prev;
       if (w > 0) baseW = w;
     }
+    if (baseW !== slideBaseWRef.current) { slideBaseWRef.current = baseW; setSlideBaseW(baseW); }
     const scale = previewW > 0 ? previewW / baseW : 1;
     slides.forEach((node, i) => {
       const el = node as HTMLElement;
@@ -2167,6 +2716,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
       lazyFetchingRef.current.clear();
       setLazy(null);
       setNarration(null);
+      setDeckPath("");
+      setDirty(false);
+      setStale(false);
       narrationsRef.current = parseNarrationsFromHtml(d.html);
       setNarrations(narrationsRef.current);
       setHtml(d.html);
@@ -2177,7 +2729,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     }
   }
 
-  async function importPptx(file: File) {
+  async function importPptx(file: File): Promise<boolean> {
     setImporting(true);
     setError("");
     setResult(null);
@@ -2203,8 +2755,89 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
         setSlideIndex(0);
         setMobileTab("preview");
       }
+      return true;
     } catch (e) {
       setError("导入失败：" + ((e as Error).message || e));
+      return false;
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  /** Import HTML from a browser-selected file (creates a deck in the workspace when possible). */
+  async function importHtmlFile(file: File): Promise<boolean> {
+    setImporting(true);
+    setError("");
+    try {
+      const text = await readFile(file, "text");
+      const dir = wsDir || cwd;
+      if (dir) {
+        await createDeckFromHtml(text, file.name.replace(/\.html?$/i, "") + ".ppt.html");
+      } else {
+        lazyRef.current = null;
+        lazyFetchingRef.current.clear();
+        setLazy(null);
+        setNarration(null);
+        setDeckPath("");
+        setDirty(false);
+        setStale(false);
+        narrationsRef.current = parseNarrationsFromHtml(text);
+        setNarrations(narrationsRef.current);
+        setHtml(text);
+        setSlideIndex(0);
+        setMobileTab("preview");
+      }
+      return true;
+    } catch (e) {
+      setError("导入失败：" + ((e as Error).message || e));
+      return false;
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  /** Import from a server path or http(s) URL (PPTX via /import, HTML via /deck). */
+  async function importFromServer(kind: "pptx" | "html", addr: string): Promise<{ ok: boolean; error?: string }> {
+    const raw = String(addr || "").trim();
+    if (!raw) return { ok: false, error: "请输入服务端地址（绝对路径或 http(s) URL）" };
+    const isUrl = /^https?:\/\//i.test(raw);
+    const dir = wsDir || cwd || "";
+    setImporting(true);
+    setError("");
+    try {
+      if (kind === "pptx") {
+        const r = await fetch(apiUrl(API + "/import"), {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cwd: dir, ...(isUrl ? { sourceUrl: raw } : { sourcePath: raw }) }),
+        });
+        const d = await r.json().catch(() => null);
+        if (!d || !d.ok) throw new Error((d && d.error) || `import failed (HTTP ${r.status})`);
+        if (d.path) {
+          await loadDeck(String(d.path));
+          setMobileTab("preview");
+          if (dir) { try { await refreshLibrary(); } catch { /* ignore */ } }
+          if (!isUrl) setFixDialog({ kind: "import", sourcePath: raw, outputPath: String(d.path), useAi: false });
+        } else {
+          lazyRef.current = null; lazyFetchingRef.current.clear(); setLazy(null);
+          setHtml(String(d.html || "")); setSlideIndex(0); setMobileTab("preview");
+        }
+        return { ok: true };
+      }
+      if (!dir) throw new Error("需要工作区才能从服务端导入 HTML");
+      const r = await fetch(apiUrl(API + "/deck"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cwd: dir, ...(isUrl ? { sourceUrl: raw } : { sourcePath: raw }) }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      await loadDeck(String(d.path));
+      try { await refreshLibrary(); } catch { /* ignore */ }
+      setMobileTab("preview");
+      return { ok: true };
+    } catch (e) {
+      const msg = "导入失败：" + ((e as Error).message || e);
+      setError(msg);
+      return { ok: false, error: msg };
     } finally {
       setImporting(false);
     }
@@ -2238,16 +2871,21 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     try {
       // Save first so the agent always edits the current version.
       const target = await persistDeck();
-      const context = target
-        ? `文件：${target}`
-        : `HTML：\n\`\`\`html\n${html.slice(0, 120000)}\n\`\`\``;
-      const scope = `整份演示（共 ${slideCount} 页；如果要求里指定了页码，只改那页）`;
-      const message = `[aiti-ppt] 调整演示文稿\n${context}\n范围：${scope}\n要求：${instruction}\n\n如果有文件路径，请直接编辑并保存该文件，完成后回复 done；否则请返回完整的新 HTML。`;
+      const message = buildAiInstructionMessage({
+        scope: aiScope,
+        current,
+        total: slideCount,
+        instruction,
+        filePath: target,
+        html,
+      });
       sendChatMessage(message, "followUp");
       setAiText("");
-
+      if (aiInputRef.current) aiInputRef.current.style.height = "36px";
+      pushToast("ok", aiScope === "page" ? `已发给 AI（仅第 ${current + 1} 页），修改会自动同步到预览` : "已发给 AI（整份演示），修改会自动同步到预览");
     } catch (e) {
       setError("AI 发送失败：" + ((e as Error).message || e));
+      pushToast("err", "AI 发送失败：" + ((e as Error).message || e));
     } finally {
       setAiBusy(false);
     }
@@ -2323,6 +2961,54 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   }
 
   useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
+
+  useEffect(() => () => {
+    for (const tm of toastTimersRef.current.values()) clearTimeout(tm);
+    toastTimersRef.current.clear();
+  }, []);
+
+  useEffect(() => {
+    const onDown = (ev: PointerEvent) => {
+      const t = ev.target as Element | null;
+      if (t && typeof t.closest === "function" && t.closest(".ppt-menu, .ppt-pagepop, .ppt-menuhost, .ppt-pagepill, .ppt-dlg-mask")) return;
+      closeAllMenus();
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === "s") {
+        if (ev.defaultPrevented) return;
+        ev.preventDefault();
+        saveCurrentRef.current();
+        return;
+      }
+      if (ev.key === "Escape") {
+        if (importDialog.open) { if (!importDialog.busy) setImportDialog((d) => ({ ...d, open: false })); return; }
+        if (toolchainOpen) { setToolchainOpen(false); return; }
+        if (exportCenter.open) {
+          if (!(exporting || pdfBusy || videoBusy || pubBusy)) setExportCenter((c) => ({ ...c, open: false }));
+          return;
+        }
+        if (wsPopOpen || fileMenuOpen || editMenuOpen || presentMenuOpen || exportMenuOpen || pagePopOpen) { closeAllMenus(); return; }
+        if (sidePanel) { setSidePanel(""); return; }
+      }
+      if (presentingRef.current) return;
+      if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+        if (ev.defaultPrevented) return;
+        const t = ev.target as HTMLElement | null;
+        if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+        if (importDialog.open || exportCenter.open || toolchainOpen) return;
+        if (!slideCountRef.current) return;
+        if (ev.key === "ArrowLeft") setSlideIndex(Math.max(0, slideIndexRef.current - 1));
+        else setSlideIndex(Math.min(slideCountRef.current - 1, slideIndexRef.current + 1));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [importDialog.open, importDialog.busy, toolchainOpen, exportCenter.open, exporting, pdfBusy, videoBusy, pubBusy, wsPopOpen, fileMenuOpen, editMenuOpen, presentMenuOpen, exportMenuOpen, pagePopOpen, sidePanel]);
   useEffect(() => () => { esRef.current?.close(); esRef.current = null; }, []);
   useEffect(() => () => { splitDragCleanupRef.current?.(); }, []);
 
@@ -2433,9 +3119,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
 
   useEffect(() => { if (filePath) loadDeck(filePath); }, [filePath]);
   useEffect(() => {
-    if (publishDialogOpen && !playerLibOpen) void loadPlayers();
+    if (exportCenter.open && !playerLibOpen) void loadPlayers();
     else if (playerLibOpen && !playerLibLoaded) void loadPlayers(undefined, false);
-  }, [publishDialogOpen, playerLibOpen]);
+  }, [exportCenter.open, playerLibOpen]);
   useEffect(() => {
     if (!playerLibLoaded) void loadPlayers(undefined, false);
   }, [playerLibLoaded]);
@@ -2677,9 +3363,39 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   }
 
 
+  async function exportAllZip() {
+    const list = filteredDecks.map((d) => d.path);
+    if (!list.length) return;
+    setBatchMsg("正在打包导出…");
+    try {
+      const r = await fetch(apiUrl(API + "/export-batch"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPaths: list, browser: true, ...(panelSessionId ? { sessionId: panelSessionId } : {}) }) });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) {
+        const ok = (d && d.results ? d.results.filter((x: any) => x.ok).length : 0);
+        setBatchMsg(`批量导出失败（${ok}/${list.length} 成功）`);
+        pushToast("err", `批量导出失败（${ok}/${list.length} 成功）`);
+        return;
+      }
+      if (d.downloadUrl) triggerBrowserDownload(String(d.downloadUrl), d.zip?.name || d.name);
+      setBatchMsg(`批量导出完成：${list.length} 份`);
+      pushToast("ok", `已打包 ${list.length} 份 PPTX 并开始下载`);
+      await refreshLibrary();
+    } catch (e) {
+      setBatchMsg("批量导出失败：" + ((e as Error).message || e));
+      pushToast("err", "批量导出失败：" + ((e as Error).message || e));
+    }
+  }
+
   async function saveNow() {
     setError("");
-    try { await persistDeck(); } catch (e) { setError("保存失败：" + ((e as Error).message || e)); }
+    try { await persistDeck(); } catch (e) { setError("保存失败：" + ((e as Error).message || e)); pushToast("err", "保存失败：" + ((e as Error).message || e)); }
+  }
+
+  function saveCurrent() {
+    if (slideSrcRef.current?.dirty) { void saveSlideSrc(); return; }
+    if (dirtyRef.current) { void saveNow(); return; }
+    if (slideSrcRef.current) { void saveSlideSrc(); return; }
+    void saveNow();
   }
 
   async function reloadDeck() {
@@ -2700,7 +3416,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
       setNarrations(parsed);
       setNarration((n: any) => n || narrationModelFromHtml(html));
     }
-    setDockTab("narration");
+    setSidePanel("narration");
     setNarrMsg("");
   }
 
@@ -2991,25 +3707,74 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     return base.replace(/\.ppt\.html$/i, "").replace(/\.[^.]+$/, "") || "deck";
   }
 
-  async function exportNarrationAudio() {
+  async function exportNarrationAudio(dest: "download" | "server" = "download") {
     const rec = narrationsRef.current[current];
     try {
-      let blob: Blob | null = null;
-      let ext = "mp3";
-      if (rec?.src) {
-        blob = await fetchDeckAudioBlob(rec.src);
-        if (!blob) throw new Error("找不到音频文件");
-        const m = rec.src.toLowerCase().match(/\.([a-z0-9]+)(?:[?#].*)?$/);
-        ext = m ? m[1] : audioExtFromMime(rec.mime || blob.type || "");
-      } else {
-        blob = await previewTts();
-        if (!blob) throw new Error("当前页没有可导出的音频");
-        ext = audioExtFromMime(blob.type || "", rec?.src);
+      const target = await ensureNarrationTarget();
+      if (!target) throw new Error("需要工作区才能导出音频");
+      let outDir = "";
+      if (dest === "server") {
+        const picked = await uiPrompt({ message: "服务端目录（绝对路径；音频将保存到该目录）", value: effectiveExportDir() });
+        if (picked == null) return;
+        outDir = String(picked).trim();
+        if (!outDir) throw new Error("请填写服务端目录");
       }
-      downloadBlobFile(blob, `${deckStemName()}-slide-${current + 1}.${ext}`);
-      setNarrMsg(`已导出第 ${current + 1} 页音频（${ext}）`);
+      const vs = voiceSettingsRef.current;
+      const text = String(narration?.slides?.[current]?.text || "");
+      const r = await fetch(apiUrl(API + "/deck/audio-export"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          deckPath: target, index: current,
+          ...(rec?.src ? { src: rec.src } : { text, tts: { engine: vs.engine, voice: vs.edgeVoice, localVoice: vs.localVoice, provider: vs.localProvider, rate: vs.rate } }),
+          ...(dest === "server" ? { outDir } : {}),
+        }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      if (dest === "server") {
+        const savedPath = String(d.path || "");
+        setNarrMsg(`已保存第 ${current + 1} 页音频：${savedPath}`);
+        pushToast("ok", `第 ${current + 1} 页音频已保存到 ${savedPath}`, [{ label: "打开目录", onClick: () => openFolderInApp(dirnameOfPath(savedPath)) }]);
+      } else {
+        if (d.downloadUrl) triggerBrowserDownload(String(d.downloadUrl), String(d.name || `${deckStemName()}-slide-${current + 1}.mp3`));
+        setNarrMsg(`已导出第 ${current + 1} 页音频`);
+        pushToast("ok", `第 ${current + 1} 页音频已开始下载`);
+      }
     } catch (e) {
       setNarrMsg("导出失败：" + ((e as Error).message || e));
+      pushToast("err", "音频导出失败：" + ((e as Error).message || e));
+    }
+  }
+
+  async function attachAudioFromServer(i: number) {
+    if (recBusy) return;
+    const addr = await uiPrompt({ message: "服务端音频地址（服务器上的绝对路径或 http(s) URL）", value: "" });
+    const v = String(addr || "").trim();
+    if (!v) return;
+    setRecBusy(true);
+    setNarrMsg("");
+    try {
+      const target = await ensureNarrationTarget();
+      if (!target) throw new Error("需要工作区才能保存音频文件");
+      const isUrl = /^https?:\/\//i.test(v);
+      const r = await fetch(apiUrl(API + "/deck/recording"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: target, op: "attach", index: i, source: "upload", ...(isUrl ? { sourceUrl: v } : { sourcePath: v }) }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      updateNarrationsState(d.narrations || []);
+      await refreshFullHtmlAfterWrite(target);
+      const rel = String(d.rel || "");
+      if (rel) setAsrAsk({ index: i, rel });
+      setNarrMsg(`已从服务端附加音频：${rel}`);
+      pushToast("ok", `第 ${i + 1} 页音频已从服务端附加`);
+    } catch (e) {
+      const msg = "音频附加失败：" + ((e as Error).message || e);
+      setNarrMsg(msg);
+      pushToast("err", msg);
+    } finally {
+      setRecBusy(false);
     }
   }
 
@@ -3598,9 +4363,10 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     }
     setExportPickBusy(true);
     setExportOptsMsg("");
-    // The host directory picker portals to document.body at a lower z-index than
-    // this dialog, so hide the site dialog while picking and reopen it afterwards.
-    setPublishDialogOpen(false);
+    // The host directory picker portals to document.body at a lower z-index than this
+    // dialog, so hide the export dialog while picking and reopen it afterwards.
+    const reopenCenter = exportCenter.open;
+    if (reopenCenter) setExportCenter((c) => ({ ...c, open: false }));
     try {
       const picked = await svc.directory({ initialPath: exportOpts.dir || dirnameOfPath(deckPath) || wsDir || cwd || undefined });
       if (picked) {
@@ -3610,7 +4376,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     } catch { /* cancelled or service error */ }
     finally {
       setExportPickBusy(false);
-      setPublishDialogOpen(true);
+      if (reopenCenter) setExportCenter((c) => ({ ...c, open: true }));
     }
   }
 
@@ -3650,43 +4416,92 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     }
   }
 
-  async function exportVideo() {
+  function effectiveExportDir(): string {
+    return String(exportOpts.dir || "").trim() || dirnameOfPath(lazyRef.current?.path || deckPath) || wsDir || cwd || "";
+  }
+  function triggerBrowserDownload(downloadUrl: string, name?: string) {
+    const pathPart = String(downloadUrl || "").startsWith("/download/") ? String(downloadUrl) : `/download/${downloadUrl}`;
+    const a = document.createElement("a");
+    a.href = apiUrl(API + pathPart);
+    if (name) a.download = name;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+  function resultActions(opts: { downloadUrl?: string; name?: string; filePath?: string; openFolderPath?: string; extra?: Array<{ label: string; onClick: () => void }> }): Array<{ label: string; onClick: () => void }> {
+    const acts: Array<{ label: string; onClick: () => void }> = [];
+    if (opts.extra) acts.push(...opts.extra);
+    if (opts.downloadUrl) acts.push({ label: "下载", onClick: () => triggerBrowserDownload(String(opts.downloadUrl), opts.name) });
+    if (opts.filePath) acts.push({ label: "打开文件", onClick: () => openFile(String(opts.filePath)) });
+    const folder = opts.openFolderPath || (opts.filePath ? dirnameOfPath(String(opts.filePath)) : "");
+    if (folder) acts.push({ label: "打开目录", onClick: () => openFolderInApp(folder) });
+    return acts;
+  }
+
+  async function exportVideo(dest: "download" | "server" = "download") {
     setVideoBusy(true);
     setVideoMsg("");
     setVideoResult(null);
     try {
       const target = deckPath || (await persistDeck());
       if (!target) throw new Error("需要工作区来保存项目文件");
-      const r = await fetch(apiUrl(API + "/video"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPath: target, ...(panelSessionId ? { sessionId: panelSessionId } : {}) }) });
+      const r = await fetch(apiUrl(API + "/video"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          deckPath: target,
+          ...(dest === "server" ? { outDir: effectiveExportDir() } : {}),
+          ...(panelSessionId ? { sessionId: panelSessionId } : {}),
+        }),
+      });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
-      setVideoResult({ path: String(d.video || "") });
+      const saved = String(d.video || "");
+      const dl = typeof d.downloadUrl === "string" ? d.downloadUrl : "";
+      setVideoResult({ path: saved, downloadUrl: dl, name: String(d.name || "") });
+      if (dest === "download" && dl) triggerBrowserDownload(dl, d.name || String(saved).split(/[\\/]/).pop() || "video.mp4");
+      pushToast("ok", dest === "server" ? `视频已保存到 ${saved}` : "视频已生成并开始下载", resultActions({ downloadUrl: dl, name: d.name, filePath: saved, openFolderPath: dest === "server" ? dirnameOfPath(saved) : dirnameOfPath(saved) }));
     } catch (e) {
-      setVideoMsg("视频导出失败：" + ((e as Error).message || e));
+      const msg = "视频导出失败：" + ((e as Error).message || e);
+      setVideoMsg(msg);
+      pushToast("err", msg);
     } finally {
       setVideoBusy(false);
     }
   }
 
-  async function exportPdf() {
+  async function exportPdf(dest: "download" | "server" = "download") {
     setPdfBusy(true);
     setPdfMsg("");
     setPdfResult(null);
     try {
       const target = deckPath || (await persistDeck());
       if (!target) throw new Error("需要工作区来保存项目文件");
-      const r = await fetch(apiUrl(API + "/export-pdf"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPath: target, mode: pdfMode, ...(panelSessionId ? { sessionId: panelSessionId } : {}) }) });
+      const r = await fetch(apiUrl(API + "/export-pdf"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          deckPath: target, mode: pdfMode,
+          ...(dest === "server" ? { outDir: effectiveExportDir() } : {}),
+          ...(panelSessionId ? { sessionId: panelSessionId } : {}),
+        }),
+      });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
-      setPdfResult({ path: String(d.path || d.output || ""), mode: String(d.mode || pdfMode) });
+      const saved = String(d.path || d.output || "");
+      const dl = typeof d.downloadUrl === "string" ? d.downloadUrl : "";
+      setPdfResult({ path: saved, mode: String(d.mode || pdfMode), downloadUrl: dl, name: String(d.name || "") });
+      if (dest === "download" && dl) triggerBrowserDownload(dl, d.name || "deck.pdf");
+      pushToast("ok", dest === "server" ? `PDF 已保存到 ${saved}` : "PDF 已生成并开始下载", resultActions({ downloadUrl: dl, name: d.name, filePath: saved }));
     } catch (e) {
-      setPdfMsg("PDF 导出失败：" + ((e as Error).message || e));
+      const msg = "PDF 导出失败：" + ((e as Error).message || e);
+      setPdfMsg(msg);
+      pushToast("err", msg);
     } finally {
       setPdfBusy(false);
     }
   }
 
-  async function publishDeck(deploy: boolean) {
+  async function publishDeck(deploy: boolean, dest: "download" | "server" = "server") {
     setPubBusy(true);
     setPubMsg("");
     setPubResult(null);
@@ -3704,28 +4519,39 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
           inlineAssets: exportOpts.inlineAssets === true,
           player: exportOpts.player,
           playerAccent: exportOpts.playerAccent || undefined,
-          outDir: exportOpts.dir || undefined,
+          ...(dest === "server" ? { outDir: effectiveExportDir() } : { browser: true }),
           tts: { engine: vs.engine, voice: vs.edgeVoice, localVoice: vs.localVoice, provider: vs.localProvider, rate: vs.rate },
         }),
       });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      const dir = String(d.dir || "");
       setPubResult({
-        dir: String(d.dir || ""),
+        dir,
         siteToken: typeof d.siteToken === "string" ? d.siteToken : "",
         target: String(d.target || pubTarget),
         deployed: !!deploy,
         voice: d.voice || null,
         warnings: Array.isArray(d.warnings) ? d.warnings.map(String) : [],
+        zip: d.zip && d.zip.downloadUrl ? { id: String(d.zip.id || ""), name: String(d.zip.name || "site.zip"), downloadUrl: String(d.zip.downloadUrl) } : null,
       });
+      const dl = typeof d.downloadUrl === "string" ? d.downloadUrl : "";
+      if (dest === "download" && dl) triggerBrowserDownload(dl, d.zip?.name || "site.zip");
+      const acts: Array<{ label: string; onClick: () => void }> = [];
+      if (dl) acts.push({ label: "下载 zip", onClick: () => triggerBrowserDownload(dl, d.zip?.name || "site.zip") });
+      if (d.siteToken) acts.push({ label: "打开站点", onClick: () => openPublishedSite(String(d.siteToken)) });
+      if (dir) acts.push({ label: "打开目录", onClick: () => openFolderInApp(dir) });
+      pushToast("ok", dest === "server" ? (deploy ? "已发布站点" : `站点已生成：${dir}`) : "站点已打包并开始下载", acts);
     } catch (e) {
-      setPubMsg("发布失败：" + ((e as Error).message || e));
+      const msg = "发布失败：" + ((e as Error).message || e);
+      setPubMsg(msg);
+      pushToast("err", msg);
     } finally {
       setPubBusy(false);
     }
   }
 
-  async function exportDeck() {
+  async function exportDeck(dest: "download" | "server" = "download") {
     setExporting(true);
     setError("");
     setResult(null);
@@ -3739,16 +4565,27 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
           ...(sourceHtml != null ? { html: sourceHtml } : {}),
           mode,
           deckPath: (lz?.path || deckPath) || undefined,
-          template: template ? { name: template.name, base64: template.base64 } : undefined,
+          ...(dest === "server" ? { outDir: effectiveExportDir() } : {}),
+          template: template ? {
+            name: template.name,
+            ...(template.base64 ? { base64: template.base64 } : {}),
+            ...(template.sourcePath ? { sourcePath: template.sourcePath } : {}),
+            ...(template.sourceUrl ? { sourceUrl: template.sourceUrl } : {}),
+          } : undefined,
           ...(panelSessionId ? { sessionId: panelSessionId } : {}),
         }),
       });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `export failed (HTTP ${r.status})`);
       setResult(d);
-      if (d.savedPath && deckPath) setFixDialog({ kind: "export", sourcePath: deckPath, outputPath: String(d.savedPath), useAi: false });
+      const dl = typeof d.downloadUrl === "string" ? d.downloadUrl : "";
+      if (dest === "download" && dl) triggerBrowserDownload(dl, d.name || "deck.pptx");
+      if (dest === "server" && d.savedPath && deckPath) setFixDialog({ kind: "export", sourcePath: deckPath, outputPath: String(d.savedPath), useAi: false });
+      pushToast("ok", dest === "server" ? `PPTX 已保存到 ${d.savedPath || effectiveExportDir()}` : "PPTX 已导出并开始下载", resultActions({ downloadUrl: dl, name: d.name, filePath: d.savedPath ? String(d.savedPath) : undefined, openFolderPath: dirnameOfPath(String(d.savedPath || "")) }));
     } catch (e) {
-      setError((e as Error).message || String(e));
+      const msg = (e as Error).message || String(e);
+      setError(msg);
+      pushToast("err", "PPTX 导出失败：" + msg);
     } finally {
       setExporting(false);
     }
@@ -4623,7 +5460,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     if (persist) { try { localStorage.setItem(SPLIT_LEFT_KEY, String(clamped)); } catch { /* ignore */ } }
   }
   function startSplitDrag(e: any) {
-    if (leftCollapsed) return;
+    if (leftPanel !== "source") return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     const main = pptMainRef.current;
     if (!main) return;
@@ -4659,17 +5496,53 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     patchSplitLeft(46, true);
   }
   function onSplitKeyDown(e: any) {
-    if (leftCollapsed) return;
+    if (leftPanel !== "source") return;
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     const step = e.shiftKey ? 8 : 2;
     patchSplitLeft(splitLeftPctRef.current + (e.key === "ArrowRight" ? step : -step), true);
   }
-  function toggleLeftPane(next?: boolean) {
-    const hide = typeof next === "boolean" ? next : !leftCollapsed;
-    setLeftCollapsed(hide);
-    try { localStorage.setItem(LEFT_COLLAPSED_KEY, hide ? "1" : "0"); } catch { /* ignore */ }
-    setMobileTab((t) => (hide ? (t === "edit" ? "preview" : t) : "edit"));
+  function setLeftPanelMode(mode: LeftPanelMode) {
+    setLeftPanel(mode);
+    try { localStorage.setItem(LEFT_PANEL_KEY, mode); } catch { /* ignore */ }
+    if (mode !== "source" && splitDragging) setSplitDragging(false);
+  }
+  function closeAllMenus() {
+    setWsPopOpen(false);
+    setFileMenuOpen(false);
+    setEditMenuOpen(false);
+    setPresentMenuOpen(false);
+    setMoreMenuOpen(false);
+    setExportMenuOpen(false);
+    setPagePopOpen(false);
+  }
+  function openImportDialog(kind: "pptx" | "html", source: "upload" | "server" = "upload") {
+    closeAllMenus();
+    setImportDialog({ open: true, kind, source, addr: "", busy: false, msg: "" });
+  }
+  function openExportCenter(tab: "pptx" | "pdf" | "video" | "site", dest?: "download" | "server") {
+    closeAllMenus();
+    setSidePanel("");
+    setExportCenter((c) => ({ open: true, tab, dest: dest || c.dest }));
+  }
+  function pushToast(kind: "ok" | "err" | "warn" | "info", text: string, actions?: Array<{ label: string; onClick: () => void }>) {
+    const id = "t" + (++toastSeqRef.current);
+    setToasts((prev) => [...prev.slice(-2), { id, kind, text, actions }]);
+    if (kind === "ok" || kind === "info") {
+      const tm = setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+        toastTimersRef.current.delete(id);
+      }, 6000);
+      toastTimersRef.current.set(id, tm);
+    }
+  }
+  function dismissToast(id: string) {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+    const tm = toastTimersRef.current.get(id);
+    if (tm) { clearTimeout(tm); toastTimersRef.current.delete(id); }
+  }
+  function setExportDest(dest: "download" | "server") {
+    setExportCenter((c) => ({ ...c, dest }));
   }
   const floatProps = embedded ? {} : {
     "data-ext-float": "1",
@@ -4681,6 +5554,92 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     "data-ext-float-full": "1",
   };
 
+  const activeDeckPath = lazy?.path || deckPath || "";
+  const docTitle = slideTitleFromPath(activeDeckPath, "未命名演示");
+  const wsDisplayName = workspaceNameFromPath(wsDir || cwd, "工作区");
+  const briefs = lazy?.manifest.textBriefs || [];
+  const anyDirty = dirty || !!slideSrc?.dirty;
+  const savingNow = !!slideSrc?.saving;
+  const exportBusy = exporting || pdfBusy || videoBusy || pubBusy;
+  const exportDest = exportCenter.dest;
+  const exportTab = exportCenter.tab;
+  const defaultServerDir = dirnameOfPath(activeDeckPath) || wsDir || cwd || "";
+  const exportDirValue = exportOpts.dir || defaultServerDir;
+  const wsDecks = decks.filter((d) => {
+    const q = wsQuery.trim().toLowerCase();
+    if (!q) return true;
+    return String(d.name || "").toLowerCase().includes(q) || String(d.path || "").toLowerCase().includes(q);
+  });
+  const hiddenCurrent = !!hiddenFlags[current];
+
+  function toggleWsPop() {
+    const open = wsPopOpen;
+    closeAllMenus();
+    if (!open) {
+      setWsPopOpen(true);
+      if (wsDir) void refreshLibrary();
+    }
+  }
+  function toggleMenu(name: "file" | "edit" | "present" | "more" | "export") {
+    const open = name === "file" ? fileMenuOpen : name === "edit" ? editMenuOpen : name === "present" ? presentMenuOpen : name === "more" ? moreMenuOpen : exportMenuOpen;
+    closeAllMenus();
+    if (open) return;
+    if (name === "file") setFileMenuOpen(true);
+    else if (name === "edit") setEditMenuOpen(true);
+    else if (name === "present") setPresentMenuOpen(true);
+    else if (name === "more") setMoreMenuOpen(true);
+    else setExportMenuOpen(true);
+  }
+  function toggleSidePanel(mode: "narration" | "page") {
+    closeAllMenus();
+    if (sidePanel === mode) { setSidePanel(""); return; }
+    if (leftPanel === "source") setLeftPanelMode("thumbs");
+    if (mode === "narration") { openNarration(); } else setSidePanel("page");
+  }
+  function openSourcePanel() {
+    closeAllMenus();
+    setSidePanel("");
+    setLeftPanelMode("source");
+  }
+  async function submitImportDialog() {
+    if (importDialog.busy || importing) return;
+    if (importDialog.source === "upload") { importFileRef.current?.click(); return; }
+    setImportDialog((d) => ({ ...d, busy: true, msg: "" }));
+    const res = await importFromServer(importDialog.kind, importDialog.addr);
+    setImportDialog((d) => (res.ok ? { ...d, busy: false, open: false, msg: "" } : { ...d, busy: false, msg: res.error || "导入失败" }));
+    if (res.ok) pushToast("ok", importDialog.kind === "pptx" ? "PPTX 已导入" : "HTML 已导入");
+  }
+  async function handleImportFilePicked(file: File) {
+    const kind = importDialog.kind;
+    setImportDialog((d) => ({ ...d, busy: true, msg: "" }));
+    const ok = kind === "pptx" ? await importPptx(file) : await importHtmlFile(file);
+    if (ok) {
+      setImportDialog((d) => ({ ...d, busy: false, open: false, msg: "" }));
+      pushToast("ok", kind === "pptx" ? "PPTX 已导入" : "HTML 已导入");
+    } else {
+      setImportDialog((d) => ({ ...d, busy: false, msg: "导入失败（详情见页面提示）" }));
+    }
+  }
+  async function runExportPrimary() {
+    if (exportTab === "pptx") await exportDeck(exportDest);
+    else if (exportTab === "pdf") await exportPdf(exportDest);
+    else if (exportTab === "video") await exportVideo(exportDest);
+    else await publishDeck(pubTarget !== "local", exportDest);
+  }
+  const exportPrimaryLabel = exportBusy
+    ? (exportTab === "pptx" ? "导出中…" : exportTab === "pdf" ? "导出 PDF 中…" : exportTab === "video" ? "导出视频中…" : "发布中…")
+    : exportTab === "pptx" ? "导出 PPTX" : exportTab === "pdf" ? "导出 PDF" : exportTab === "video" ? "导出视频" : pubTarget === "local" ? "生成站点" : "确认发布";
+  function addMasterFromServer() {
+    const raw = masterAddr.trim();
+    if (!raw) return;
+    const isUrl = /^https?:\/\//i.test(raw);
+    const base = raw.split(/[?#]/)[0].split(/[\\/]/).filter(Boolean).pop() || "master.pptx";
+    setTemplate(isUrl ? { name: base, sourceUrl: raw } : { name: base, sourcePath: raw });
+    setMasterAddr("");
+    setMasterServerOpen(false);
+  }
+
+  saveCurrentRef.current = saveCurrent;
   return (
     <>
     <div className={embedded ? "ppt-embedwrap" : "ppt-mask"} onClick={embedded ? undefined : onClose}>
@@ -4692,23 +5651,152 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
       >
         <div className="ppt-shell">
         <div className="ppt-head" data-ext-float-drag="1">
-          <span className="ppt-title">HTML 演示</span>
-          <span className="ppt-sub">HTML 原生 · 编辑 / 预览 / 演示 / 导出 PPTX · PDF · 视频</span>
-          {onClose ? <button className="ppt-x" aria-label="关闭" title="关闭" onClick={onClose}>✕</button> : null}
+          <div className="ppt-menuhost ppt-ws-only">
+            <button type="button" className="ppt-hbtn" aria-label={"工作区：" + (wsDir || cwd || "未选择")} title={"工作区：" + (wsDir || cwd || "未选择")} onClick={toggleWsPop}>
+              <Ic name="folder" size={15} /><span className="ppt-hbtn-label">{wsDisplayName}</span><Ic name="chevron-down" size={13} />
+            </button>
+            {wsPopOpen ? (
+              <div className="ppt-menu left ppt-wspop" onClick={(e: any) => e.stopPropagation()}>
+                <div className="ppt-ws-head">
+                  <div className="ppt-ws-title"><b>工作区</b><span className="ppt-ws-path">{wsDir || cwd || "未选择工作区"}</span></div>
+                  <button type="button" className="ppt-sbtn" onClick={() => setWsAdding((v) => !v)}>管理…</button>
+                </div>
+                <div className="ppt-ws-chips">
+                  {workspaces.map((d) => (
+                    <button key={d} type="button" title={d} className={"ppt-ws-chip" + (d === wsDir ? " on" : "")} onClick={() => { setWsDir(d); setWsQuery(""); }}>{workspaceNameFromPath(d, d)}</button>
+                  ))}
+                  <button type="button" className="ppt-ws-chip add" onClick={() => setWsAdding((v) => !v)}>＋ 添加工作区</button>
+                </div>
+                {wsAdding ? (
+                  <div className="ppt-ws-addrow">
+                    <input className="ppt-input" placeholder="/path/to/workspace" value={wsPath} onChange={(e: any) => setWsPath((e.target as HTMLInputElement).value)} onKeyDown={(e: any) => { if (e.key === "Enter") void addWorkspace(); }} />
+                    <button type="button" className="ppt-sbtn" onClick={() => void addWorkspace()}>添加</button>
+                  </div>
+                ) : null}
+                <div className="ppt-ws-searchrow"><Ic name="search" size={14} /><input placeholder="搜索当前工作区中的演示…" value={wsQuery} onChange={(e: any) => setWsQuery((e.target as HTMLInputElement).value)} /></div>
+                <div className="ppt-ws-sec"><span>当前工作区演示</span><span>{wsDecks.length} 份</span></div>
+                <div className="ppt-ws-list">
+                  {libBusy ? <div className="ppt-muted" style={{ padding: "8px 6px" }}>扫描中…</div> : null}
+                  {!libBusy && !wsDecks.length ? <div className="ppt-muted" style={{ padding: "8px 6px" }}>当前工作区还没有演示</div> : null}
+                  {wsDecks.map((d) => (
+                    <button key={d.path} type="button" title={d.path} className={"ppt-ws-item" + (d.path === activeDeckPath ? " on" : "")} onClick={() => { setWsPopOpen(false); setMobileTab("preview"); void loadDeck(d.path); }}>
+                      <span className="ppt-ws-ico"><Ic name="file" size={14} /></span>
+                      <span className="ppt-ws-main"><b>{String(d.name || "").replace(/\.ppt\.html$/i, "")}</b><small>{Number(d.slides) || 0} 页{formatDeckTime(d.mtime) ? " · " + formatDeckTime(d.mtime) : ""}{d.narration ? " · 有解说" : ""}{d.audio ? " · 有语音" : ""}</small></span>
+                      {d.path === activeDeckPath ? <span className="ppt-ws-chk"><Ic name="check" size={14} /></span> : null}
+                    </button>
+                  ))}
+                </div>
+                <div className="ppt-ws-foot">
+                  <button type="button" className="ppt-sbtn primary" onClick={() => { setWsPopOpen(false); openNewDialog(); }}><Ic name="plus" size={12} />新建</button>
+                  <button type="button" className="ppt-sbtn" onClick={() => { setWsPopOpen(false); openImportDialog("pptx"); }}><Ic name="upload" size={12} />导入 PPTX</button>
+                  <button type="button" className="ppt-sbtn" onClick={() => { setWsPopOpen(false); openImportDialog("html"); }}><Ic name="file" size={12} />导入 HTML</button>
+                  <span style={{ flex: 1 }} />
+                  <button type="button" className="ppt-sbtn" title="重新扫描当前工作区" disabled={libBusy} onClick={() => void refreshLibrary()}><Ic name="refresh" size={12} /></button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+          <div className="ppt-v2-doc">
+            <span className="ppt-v2-title" title={activeDeckPath || docTitle}>{docTitle}</span>
+            {savingNow
+              ? <span className="ppt-v2-save"><span className="ppt-spin" />保存中…</span>
+              : anyDirty
+                ? <><span className="ppt-v2-save dirty">未保存</span><button type="button" className="ppt-hbtn sm" onClick={saveCurrent}>保存</button></>
+                : <span className="ppt-v2-save"><Ic name="check" size={12} />已保存</span>}
+          </div>
+          <div className="ppt-menuhost">
+            <button type="button" className={"ppt-hbtn" + (fileMenuOpen ? " active" : "")} aria-label="文件" title="文件" onClick={() => toggleMenu("file")}><Ic name="file" size={15} /><span className="ppt-hbtn-label">文件</span><Ic name="chevron-down" size={13} /></button>
+            {fileMenuOpen ? (
+              <div className="ppt-menu left" onClick={(e: any) => e.stopPropagation()}>
+                <MenuItem icon="plus-doc" title="新建演示…" sub="从模板或 AI 提示词开始" onClick={() => { closeAllMenus(); openNewDialog(); }} />
+                <MenuItem icon="upload" title="导入 PPTX…" sub="浏览器上传或服务端地址" onClick={() => openImportDialog("pptx")} />
+                <MenuItem icon="file" title="导入 HTML…" sub="浏览器上传或服务端地址" onClick={() => openImportDialog("html")} />
+                <MenuItem icon="film" title="加载示例" onClick={() => { closeAllMenus(); void loadDemo(); }} />
+                <div className="ppt-menu-sep" />
+                {activeDeckPath ? <MenuItem icon="folder" title="在文件夹中显示" onClick={() => { closeAllMenus(); openFolderInApp(dirnameOfPath(activeDeckPath)); }} /> : null}
+                <MenuItem icon="monitor" title="工具链状态…" sub="TTS / ASR / Chrome / ffmpeg 检查" onClick={() => { closeAllMenus(); setToolchainOpen(true); }} />
+              </div>
+            ) : null}
+          </div>
+          <div className="ppt-v2-spacer" />
+          <div className="ppt-v2-actions">
+            <button type="button" className={"ppt-hbtn ppt-act-rail" + (leftPanel === "thumbs" ? " active" : "")} aria-label="幻灯片导航" title="显示/收起幻灯片缩略图导航" onClick={() => { closeAllMenus(); if (leftPanel === "thumbs") setLeftPanelMode("hidden"); else setLeftPanelMode("thumbs"); }}><Ic name="panel-left" size={15} /><span className="ppt-hbtn-label">幻灯片</span></button>
+            <button type="button" className={"ppt-hbtn ppt-act-secondary" + (sidePanel === "narration" ? " active" : "")} aria-label="解说词" title="解说词" onClick={() => toggleSidePanel("narration")}><Ic name="message" size={15} /><span className="ppt-hbtn-label">解说词</span></button>
+            <button type="button" className={"ppt-hbtn ppt-act-secondary" + (sidePanel === "page" ? " active" : "")} aria-label="页面设置" title="页面设置" onClick={() => toggleSidePanel("page")}><Ic name="sliders" size={15} /><span className="ppt-hbtn-label">页面设置</span></button>
+            <div className="ppt-menuhost ppt-act-edit">
+              <button type="button" className={"ppt-hbtn" + (editMenuOpen ? " active" : "")} aria-label="编辑" title="编辑" onClick={() => toggleMenu("edit")}><Ic name="pen" size={15} /><span className="ppt-hbtn-label">编辑</span><Ic name="chevron-down" size={13} /></button>
+              {editMenuOpen ? (
+                <div className="ppt-menu right" onClick={(e: any) => e.stopPropagation()}>
+                  <MenuItem icon="pen" title="可视化编辑当前页" sub="拖拽排版、文字与样式" disabled={!slideCount} onClick={() => { closeAllMenus(); void openWebEditor(); }} />
+                  <MenuItem icon="file" title="编辑源码" sub="直接修改当前页 HTML" checked={leftPanel === "source"} onClick={() => { if (leftPanel === "source") { closeAllMenus(); setLeftPanelMode("thumbs"); } else openSourcePanel(); }} />
+                  <MenuItem icon="history" title="历史版本…" sub="查看与恢复本页历史" disabled={!lazy || pageOpBusy || (!!slideSrc && slideSrc.dirty)} onClick={() => { closeAllMenus(); setPagePopOpen(false); void openWebEditor({ history: true }); }} />
+                </div>
+              ) : null}
+            </div>
+            <div className="ppt-menuhost ppt-compact-only">
+              <button type="button" className={"ppt-hbtn" + (moreMenuOpen ? " active" : "")} aria-label="更多" title="更多" onClick={() => toggleMenu("more")}><Ic name="more" size={16} /><Ic name="chevron-down" size={13} /></button>
+              {moreMenuOpen ? (
+                <div className="ppt-menu right" onClick={(e: any) => e.stopPropagation()}>
+                  <MenuItem icon="play" title="放映" sub="全屏演示，方向键 / 触屏翻页" disabled={!slideCount} onClick={() => { closeAllMenus(); startPresent(); }} />
+                  <div className="ppt-menu-sep" />
+                  <MenuItem icon="message" title="解说词" checked={sidePanel === "narration"} onClick={() => { closeAllMenus(); toggleSidePanel("narration"); }} />
+                  <MenuItem icon="sliders" title="页面设置" checked={sidePanel === "page"} onClick={() => { closeAllMenus(); toggleSidePanel("page"); }} />
+                  <div className="ppt-menu-sep" />
+                  <MenuItem icon="pen" title="可视化编辑当前页" disabled={!slideCount} onClick={() => { closeAllMenus(); void openWebEditor(); }} />
+                  <MenuItem icon="file" title="编辑源码" checked={leftPanel === "source"} onClick={() => { closeAllMenus(); if (leftPanel === "source") setLeftPanelMode("hidden"); else openSourcePanel(); }} />
+                  <MenuItem icon="history" title="历史版本…" disabled={!lazy || pageOpBusy || (!!slideSrc && slideSrc.dirty)} onClick={() => { closeAllMenus(); setPagePopOpen(false); void openWebEditor({ history: true }); }} />
+                  <div className="ppt-menu-sep" />
+                  <MenuItem icon="settings" title="播放器库…" onClick={() => { closeAllMenus(); openPlayerLibrary(); }} />
+                  <MenuItem icon="folder" title="工具链状态…" onClick={() => { closeAllMenus(); setToolchainOpen(true); }} />
+                </div>
+              ) : null}
+            </div>
+            <span style={{ width: 1, height: 20, background: "var(--border, #e0e0e0)", margin: "0 4px" }} />
+            <button type="button" className="ppt-hbtn primary" onClick={startPresent} aria-label="放映" title="播放：全屏演示，方向键/触屏翻页，Esc 退出"><Ic name="play" size={14} /><span className="ppt-hbtn-label">放映</span></button>
+            <div className="ppt-menuhost">
+              <button type="button" className="ppt-hbtn primary" style={{ padding: "0 6px", marginLeft: -4 }} aria-label="选择放映播放器" title="选择放映播放器" onClick={() => toggleMenu("present")}><Ic name="chevron-down" size={13} /></button>
+              {presentMenuOpen ? (
+                <div className="ppt-menu right" onClick={(e: any) => e.stopPropagation()}>
+                  <div className="ppt-menu-title">放映播放器</div>
+                  {presentPlayerOptions.map((o) => (
+                    <MenuItem key={o.id} title={o.label} checked={presentPlayerId === o.id} onClick={() => { patchPresentPlayer(o.id); setPresentMenuOpen(false); }} />
+                  ))}
+                  <div className="ppt-menu-sep" />
+                  <MenuItem icon="settings" title="播放器库…" onClick={() => { closeAllMenus(); openPlayerLibrary(); }} />
+                </div>
+              ) : null}
+            </div>
+            <div className="ppt-menuhost">
+              <button type="button" className={"ppt-hbtn outline" + (exportMenuOpen ? " active" : "")} aria-label="导出" title="导出" onClick={() => toggleMenu("export")}>
+                {exportBusy ? <span className="ppt-spin" /> : <Ic name="download" size={15} />}<span className="ppt-hbtn-label">导出</span><Ic name="chevron-down" size={13} />
+              </button>
+              {exportMenuOpen ? (
+                <div className="ppt-menu right" onClick={(e: any) => e.stopPropagation()}>
+                  <div className="ppt-menu-title">导出演示</div>
+                  <MenuItem icon="download" title="导出 PPTX…" sub={`${mode === "image" ? "高保真图片版" : "可编辑"} · 浏览器下载或服务端地址`} disabled={!slideCount} onClick={() => openExportCenter("pptx")} />
+                  <MenuItem icon="file" title="导出 PDF…" sub={`${pdfMode === "image" ? "图片版" : "带格式"} · 浏览器下载或服务端地址`} disabled={!slideCount} onClick={() => openExportCenter("pdf")} />
+                  <MenuItem icon="film" title="导出视频…" sub="MP4 · 浏览器下载或服务端地址" disabled={!slideCount} onClick={() => openExportCenter("video")} />
+                  <MenuItem icon="globe" title="生成站点 / 发布…" sub="浏览器下载 zip 或服务端目录 / 远程发布" disabled={!slideCount} onClick={() => openExportCenter("site")} />
+                  <div className="ppt-menu-sep" />
+                  <MenuItem icon="settings" title="导出设置…" sub="模式 · 母版 · 播放器 · 默认保存位置" onClick={() => openExportCenter("pptx")} />
+                </div>
+              ) : null}
+            </div>
+          </div>
+          {!embedded && onClose ? <button type="button" className="ppt-x" aria-label="关闭" title="关闭" onClick={onClose}>✕</button> : null}
         </div>
 
         <div className="ppt-mobile-tabs" role="tablist" aria-label="HTML 演示面板">
           {embedded ? null : (
-            <button type="button" role="tab" aria-selected={mobileTab === "lib"} className={"ppt-mtab" + (mobileTab === "lib" ? " on" : "")} onClick={() => setMobileTab("lib")}>演示库</button>
+            <button type="button" role="tab" aria-selected={mobileTab === "lib"} className={"ppt-mtab" + (mobileTab === "lib" ? " on" : "")} onClick={() => { setMobileTab("lib"); closeAllMenus(); }}>演示库</button>
           )}
-          <button type="button" role="tab" aria-selected={mobileTab === "edit"} className={"ppt-mtab" + (mobileTab === "edit" ? " on" : "")} onClick={() => setMobileTab("edit")}>编辑</button>
-          <button type="button" role="tab" aria-selected={mobileTab === "preview"} className={"ppt-mtab" + (mobileTab === "preview" ? " on" : "")} onClick={() => setMobileTab("preview")}>预览</button>
-          <button type="button" role="tab" aria-selected={mobileTab === "export"} className={"ppt-mtab" + (mobileTab === "export" ? " on" : "")} onClick={() => setMobileTab("export")}>导出</button>
+          <button type="button" role="tab" aria-selected={mobileTab === "edit"} className={"ppt-mtab" + (mobileTab === "edit" ? " on" : "")} onClick={() => { setMobileTab("edit"); closeAllMenus(); setLeftPanelMode("source"); }}>编辑</button>
+          <button type="button" role="tab" aria-selected={mobileTab === "preview"} className={"ppt-mtab" + (mobileTab === "preview" ? " on" : "")} onClick={() => { setMobileTab("preview"); closeAllMenus(); if (leftPanel === "source") setLeftPanelMode("thumbs"); }}>预览</button>
+          <button type="button" role="tab" aria-selected={mobileTab === "export"} className={"ppt-mtab" + (mobileTab === "export" ? " on" : "")} onClick={() => { setMobileTab("export"); closeAllMenus(); }}>导出</button>
         </div>
 
         <div className="ppt-body">
-          {embedded ? null : (
-            <aside className="ppt-lib">
+          {embedded ? null : (            <aside className="ppt-lib">
               <div className="ppt-lib-top">
                 <input className="ppt-lib-input" placeholder="搜索演示…" value={libSearch} onChange={(e: any) => setLibSearch((e.target as HTMLInputElement).value)} />
                 <button className="ppt-btn primary ppt-newbtn" onClick={openNewDialog}>＋ 新建演示</button>
@@ -4720,7 +5808,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                 </div>
                 {wsAdding ? (
                   <div className="ppt-lib-row">
-                    <input className="ppt-lib-input" placeholder="/绝对路径" value={wsPath} onChange={(e: any) => setWsPath((e.target as HTMLInputElement).value)} onKeyDown={(e: any) => { if (e.key === "Enter") addWorkspace(); }} />
+                    <input className="ppt-lib-input" placeholder="/path/to/workspace" value={wsPath} onChange={(e: any) => setWsPath((e.target as HTMLInputElement).value)} onKeyDown={(e: any) => { if (e.key === "Enter") addWorkspace(); }} />
                     <button className="ppt-btn" onClick={addWorkspace}>添加</button>
                   </div>
                 ) : null}
@@ -4730,18 +5818,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                   <button className={"ppt-btn" + (libFilter === "audio" ? " on" : "")} onClick={() => setLibFilter("audio")}>有语音</button>
                 </div>
                 <div className="ppt-lib-row">
-                  <label className="ppt-btn">导入 HTML
-                    <input type="file" accept=".html,.htm" style={{ display: "none" }} onChange={async (e: any) => {
-                      const f = (e.target as HTMLInputElement).files?.[0];
-                      if (!f) return;
-                      try { await createDeckFromHtml(await readFile(f, "text"), f.name.replace(/\.html?$/i, "") + ".ppt.html"); }
-                      catch (err) { setLibMsg("导入失败：" + ((err as Error).message || err)); }
-                      e.target.value = "";
-                    }} />
-                  </label>
-                  <label className="ppt-btn">导入 PPTX
-                    <input type="file" accept=".pptx" style={{ display: "none" }} onChange={(e: any) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) importPptx(f); e.target.value = ""; }} />
-                  </label>
+                  <button type="button" className="ppt-btn" onClick={() => openImportDialog("html")}>导入 HTML</button>
+                  <button type="button" className="ppt-btn" onClick={() => openImportDialog("pptx")}>导入 PPTX</button>
                 </div>
               </div>
               <div className="ppt-lib-list">
@@ -4763,407 +5841,588 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                 </div>
                 <div className="ppt-lib-row">
                   <button className="ppt-btn" disabled={!filteredDecks.length} onClick={exportAll}>全部导出</button>
+                  <button className="ppt-btn" disabled={!filteredDecks.length} onClick={() => void exportAllZip()} title="打包为 zip 由浏览器下载">打包下载</button>
                   <button className="ppt-btn" title="刷新" onClick={() => refreshLibrary()}>⟳</button>
                 </div>
                 {libMsg ? <div className="ppt-msg err">{libMsg}</div> : null}
                 {error ? <div className="ppt-msg err ppt-lib-err">{error}</div> : null}
                 {batchMsg ? <div className="ppt-muted">{batchMsg}</div> : null}
               </div>
-            </aside>
-          )}
+            </aside>)}
           <div className="ppt-work">
+            <div className="ppt-mobile-export">
+              <button type="button" className="ppt-hbtn outline" onClick={() => openExportCenter("pptx")}><Ic name="download" size={15} />导出 PPTX</button>
+              <button type="button" className="ppt-hbtn outline" onClick={() => openExportCenter("pdf")}><Ic name="file" size={15} />导出 PDF</button>
+              <button type="button" className="ppt-hbtn outline" onClick={() => openExportCenter("video")}><Ic name="film" size={15} />导出视频</button>
+              <button type="button" className="ppt-hbtn outline" onClick={() => openExportCenter("site")}><Ic name="globe" size={15} />生成站点 / 发布</button>
+              <button type="button" className="ppt-hbtn outline" onClick={() => openImportDialog("pptx")}><Ic name="upload" size={15} />导入 PPTX…</button>
+              <button type="button" className="ppt-hbtn outline" onClick={() => openImportDialog("html")}><Ic name="file" size={15} />导入 HTML…</button>
+              <button type="button" className="ppt-hbtn outline" onClick={() => void loadDemo()}><Ic name="film" size={15} />加载示例</button>
+              <button type="button" className="ppt-hbtn" onClick={openPlayerLibrary}><Ic name="settings" size={15} />播放器库…</button>
+              <button type="button" className="ppt-hbtn" onClick={() => { setMobileTab("preview"); setLeftPanelMode("source"); }}><Ic name="pen" size={15} />编辑源码</button>
+            </div>
 
-        <div className="ppt-bar">
-          <button className="ppt-btn primary" onClick={openNewDialog}>＋ 新建</button>
-          <label className="ppt-btn">
-            {importing ? "导入中…" : "导入 PPTX"}
-            <input type="file" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" style={{ display: "none" }}
-              disabled={importing}
-              onChange={(e: any) => {
-                const f = e.target.files?.[0];
-                if (f) importPptx(f);
-                e.target.value = "";
-              }} />
-          </label>
-          <label className="ppt-btn">
-            选择 HTML
-            <input type="file" accept=".html,.htm,text/html" style={{ display: "none" }}
-              onChange={async (e: any) => {
-                const f = (e.target as HTMLInputElement).files?.[0];
-                if (!f) return;
-                lazyRef.current = null;
-                lazyFetchingRef.current.clear();
-                setLazy(null);
-                setNarration(null);
-                const text = await readFile(f, "text");
-                narrationsRef.current = parseNarrationsFromHtml(text);
-                setNarrations(narrationsRef.current);
-                setHtml(text);
-                setSlideIndex(0);
-              }} />
-          </label>
-          <button className="ppt-btn" onClick={loadDemo}>加载示例</button>
-          <select className="ppt-sel" value={mode} onChange={(e: any) => setMode((e.target as HTMLSelectElement).value as "editable" | "image")}>
-            <option value="editable">可编辑 PPTX（原生文本/形状/表格）</option>
-            <option value="image">高保真图片版（截图）</option>
-          </select>
-          <label className="ppt-btn">
-            PPTX 母版
-            <input type="file" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" style={{ display: "none" }}
-              onChange={async (e: any) => {
-                const f = (e.target as HTMLInputElement).files?.[0];
-                if (!f) return;
-                const dataUrl = await readFile(f, "data");
-                setTemplate({ name: f.name, base64: dataUrl.split(",")[1] || "" });
-              }} />
-          </label>
-          {template ? (
-            <span className="ppt-chip">母版 <b>{template.name}</b><button title="移除母版" onClick={() => setTemplate(null)}>✕</button></span>
-          ) : null}
-          <button className="ppt-btn primary" disabled={exporting || (!lazy && !html.trim())} onClick={exportDeck}>
-            {exporting ? <><span className="ppt-spin" /> 导出中…</> : "导出 PPTX"}
-          </button>
-          <select className="ppt-sel" value={pdfMode} onChange={(e: any) => setPdfMode((e.target as HTMLSelectElement).value as "formatted" | "image")} title="PDF 导出模式" aria-label="PDF 导出模式">
-            <option value="formatted">带格式 PDF（文本/矢量）</option>
-            <option value="image">图片版 PDF（高保真）</option>
-          </select>
-          <button className="ppt-btn" disabled={pdfBusy || (!lazy && !html.trim())} onClick={exportPdf}>{pdfBusy ? "导出 PDF 中…" : "导出 PDF"}</button>
-          <button className="ppt-btn" disabled={videoBusy} onClick={exportVideo}>{videoBusy ? "导出视频中…" : "导出视频"}</button>
-          <button className="ppt-btn" onClick={openPlayerLibrary}>播放器库</button>
-          <button className="ppt-btn" disabled={pubBusy} onClick={() => { setExportOptsMsg(""); setPublishDialogOpen(true); }}>
-            {pubBusy ? "发布中…" : pubTarget === "local" ? "生成站点" : "发布"}
-          </button>
-        </div>
+            <div className={"ppt-main" + (splitDragging ? " split-dragging" : "")} ref={pptMainRef} style={{ "--ppt-split-left": splitLeftPct + "%" } as any}>
+              {leftPanel === "thumbs" ? (
+                <aside className="ppt-rail" aria-label="幻灯片导航">
+                  <div className="ppt-rail-head">
+                    <span>幻灯片<span className="ppt-rail-count">{slideCount}</span></span>
+                    <button type="button" className="ppt-icbtn" title="收起幻灯片导航" onClick={() => setLeftPanelMode("hidden")}><Ic name="chevrons-left" size={14} /></button>
+                  </div>
+                  <div className="ppt-rail-list" ref={railListRef} onScroll={onRailScroll}>
+                    {Array.from({ length: slideCount }).map((_v, i) => {
+                      const inWin = i >= thumbWin.start && i <= thumbWin.end;
+                      const doc = inWin ? thumbDocFor(i) : "";
+                      const h = !!hiddenFlags[i];
+                      return (
+                        <button key={i} type="button" className={"ppt-thumb-item" + (i === current ? " active" : "") + (h ? " is-hidden" : "")} title={(i + 1) + ". " + (briefs[i] || "")} onClick={() => { setSlideIndex(i); setPagePopOpen(false); }}>
+                          <span className="ppt-thumb-meta"><span className="ppt-thumb-num">{i + 1}</span>{h ? <span className="ppt-thumb-hidden"><Ic name="eye-off" size={12} /></span> : null}</span>
+                          <span className="ppt-thumb-clip">
+                            {doc
+                              ? <iframe className="ppt-thumb-frame" title="" srcDoc={doc} sandbox="allow-same-origin" tabIndex={-1} aria-hidden="true" scrolling="no" style={{ width: slideBaseW + "px", height: Math.round(slideBaseW * 9 / 16) + "px", transform: `scale(${THUMB_W / slideBaseW})` }} />
+                              : <span className="ppt-thumb-ph" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="ppt-rail-foot">
+                    <button type="button" className="ppt-rail-new" disabled={pageOpBusy} onClick={() => void runPageOp("new")}><Ic name="plus" size={14} />新建页</button>
+                  </div>
+                </aside>
+              ) : null}
 
-        <div className={"ppt-main" + (leftCollapsed ? " left-hidden" : "") + (splitDragging ? " split-dragging" : "")} ref={pptMainRef} style={{ "--ppt-split-left": splitLeftPct + "%" } as any}>
-          <div className="ppt-left">
-            {lazy ? (
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: 10, height: "100%", boxSizing: "border-box", overflow: "hidden" }}>
-                <div className="ppt-muted">
-                  分页懒加载：共 {lazy.manifest.slideCount} 页 · {fmtBytes(lazy.manifest.bytes)} · 当前编辑第 {current + 1} 页源码
+              {leftPanel === "source" ? (
+                <>
+                  <div className="ppt-left ppt-source-pane">
+                    {lazy ? (
+                      <div className="ppt-source-inner">
+                        <div className="ppt-source-head">
+                          <b>源码</b>
+                          <span className="muted">第 {current + 1} 页 · 共 {lazy.manifest.slideCount} 页{lazy.manifest.bytes ? " · " + fmtBytes(lazy.manifest.bytes) : ""}</span>
+                          <button type="button" className="ppt-icbtn" title="关闭源码" onClick={() => setLeftPanelMode("thumbs")}><Ic name="x" size={14} /></button>
+                        </div>
+                        <textarea
+                          className="ppt-ta"
+                          style={{ flex: 1, minHeight: 120, width: "100%" }}
+                          spellCheck={false}
+                          value={slideSrc ? slideSrc.html : ""}
+                          placeholder="当前页源码加载中…"
+                          onChange={(e: any) => {
+                            const v = (e.target as HTMLTextAreaElement).value;
+                            setSlideSrc((p) => (p && p.index === current ? { ...p, html: v, dirty: true, msg: "" } : p));
+                          }}
+                        />
+                        <div className="ppt-source-foot">
+                          <button type="button" className="ppt-btn primary" disabled={!slideSrc || !slideSrc.dirty || !!slideSrc.saving} onClick={saveSlideSrc}>
+                            {slideSrc?.saving ? "保存中…" : "保存当前页"}
+                          </button>
+                          <button type="button" className="ppt-btn" onClick={editFullHtml}>加载完整 HTML 源码编辑</button>
+                          <button type="button" className="ppt-btn" disabled={!slideCount || !!slideSrc?.dirty} title={slideSrc?.dirty ? "请先保存当前页源码修改" : "可视化网页编辑当前页（GrapesJS）"} onClick={() => { void openWebEditor(); }}>可视化编辑</button>
+                          {slideSrc?.msg ? <span className="ppt-muted">{slideSrc.msg}</span> : null}
+                          <span className="ppt-source-hint">保存只替换该页内容；请勿改写 CSS 变量图片引用。</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="ppt-source-inner">
+                        <div className="ppt-source-head">
+                          <b>源码</b>
+                          <span className="muted">整文模式 · 共 {slideCount} 页</span>
+                          {hiddenFlags[current] ? <span className="ppt-hidden-tag">已隐藏</span> : null}
+                          <button type="button" className="ppt-icbtn" title="关闭源码" onClick={() => setLeftPanelMode("thumbs")}><Ic name="x" size={14} /></button>
+                        </div>
+                        <div className="ppt-source-modebar">
+                          <button type="button" className="ppt-btn" disabled={!slideCount} title="可视化网页编辑当前页（GrapesJS）" onClick={() => { void openWebEditor(); }}><Ic name="pen" size={12} />可视化编辑</button>
+                          <button type="button" className="ppt-btn" disabled={!deckPath || !slideCount} title={!deckPath ? "当前演示未关联文件，无法切回单页模式" : "切回单页模式（按页加载并编辑源码）"} onClick={() => { void switchToSinglePage(); }}>切回单页模式</button>
+                          <span className="ppt-muted">整文模式 · 共 {slideCount} 页</span>
+                          <button type="button" className="ppt-btn primary" disabled={!dirty} onClick={() => void saveNow()}>保存</button>
+                        </div>
+                        <textarea ref={taRef} className="ppt-ta" spellCheck={false} value={html} onChange={(e: any) => { setHtml((e.target as HTMLTextAreaElement).value); setSlideIndex(0); setDirty(true); }} />
+                      </div>
+                    )}
+                  </div>
+                  <div
+                    className={"ppt-splitter" + (splitDragging ? " on" : "")}
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="调整源码与预览区域宽度"
+                    aria-valuemin={SPLIT_MIN_PCT}
+                    aria-valuemax={SPLIT_MAX_PCT}
+                    aria-valuenow={Math.round(splitLeftPct)}
+                    tabIndex={0}
+                    title="拖动调整宽度，双击恢复默认；←/→ 微调"
+                    onPointerDown={startSplitDrag}
+                    onDoubleClick={resetSplitLeft}
+                    onKeyDown={onSplitKeyDown}
+                  />
+                </>
+              ) : null}
+
+              <main className="ppt-stage" aria-label="幻灯片预览">
+                {(error || stale) ? (
+                  <div className="ppt-stage-banners">
+                    {error ? <div className="ppt-stage-banner err"><Ic name="x" size={14} /><span>{error}</span><button type="button" className="ppt-icbtn" title="关闭" onClick={() => setError("")}><Ic name="x" size={12} /></button></div> : null}
+                    {stale ? <div className="ppt-stage-banner warn"><span>文件已更新</span><button type="button" className="ppt-sbtn" onClick={() => void reloadDeck()}>重新载入</button></div> : null}
+                  </div>
+                ) : null}
+                {slideCount ? (
+                  <>
+                    <button type="button" className="ppt-stage-arrow left" disabled={current <= 0} title="上一页" onClick={() => setSlideIndex(current - 1)}><Ic name="chevron-left" size={18} /></button>
+                    <button type="button" className="ppt-stage-arrow right" disabled={current >= slideCount - 1} title="下一页" onClick={() => setSlideIndex(current + 1)}><Ic name="chevron-right" size={18} /></button>
+                  </>
+                ) : null}
+                <div className="ppt-framewrap" ref={wrapRef}>
+                  {slideCount ? (
+                    <iframe
+                      ref={iframeRef}
+                      className="ppt-frame"
+                      title="slide preview"
+                      sandbox="allow-same-origin"
+                      style={{ width: previewW ? previewW + "px" : "100%", height: frameHeight }}
+                      srcDoc={lazy
+                        ? (lazyPreviewShell || `<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;font:14px sans-serif;color:#8a94a8;background:#fff}</style></head><body>加载第 ${current + 1} 页…</body></html>`)
+                        : resolvePreviewAssetUrls(html, deckPath) + `<style id="__ppt_preview__">${PREVIEW_CSS}</style>`}
+                      onLoad={() => {
+                        fillLazySlot(iframeRef.current?.contentDocument, current);
+                        applyPreview();
+                      }}
+                    />
+                  ) : (
+                    <div className="ppt-empty">
+                      <div className="ppt-empty-card">
+                        <h2>开始制作演示</h2>
+                        <p>新建、导入 PPTX 或选择一个 HTML 演示文件开始。</p>
+                        <div className="ppt-empty-actions">
+                          <button type="button" className="ppt-hbtn primary" onClick={openNewDialog}><Ic name="plus-doc" size={14} />新建演示</button>
+                          <button type="button" className="ppt-hbtn outline" onClick={() => openImportDialog("pptx")}>导入 PPTX</button>
+                          <button type="button" className="ppt-hbtn outline" onClick={() => openImportDialog("html")}>选择 HTML</button>
+                          <button type="button" className="ppt-hbtn" onClick={() => void loadDemo()}>加载示例</button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {hiddenCurrent ? <span className="ppt-hidden-badge">本页已隐藏（放映/导出时跳过）</span> : null}
                 </div>
+                {slideCount ? (
+                  <div className="ppt-pagepill">
+                    <button type="button" className="ppt-pill-arrow" disabled={current <= 0} title="上一页" onClick={() => setSlideIndex(current - 1)}><Ic name="chevron-left" size={14} /></button>
+                    <button type="button" className={"ppt-pill-mid" + (pagePopOpen ? " open" : "")} title="页面列表与操作" onClick={(e: any) => { e.stopPropagation(); closeAllMenus(); setPagePopOpen((v) => !v); }}>
+                      <span>第 <b>{current + 1}</b> / <span className="total">{slideCount}</span> 页</span><Ic name="chevron-down" size={12} />
+                    </button>
+                    <button type="button" className="ppt-pill-arrow" disabled={current >= slideCount - 1} title="下一页" onClick={() => setSlideIndex(current + 1)}><Ic name="chevron-right" size={14} /></button>
+                  </div>
+                ) : null}
+                {pagePopOpen ? (
+                  <div className="ppt-pagepop" onClick={(e: any) => e.stopPropagation()}>
+                    <div className="ppt-pagepop-list">
+                      {Array.from({ length: slideCount }).map((_v, i) => (
+                        <button key={i} type="button" className={"ppt-pagepop-item" + (i === current ? " active" : "") + (hiddenFlags[i] ? " is-hidden" : "")} onClick={() => { setSlideIndex(i); setPagePopOpen(false); }}>
+                          <span className="n">{i + 1}</span>
+                          <span className="t">{briefs[i] ? String(briefs[i]).slice(0, 80) : `第 ${i + 1} 页`}</span>
+                          {hiddenFlags[i] ? <span className="hidden-ic"><Ic name="eye-off" size={12} /></span> : null}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="ppt-pagepop-foot">
+                      <button type="button" disabled={pageOpBusy || !slideCount} onClick={() => { void runPageOp("new"); }}><Ic name="plus" size={12} />新建页</button>
+                      <button type="button" disabled={pageOpBusy || !slideCount} onClick={() => { void runPageOp("duplicate"); }}>复制页</button>
+                      <button type="button" disabled={pageOpBusy || !slideCount} onClick={() => { void runPageOp("visibility", { hidden: !hiddenFlags[current] }); }}><Ic name="eye-off" size={12} />{hiddenFlags[current] ? "取消隐藏" : "隐藏页"}</button>
+                      {pageDelConfirm ? (
+                        <>
+                          <button type="button" className="danger" disabled={pageOpBusy} onClick={() => { setPageDelConfirm(false); void runPageOp("delete"); }}>确认删除</button>
+                          <button type="button" onClick={() => setPageDelConfirm(false)}>取消</button>
+                        </>
+                      ) : (
+                        <button type="button" className="danger" disabled={pageOpBusy || slideCount <= 1 || (!!slideSrc && slideSrc.dirty)} title="删除当前页" onClick={() => setPageDelConfirm(true)}>删除页</button>
+                      )}
+                      <button type="button" disabled={!lazy || pageOpBusy || (!!slideSrc && slideSrc.dirty)} title="查看/恢复当前页历史版本" onClick={() => { setPagePopOpen(false); void openWebEditor({ history: true }); }}><Ic name="history" size={12} />历史版本</button>
+                    </div>
+                  </div>
+                ) : null}
+              </main>
+
+              {sidePanel ? (
+                <aside className="ppt-pane" aria-label={sidePanel === "narration" ? "解说词" : "页面设置"}>
+                  <div className="ppt-pane-head">
+                    <b>{sidePanel === "narration" ? "解说词" : "页面设置"}</b>
+                    <span className="sub">{sidePanel === "narration" ? "随页面切换" : "页眉 · 页脚 · 背景 · 页码"}</span>
+                    <button type="button" className="ppt-icbtn" title="关闭" onClick={() => setSidePanel("")}><Ic name="x" size={14} /></button>
+                  </div>
+                  {sidePanel === "page" ? (
+                    <PageSetupPanel
+                      key={(deckPath || lazy?.path || "") + ":" + current}
+                      deckPath={deckPath || lazy?.path || ""}
+                      index={current}
+                      slideCount={slideCount}
+                      slideHtml={pageSetupSlideHtml}
+                      supported={!!status?.elements}
+                      onChanged={reloadDeckKeepIndex}
+                    />
+                  ) : (
+                    <div className="ppt-pane-body ppt-dock-body">
+                      {narration ? (
+                        <>
+                          <div className="ppt-narr-head">
+                            <button type="button" className="ppt-btn" disabled={current <= 0} onClick={() => setSlideIndex(current - 1)}><Ic name="chevron-left" size={12} /></button>
+                            <b>第 {current + 1} 页 / 共 {narration.slides.length} 页</b>
+                            <button type="button" className="ppt-btn" disabled={current >= narration.slides.length - 1} onClick={() => setSlideIndex(current + 1)}><Ic name="chevron-right" size={12} /></button>
+                            <label>时长 <input type="number" min={0} step={0.5} value={ns.durationMs ? ns.durationMs / 1000 : ""} placeholder="自动"
+                              onChange={(e: any) => patchNarr(current, { durationMs: Math.round(Number((e.target as HTMLInputElement).value) * 1000) || 0 })} /> s</label>
+                          </div>
+                          <div className="ppt-narr-head">
+                            <span className="ppt-chip" title={curRec?.src ? `音频：${curRec.src}` : "未录制，使用 TTS 自动生成"}>
+                              来源：{curRec?.source === "record" ? "用户录制" : curRec?.source === "upload" ? "附加文件" : "TTS 自动生成"}
+                              {curRec?.audioDuration ? ` · ${(curRec.audioDuration / 1000).toFixed(1)}s` : ""}
+                              {curRec?.src ? ` · ${curRec.src.split("/").pop()}` : ""}
+                            </span>
+                          </div>
+                          <div className="ppt-narr-actions">
+                            <button type="button" className="ppt-btn" onClick={() => void previewNarration()} title={curRec?.src ? "试听当前页录音/音频" : "生成并试听 TTS"}><Ic name="play" size={12} />{curRec?.src ? "试听" : "试听 TTS"}</button>
+                            {recState === "recording" ? (
+                              <button type="button" className="ppt-btn primary" onClick={stopRecording}><Ic name="square" size={12} />停止录制（{(recElapsedMs / 1000).toFixed(1)}s）</button>
+                            ) : (
+                              <button type="button" className="ppt-btn" disabled={recBusy || status?.recording === false} onClick={() => void startRecording()}><Ic name="mic" size={12} />录制本页</button>
+                            )}
+                            <button type="button" className="ppt-btn" disabled={recBusy || !curRec} onClick={() => void clearRecording()} title="清除录制/附加音频并恢复为 TTS 自动生成（旧文件移入系统回收站）">恢复为 TTS / 清除</button>
+                            <label className="ppt-btn">附加音频…<input type="file" accept="audio/*" style={{ display: "none" }}
+                              onChange={(e: any) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) void uploadAudio(current, f); e.target.value = ""; }} /></label>
+                            <button type="button" className="ppt-btn" disabled={recBusy} onClick={() => void attachAudioFromServer(current)} title="从服务端路径或 URL 附加音频"><Ic name="link" size={12} />服务端地址…</button>
+                            <button type="button" className="ppt-btn" disabled={recBusy} onClick={() => void exportNarrationAudio("download")} title="导出当前页音频（浏览器下载）"><Ic name="download" size={12} />导出</button>
+                            <button type="button" className="ppt-btn" disabled={recBusy} onClick={() => void exportNarrationAudio("server")} title="导出当前页音频到服务端目录"><Ic name="folder" size={12} />存到服务端…</button>
+                          </div>
+                          <div className="ppt-muted">已录制/附加的音频优先使用；没有录制时按下方解说词自动生成 TTS。可先「试听 TTS」，不满意再自行录制，录制后可随时恢复为 TTS。</div>
+                          {status && status.recording === false ? <div className="ppt-msg warn">当前 @aiti-ai/ppt-deck 版本过旧（不支持 &lt;ppt-narration&gt;），请升级工具包后再录音。</div> : null}
+                          <textarea className="ppt-narr-ta" value={ns.text || ""} placeholder="第 N 页解说词；断句点写 [[pause 1.5]]"
+                            onChange={(e: any) => patchNarr(current, { text: (e.target as HTMLTextAreaElement).value })} />
+                          {ns.subtitle ? <div className="ppt-muted">字幕：{ns.subtitle}</div> : null}
+                          {asrAsk && asrAsk.index === current ? (
+                            <div className="ppt-narr-actions">
+                              <span className="ppt-muted">是否用 ASR 识别这段音频的文字？</span>
+                              <button type="button" className="ppt-btn primary" disabled={asrBusy} onClick={runAsr}>{asrBusy ? "识别中…" : "识别为字幕"}</button>
+                              <button type="button" className="ppt-btn" onClick={() => setAsrAsk(null)}>跳过</button>
+                            </div>
+                          ) : null}
+                          <div className="ppt-narr-actions">
+                            <button type="button" className="ppt-btn" onClick={() => setNarration(normalizeNarration(lazyRef.current ? lazyAutoNarration(lazyRef.current.manifest) : autoNarration(html), slideCount))}>重新生成全部</button>
+                            <button type="button" className="ppt-btn" onClick={() => {
+                              const lz = lazyRef.current;
+                              if (lz) {
+                                applyManifestNarrations(lz.manifest);
+                              } else {
+                                const parsed = parseNarrationsFromHtml(html);
+                                narrationsRef.current = parsed;
+                                setNarrations(parsed);
+                                setNarration(narrationModelFromHtml(html));
+                              }
+                            }}>重新读取</button>
+                            <button type="button" className="ppt-btn primary" disabled={narrAiBusy} title="用 AI 根据本页内容改写成自然口语演说词（表格会归纳结论，不逐格念）" onClick={() => aiOptimizeNarration("current")}><Ic name="sparkles" size={12} />{narrAiBusy ? "AI 优化中…" : "AI 优化本页"}</button>
+                            <button type="button" className="ppt-btn" disabled={narrAiBusy} title="用 AI 重写全部页的解说词" onClick={() => aiOptimizeNarration("all")}>AI 优化全部</button>
+                            <button type="button" className="ppt-btn primary" onClick={saveNarration}>保存解说词</button>
+                            <span className="ppt-muted">{narrMsg}</span>
+                          </div>
+                        </>
+                      ) : <div className="ppt-muted">无解说词</div>}
+                    </div>
+                  )}
+                </aside>
+              ) : null}
+            </div>
+
+            <div className="ppt-ai">
+              <div className="ppt-ai-inner">
+                <span className="ppt-ai-mark"><Ic name="sparkles" size={15} />AI</span>
+                <select className="ppt-ai-scope" aria-label="AI 修改范围" title="AI 修改范围" value={aiScope} onChange={(e: any) => setAiScope((e.target as HTMLSelectElement).value as "deck" | "page")}>
+                  <option value="deck">整份演示</option>
+                  <option value="page">当前页 · 第 {current + 1} 页</option>
+                </select>
                 <textarea
-                  className="ppt-ta"
-                  style={{ flex: 1, minHeight: 120, width: "100%" }}
-                  spellCheck={false}
-                  value={slideSrc ? slideSrc.html : ""}
-                  placeholder="当前页源码加载中…"
+                  ref={aiInputRef}
+                  className="ppt-ai-input"
+                  rows={1}
+                  value={aiText}
+                  placeholder={slideCount ? "告诉 AI 怎么改，例如：精简本页文字、换成蓝色主题、给第 3 页加个对比表" : "打开或新建演示后，可让 AI 帮你修改"}
+                  disabled={!slideCount}
                   onChange={(e: any) => {
-                    const v = (e.target as HTMLTextAreaElement).value;
-                    setSlideSrc((p) => (p && p.index === current ? { ...p, html: v, dirty: true, msg: "" } : p));
+                    setAiText((e.target as HTMLTextAreaElement).value);
+                    const el = e.target as HTMLTextAreaElement;
+                    el.style.height = "auto";
+                    el.style.height = Math.min(92, el.scrollHeight) + "px";
+                  }}
+                  onKeyDown={(e: any) => {
+                    if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent && e.nativeEvent.isComposing)) {
+                      e.preventDefault();
+                      if (aiText.trim() && !aiBusy && slideCount) void sendToAi();
+                    }
                   }}
                 />
-                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                  <button className="ppt-btn primary" disabled={!slideSrc || !slideSrc.dirty || slideSrc.saving} onClick={saveSlideSrc}>
-                    {slideSrc?.saving ? "保存中…" : "保存当前页"}
-                  </button>
-                  <button className="ppt-btn" onClick={editFullHtml}>加载完整 HTML 源码编辑</button>
-                  <button className="ppt-btn" disabled={!slideCount || !!slideSrc?.dirty} title={slideSrc?.dirty ? "请先保存当前页源码修改" : "可视化网页编辑当前页（GrapesJS）"} onClick={() => { void openWebEditor(); }}>网页编辑</button>
-                  {slideSrc?.msg ? <span className="ppt-muted">{slideSrc.msg}</span> : null}
-                </div>
-                <div className="ppt-muted">保存只替换该页字节区间；图片以 CSS 变量引用请勿改写。</div>
+                <button type="button" className="ppt-ai-send" disabled={aiBusy || !aiText.trim() || !slideCount} onClick={() => void sendToAi()}>{aiBusy ? "发送中…" : "发给 AI"}</button>
               </div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
-                <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--border, #e0e0e0)", flexShrink: 0, flexWrap: "wrap" }}>
-                  <button className="ppt-btn" disabled={!slideCount} title="可视化网页编辑当前页（GrapesJS）" onClick={() => { void openWebEditor(); }}>网页编辑</button>
-                  <button className="ppt-btn" disabled={!deckPath || !slideCount} title={!deckPath ? "当前演示未关联文件，无法切回单页模式" : !slideCount ? "没有可分页的幻灯片" : "切回单页模式（按页加载并编辑源码）"} onClick={() => { void switchToSinglePage(); }}>切回单页模式</button>
-                  <span className="ppt-muted">整文模式 · 共 {slideCount} 页</span>
-                  {hiddenFlags[current] ? <span className="ppt-hidden-tag">已隐藏</span> : null}
-                </div>
-                <textarea ref={taRef} className="ppt-ta" spellCheck={false} value={html} onChange={(e: any) => { setHtml((e.target as HTMLTextAreaElement).value); setSlideIndex(0); setDirty(true); }} />
-              </div>
-            )}
-          </div>
-          <div
-            className={"ppt-splitter" + (splitDragging ? " on" : "")}
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="调整源码与预览区域宽度"
-            aria-valuemin={SPLIT_MIN_PCT}
-            aria-valuemax={SPLIT_MAX_PCT}
-            aria-valuenow={Math.round(splitLeftPct)}
-            tabIndex={0}
-            title="拖动调整宽度，双击恢复默认；←/→ 微调"
-            onPointerDown={startSplitDrag}
-            onDoubleClick={resetSplitLeft}
-            onKeyDown={onSplitKeyDown}
-          />
-          <div className="ppt-right">
-            <div className="ppt-pvhead">
-              <button className={"ppt-btn ppt-src-toggle"} title={leftCollapsed ? "显示左侧 HTML 源码区域" : "隐藏左侧 HTML 源码区域"} onClick={() => toggleLeftPane()}>{leftCollapsed ? "显示源码" : "隐藏源码"}</button>
-              <button className="ppt-btn" disabled={current <= 0} onClick={() => setSlideIndex(current - 1)}>‹</button>
-              <span className="ppt-count">{slideCount ? `${current + 1} / ${slideCount}` : "没有 .slide"}</span>
-              {hiddenFlags[current] ? <span className="ppt-hidden-tag" title="放映/导出时跳过隐藏页">已隐藏</span> : null}
-              <button className="ppt-btn" disabled={current >= slideCount - 1} onClick={() => setSlideIndex(current + 1)}>›</button>
-              <button className="ppt-btn" disabled={pageOpBusy || !slideCount} title="在当前页后新建一页" onClick={() => { void runPageOp("new"); }}>＋ 新建页</button>
-              <button className="ppt-btn" disabled={pageOpBusy || !slideCount} title="复制当前页并插到后面" onClick={() => { void runPageOp("duplicate"); }}>⧉ 复制页</button>
-              <button className="ppt-btn" disabled={pageOpBusy || !slideCount} title="隐藏/取消隐藏当前页" onClick={() => { void runPageOp("visibility", { hidden: !hiddenFlags[current] }); }}>{hiddenFlags[current] ? "取消隐藏" : "隐藏页"}</button>
-              {pageDelConfirm ? (
-                <>
-                  <span className="ppt-msg warn">删除第 {current + 1} 页？</span>
-                  <button className="ppt-btn danger" disabled={pageOpBusy} onClick={() => { setPageDelConfirm(false); void runPageOp("delete"); }}>删除</button>
-                  <button className="ppt-btn" onClick={() => setPageDelConfirm(false)}>取消</button>
-                </>
-              ) : (
-                <button className="ppt-btn" disabled={pageOpBusy || slideCount <= 1 || (!!slideSrc && slideSrc.dirty)} title="删除当前页" onClick={() => setPageDelConfirm(true)}>🗑 删除页</button>
-              )}
-              <button className="ppt-btn" disabled={!lazy || pageOpBusy || (!!slideSrc && slideSrc.dirty)} title={lazy ? "查看/恢复当前页历史版本" : "整文模式暂不支持历史版本"} onClick={() => { void openWebEditor({ history: true }); }}>历史</button>
-              <select className="ppt-sel" value={presentPlayerDef.id} title="日常播放使用的播放器" aria-label="播放器" onChange={(e: any) => patchPresentPlayer((e.target as HTMLSelectElement).value)}>
-                {presentPlayerOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-              </select>
-              <button className="ppt-btn" disabled={!slideCount} title="播放：全屏演示，方向键/触屏翻页，Esc 退出" onClick={startPresent}>▶ 播放</button>
-              <span className="ppt-muted" style={{ marginLeft: "auto" }}>16:9 预览 · 自动缩放</span>
-            </div>
-            <div className="ppt-framewrap" ref={wrapRef}>
-              <iframe ref={iframeRef} className="ppt-frame" title="slide preview" sandbox="allow-same-origin"
-                style={{ width: previewW ? previewW + "px" : "100%", height: frameHeight }}
-                srcDoc={lazy
-                  ? (lazyPreviewShell || `<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;font:14px sans-serif;color:#8a94a8;background:#fff}</style></head><body>加载第 ${current + 1} 页…</body></html>`)
-                  : resolvePreviewAssetUrls(html, deckPath) + `<style id="__ppt_preview__">${PREVIEW_CSS}</style>`}
-                onLoad={() => {
-                  fillLazySlot(iframeRef.current?.contentDocument, current);
-                  applyPreview();
-                }} />
-              {hiddenFlags[current] ? <span className="ppt-hidden-badge">本页已隐藏（放映/导出时跳过）</span> : null}
             </div>
           </div>
         </div>
 
-        <div className="ppt-dock">
-          <div className="ppt-dock-tabs">
-            <button className={"ppt-tab" + (dockTab === "narration" ? " on" : "")} onClick={() => { if (dockTab === "narration") setDockTab(""); else openNarration(); }}>解说词</button>
-            <button className={"ppt-tab" + (dockTab === "page" ? " on" : "")} onClick={() => setDockTab(dockTab === "page" ? "" : "page")}>页面设置</button>
-            <button className={"ppt-tab" + (dockTab === "ai" ? " on" : "")} onClick={() => setDockTab(dockTab === "ai" ? "" : "ai")}>AI 调整</button>
-            <span className="ppt-muted" style={{ marginLeft: "auto" }}>{dockTab ? "再次点击收起" : "解说词 / 页面设置 / AI 三选一"}</span>
-          </div>
-          {dockTab === "ai" ? (
-            <div className="ppt-dock-body">
-              <input className="ppt-aiinput" placeholder="让 AI 调整：标题改大、换成蓝色主题、精简第 3 页文案…（发给对话执行）" value={aiText}
-                onChange={(e: any) => setAiText((e.target as HTMLInputElement).value)}
-                onKeyDown={(e: any) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendToAi(); } }} />
-              <button className="ppt-btn primary" disabled={aiBusy || !aiText.trim()} onClick={sendToAi}>{aiBusy ? "发送中…" : "发给 AI"}</button>
-              <span className="ppt-aihint">AI 会收到当前演示文件；要改某页就在要求里写页码</span>
+        <div className="ppt-toasts" aria-live="polite">
+          {toasts.map((t) => (
+            <div key={t.id} className={"ppt-toast " + t.kind} role={t.kind === "err" ? "alert" : "status"}>
+              <span className="ppt-toast-msg">{t.text}</span>
+              {t.actions ? t.actions.map((a, i) => <button key={i} type="button" className="ppt-toast-act" onClick={a.onClick}>{a.label}</button>) : null}
+              <button type="button" className="ppt-toast-x" title="关闭" onClick={() => dismissToast(t.id)}><Ic name="x" size={12} /></button>
             </div>
-          ) : null}
-          {dockTab === "page" ? (
-            <PageSetupPanel
-              key={(deckPath || lazy?.path || "") + ":" + current}
-              deckPath={deckPath || lazy?.path || ""}
-              index={current}
-              slideCount={slideCount}
-              slideHtml={pageSetupSlideHtml}
-              supported={!!status?.elements}
-              onChanged={reloadDeckKeepIndex}
-            />
-          ) : null}
-          {dockTab === "narration" ? (
-            <div className="ppt-dock-body">
-              {narration ? (
-                <>
-                  <div className="ppt-narr-head">
-                    <button className="ppt-btn" disabled={current <= 0} onClick={() => setSlideIndex(current - 1)}>‹</button>
-                    <b>第 {current + 1} 页 / 共 {narration.slides.length} 页</b>
-                    <button className="ppt-btn" disabled={current >= narration.slides.length - 1} onClick={() => setSlideIndex(current + 1)}>›</button>
-                    <label>时长 <input type="number" min={0} step={0.5} value={ns.durationMs ? ns.durationMs / 1000 : ""} placeholder="自动"
-                      onChange={(e: any) => patchNarr(current, { durationMs: Math.round(Number((e.target as HTMLInputElement).value) * 1000) || 0 })} /> s</label>
+          ))}
+        </div>
+
+        {importDialog.open ? (
+          <div className="ppt-dlg-mask" onClick={() => { if (!importDialog.busy && !importing) setImportDialog((d) => ({ ...d, open: false })); }}>
+            <div className="ppt-dlg" role="dialog" aria-modal="true" data-modal-dialog="1" tabIndex={-1} onClick={(e: any) => e.stopPropagation()} onKeyDown={(e: any) => { if (e.key === "Escape" && !importDialog.busy && !importing) { e.stopPropagation(); setImportDialog((d) => ({ ...d, open: false })); } }}>
+              <div className="ppt-dlg-head">
+                <b>{importDialog.kind === "pptx" ? "导入 PPTX" : "导入 HTML"}</b>
+                <span className="ppt-dlg-sub">浏览器上传或服务端地址</span>
+                <button type="button" className="ppt-icbtn" title="关闭" disabled={importDialog.busy || importing} onClick={() => setImportDialog((d) => ({ ...d, open: false }))}><Ic name="x" size={14} /></button>
+              </div>
+              <div className="ppt-dlg-body">
+                <div className="ppt-dlg-section">
+                  <div className="ppt-dlg-label">文件来源</div>
+                  <div className="ppt-seg">
+                    <button type="button" className={importDialog.source === "upload" ? "on" : ""} onClick={() => setImportDialog((d) => ({ ...d, source: "upload", msg: "" }))}><Ic name="upload" size={14} />浏览器上传</button>
+                    <button type="button" className={importDialog.source === "server" ? "on" : ""} onClick={() => setImportDialog((d) => ({ ...d, source: "server", msg: "" }))}><Ic name="link" size={14} />服务端地址</button>
                   </div>
-                  <div className="ppt-narr-head">
-                    <span className="ppt-chip" title={curRec?.src ? `音频：${curRec.src}` : "未录制，使用 TTS 自动生成"}>
-                      来源：{curRec?.source === "record" ? "用户录制" : curRec?.source === "upload" ? "附加文件" : "TTS 自动生成"}
-                      {curRec?.audioDuration ? ` · ${(curRec.audioDuration / 1000).toFixed(1)}s` : ""}
-                      {curRec?.src ? ` · ${curRec.src.split("/").pop()}` : ""}
-                    </span>
-                    <button className="ppt-btn" onClick={() => void previewNarration()} title={curRec?.src ? "试听当前页录音/音频" : "生成并试听 TTS"}>▶ {curRec?.src ? "试听" : "试听 TTS"}</button>
-                    {recState === "recording" ? (
-                      <button className="ppt-btn primary" onClick={stopRecording}>⏹ 停止录制（{(recElapsedMs / 1000).toFixed(1)}s）</button>
-                    ) : (
-                      <button className="ppt-btn" disabled={recBusy || status?.recording === false} onClick={() => void startRecording()}>🎙 录制本页</button>
-                    )}
-                    <button className="ppt-btn" disabled={recBusy || !curRec} onClick={() => void clearRecording()} title="清除录制/附加音频并恢复为 TTS 自动生成（旧文件移入系统回收站）">恢复为 TTS / 清除</button>
-                    <button className="ppt-btn" disabled={recBusy} onClick={() => void exportNarrationAudio()} title="导出当前页音频文件">导出</button>
-                    <label className="ppt-btn">附加音频…<input type="file" accept="audio/*" style={{ display: "none" }}
-                      onChange={(e: any) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) void uploadAudio(current, f); e.target.value = ""; }} /></label>
+                </div>
+                {importDialog.source === "upload" ? (
+                  <div className="ppt-dlg-section">
+                    <input ref={importFileRef} type="file" accept={importDialog.kind === "pptx" ? ".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" : ".html,.htm,text/html"} style={{ display: "none" }}
+                      onChange={(e: any) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) void handleImportFilePicked(f); e.target.value = ""; }} />
+                    <button type="button" className="ppt-dropzone" disabled={importDialog.busy || importing} onClick={() => importFileRef.current?.click()}
+                      onDragOver={(e: any) => e.preventDefault()}
+                      onDrop={(e: any) => { e.preventDefault(); const f = e.dataTransfer?.files?.[0]; if (f && !importDialog.busy && !importing) void handleImportFilePicked(f); }}>
+                      <Ic name="upload" size={22} />
+                      <b>{importDialog.busy || importing ? "导入中…" : importDialog.kind === "pptx" ? "点击选择或拖拽 .pptx 文件到此处" : "点击选择或拖拽 .html 文件到此处"}</b>
+                      <small>{importDialog.kind === "pptx" ? "支持 .pptx，最大 40 MB · 在浏览器内读取后上传" : "支持 .html / .htm · 读取后导入到工作区"}</small>
+                    </button>
                   </div>
-                  <div className="ppt-muted">已录制/附加的音频优先使用；没有录制时按下方解说词自动生成 TTS。可先「试听 TTS」，不满意再自行录制，录制后可随时恢复为 TTS。</div>
-                  {status && status.recording === false ? <div className="ppt-msg warn">当前 @aiti-ai/ppt-deck 版本过旧（不支持 &lt;ppt-narration&gt;），请升级工具包后再录音。</div> : null}
-                  <textarea className="ppt-narr-ta" value={ns.text || ""} placeholder="第 N 页解说词；断句点写 [[pause 1.5]]"
-                    onChange={(e: any) => patchNarr(current, { text: (e.target as HTMLTextAreaElement).value })} />
-                  {ns.subtitle ? <div className="ppt-muted">字幕：{ns.subtitle}</div> : null}
-                  {asrAsk && asrAsk.index === current ? (
-                    <div className="ppt-narr-actions">
-                      <span className="ppt-muted">是否用 ASR 识别这段音频的文字？</span>
-                      <button className="ppt-btn primary" disabled={asrBusy} onClick={runAsr}>{asrBusy ? "识别中…" : "识别为字幕"}</button>
-                      <button className="ppt-btn" onClick={() => setAsrAsk(null)}>跳过</button>
+                ) : (
+                  <div className="ppt-dlg-section">
+                    <div className="ppt-dlg-label">服务端地址 <span className="opt">服务器上的文件路径或 URL</span></div>
+                    <div className="ppt-pathrow">
+                      <input className="ppt-input" value={importDialog.addr}
+                        placeholder={importDialog.kind === "pptx" ? "/path/to/deck.pptx 或 https://…/deck.pptx" : "/path/to/deck.html 或 https://…/deck.html"}
+                        onChange={(e: any) => setImportDialog((d) => ({ ...d, addr: (e.target as HTMLInputElement).value, msg: "" }))}
+                        onKeyDown={(e: any) => { if (e.key === "Enter" && !importDialog.busy && !importing) { e.preventDefault(); void submitImportDialog(); } }} />
                     </div>
-                  ) : null}
-                  <div className="ppt-narr-actions">
-                    <button className="ppt-btn" onClick={() => setNarration(normalizeNarration(lazyRef.current ? lazyAutoNarration(lazyRef.current.manifest) : autoNarration(html), slideCount))}>重新生成全部</button>
-                    <button className="ppt-btn" onClick={() => {
-                      const lz = lazyRef.current;
-                      if (lz) {
-                        applyManifestNarrations(lz.manifest);
-                      } else {
-                        const parsed = parseNarrationsFromHtml(html);
-                        narrationsRef.current = parsed;
-                        setNarrations(parsed);
-                        setNarration(narrationModelFromHtml(html));
-                      }
-                    }}>重新读取</button>
-                    <button className="ppt-btn primary" disabled={narrAiBusy} title="用 AI 根据本页内容改写成自然口语演说词（表格会归纳结论，不逐格念）" onClick={() => aiOptimizeNarration("current")}>{narrAiBusy ? "AI 优化中…" : "✨ AI 优化本页"}</button>
-                    <button className="ppt-btn" disabled={narrAiBusy} title="用 AI 重写全部页的解说词" onClick={() => aiOptimizeNarration("all")}>AI 优化全部</button>
-                    <button className="ppt-btn primary" onClick={saveNarration}>保存解说词</button>
-                    <span className="ppt-muted">{narrMsg}</span>
+                    <div className="ppt-dlg-hint">由 pi-web 服务端读取该路径（或拉取 URL）后直接导入，无需浏览器上传；支持绝对路径与 http(s) 地址。</div>
                   </div>
-                </>
-              ) : <div className="ppt-muted">无解说词</div>}
+                )}
+                <div className="ppt-dlg-hint">{importDialog.kind === "pptx" ? "导入后的演示保存到当前工作区，同名文件自动加时间后缀。" : "HTML 导入到当前工作区并立即打开。"}</div>
+                {importDialog.msg ? <div className="ppt-dlg-hint err">{importDialog.msg}</div> : null}
+              </div>
+              <div className="ppt-dlg-foot">
+                <button type="button" className="ppt-sbtn" disabled={importDialog.busy || importing} onClick={() => setImportDialog((d) => ({ ...d, open: false }))}>取消</button>
+                <button type="button" className="ppt-sbtn primary" disabled={importDialog.busy || importing || (importDialog.source === "server" && !importDialog.addr.trim())}
+                  onClick={() => { if (importDialog.source === "upload") importFileRef.current?.click(); else void submitImportDialog(); }}>
+                  {importDialog.busy || importing ? "导入中…" : importDialog.source === "server" ? "从服务端导入" : "选择文件并上传"}
+                </button>
+              </div>
             </div>
-          ) : null}
-        </div>
-
-        <div className="ppt-foot">
-          {pdfResult ? (
-            <span className="ppt-pubres">
-              <span className="ppt-msg ok">PDF 已导出{pdfResult.mode === "image" ? "（图片版）" : "（带格式）"}</span>
-              <button type="button" className="ppt-linkbtn" title="在文件面板打开所在目录" onClick={() => openFolderInApp(dirnameOfPath(pdfResult.path))}>{pdfResult.path}</button>
-              <button type="button" className="ppt-btn" onClick={() => openFile(pdfResult.path)}>打开 PDF</button>
-              <button type="button" className="ppt-btn" title="在文件面板打开所在目录" onClick={() => openFolderInApp(dirnameOfPath(pdfResult.path))}>打开目录</button>
-            </span>
-          ) : null}
-          {pdfMsg ? <span className="ppt-msg err">{pdfMsg}</span> : null}
-          {videoResult ? (
-            <span className="ppt-pubres">
-              <span className="ppt-msg ok">视频已生成</span>
-              <button type="button" className="ppt-linkbtn" title="在文件面板打开所在目录" onClick={() => openFolderInApp(dirnameOfPath(videoResult.path))}>{videoResult.path}</button>
-              <button type="button" className="ppt-btn" onClick={() => openFile(videoResult.path)}>打开视频</button>
-              <button type="button" className="ppt-btn" title="在文件面板打开所在目录" onClick={() => openFolderInApp(dirnameOfPath(videoResult.path))}>打开目录</button>
-            </span>
-          ) : null}
-          {videoMsg ? <span className="ppt-msg err">{videoMsg}</span> : null}
-          {pubResult ? (
-            <span className="ppt-pubres">
-              <span className="ppt-msg ok">{pubResult.deployed ? "已发布" : "站点已生成"}</span>
-              <button type="button" className="ppt-linkbtn" title="在文件面板打开站点目录" onClick={() => openFolderInApp(pubResult.dir)}>{pubResult.dir}</button>
-              {pubResult.voice ? <span className="ppt-muted">语音：生成 {Number(pubResult.voice.generated) || 0} 页 / 复用 {Number(pubResult.voice.reused) || 0} 页</span> : <span className="ppt-muted">无语音</span>}
-              {pubResult.siteToken ? <button type="button" className="ppt-btn primary" onClick={() => openPublishedSite(pubResult.siteToken || "")}>打开站点</button> : null}
-              <button type="button" className="ppt-btn" title="在文件面板打开站点目录" onClick={() => openFolderInApp(pubResult.dir)}>打开目录</button>
-              <button type="button" className="ppt-btn" title="在系统文件管理器中显示" onClick={() => void revealInFileManager(pubResult.dir)}>在系统中显示</button>
-              {pubResult.warnings && pubResult.warnings.length ? <span className="ppt-msg warn">{pubResult.warnings.join("；")}</span> : null}
-            </span>
-          ) : null}
-          {pubActionMsg ? <span className="ppt-msg warn">{pubActionMsg}</span> : null}
-          {pubMsg ? <span className="ppt-msg err">{pubMsg}</span> : null}
-          {deckPath ? (
-            <span className="ppt-muted">
-              <button type="button" className="ppt-linkbtn" title="在文件面板打开所在目录" onClick={() => openFolderInApp(dirnameOfPath(deckPath))}>{deckPath}</button>
-              {dirty ? " · 未保存" : ""}
-              {" "}<button className="ppt-btn" onClick={saveNow}>保存</button>
-              {stale ? <button className="ppt-btn" onClick={reloadDeck}>文件已更新，重新载入</button> : null}
-            </span>
-          ) : null}
-          {error ? <span className="ppt-msg err">{error}</span> : null}
-          {!error && result ? (
-            <>
-              <span className="ppt-msg ok">
-                已导出 {result.summary?.slides ?? "?"} 页 · {result.summary?.textRuns ?? 0} 文本 · {result.summary?.pictures ?? 0} 图片 · {fmtBytes(result.summary?.mediaBytes)} · {result.summary?.durationMs ?? "?"} ms
-              </span>
-              <a className="ppt-link" href={apiUrl(API + "/download/" + result.id)} download={result.name}>下载 {result.name}</a>
-            </>
-          ) : null}
-          {!error && !result ? (
-            status ? (
-              status.skill
-                ? <span className="ppt-muted ppt-foot-tool">工具链：{status.skill.dir} · dom-to-pptx {status.versions?.domToPptx ?? "?"}</span>
-                : <span className="ppt-msg warn">未找到 skills/ppt-deck（可设 AITI_PPT_SKILL_DIR 指向技能目录）</span>
-            ) : <span className="ppt-muted ppt-foot-tool">正在检查工具链…</span>
-          ) : null}
-        </div>
           </div>
-        </div>
+        ) : null}
+
+        {exportCenter.open ? (
+          <div className="ppt-dlg-mask" onClick={() => { if (!exportBusy) setExportCenter((c) => ({ ...c, open: false })); }}>
+            <div className="ppt-dlg wide" role="dialog" aria-modal="true" data-modal-dialog="1" tabIndex={-1} onClick={(e: any) => e.stopPropagation()} onKeyDown={(e: any) => { if (e.key === "Escape" && !exportBusy) { e.stopPropagation(); setExportCenter((c) => ({ ...c, open: false })); } }}>
+              <div className="ppt-dlg-head">
+                <b>{exportTab === "site" ? "生成站点 / 发布" : "导出演示"}</b>
+                <span className="ppt-dlg-sub">格式、选项与保存位置</span>
+                <button type="button" className="ppt-icbtn" title="关闭" disabled={exportBusy} onClick={() => setExportCenter((c) => ({ ...c, open: false }))}><Ic name="x" size={14} /></button>
+              </div>
+              <div className="ppt-dlg-tabs" role="tablist" aria-label="导出格式">
+                {([["pptx", "PPTX"], ["pdf", "PDF"], ["video", "视频"], ["site", "网站"]] as Array<[typeof exportTab, string]>).map(([id, label]) => (
+                  <button key={id} type="button" role="tab" aria-selected={exportTab === id} className={"ppt-dlg-tab" + (exportTab === id ? " on" : "")} disabled={exportBusy} onClick={() => setExportCenter((c) => ({ ...c, tab: id }))}>{label}</button>
+                ))}
+              </div>
+              <div className="ppt-dlg-body">
+                {exportTab === "pptx" ? (
+                  <div className="ppt-dlg-section">
+                    <div className="ppt-dlg-label">导出模式</div>
+                    <div className="ppt-radio-cards">
+                      <label className={"ppt-radio-card" + (mode === "editable" ? " on" : "")}>
+                        <input type="radio" name="ppt-export-mode" checked={mode === "editable"} onChange={() => setMode("editable")} />
+                        <span><b>可编辑 PPTX</b><small>原生文本、形状与表格</small></span>
+                      </label>
+                      <label className={"ppt-radio-card" + (mode === "image" ? " on" : "")}>
+                        <input type="radio" name="ppt-export-mode" checked={mode === "image"} onChange={() => setMode("image")} />
+                        <span><b>高保真图片版</b><small>逐页截图，还原度最高</small></span>
+                      </label>
+                    </div>
+                    <div className="ppt-dlg-label" style={{ marginTop: 14 }}>PPTX 母版 <span className="opt">可选 · 二选一来源</span></div>
+                    <div className="ppt-pathrow">
+                      <span className="ppt-input" style={{ display: "inline-flex", alignItems: "center", color: template ? "var(--text, #1a1a1a)" : "var(--text-dim, #888)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{template ? template.name : "未选择母版"}</span>
+                      {template ? <button type="button" className="ppt-sbtn" title="移除母版" onClick={() => setTemplate(null)}><Ic name="x" size={12} /></button> : null}
+                      <label className="ppt-sbtn"><Ic name="upload" size={12} />本地文件<input type="file" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" style={{ display: "none" }}
+                        onChange={async (e: any) => { const f = (e.target as HTMLInputElement).files?.[0]; if (!f) return; const dataUrl = await readFile(f, "data"); setTemplate({ name: f.name, base64: dataUrl.split(",")[1] || "" }); e.target.value = ""; }} /></label>
+                      <button type="button" className="ppt-sbtn" onClick={() => setMasterServerOpen((v) => !v)}><Ic name="link" size={12} />服务端地址</button>
+                    </div>
+                    {masterServerOpen ? (
+                      <div className="ppt-pathrow" style={{ marginTop: 8 }}>
+                        <input className="ppt-input" value={masterAddr} placeholder="/path/to/template.pptx 或 https://…/template.pptx" onChange={(e: any) => setMasterAddr((e.target as HTMLInputElement).value)} onKeyDown={(e: any) => { if (e.key === "Enter") { e.preventDefault(); addMasterFromServer(); } }} />
+                        <button type="button" className="ppt-sbtn" disabled={!masterAddr.trim()} onClick={addMasterFromServer}>使用</button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+                {exportTab === "pdf" ? (
+                  <div className="ppt-dlg-section">
+                    <div className="ppt-dlg-label">PDF 模式</div>
+                    <div className="ppt-radio-cards">
+                      <label className={"ppt-radio-card" + (pdfMode === "formatted" ? " on" : "")}>
+                        <input type="radio" name="pdf-export-mode" checked={pdfMode === "formatted"} onChange={() => setPdfMode("formatted")} />
+                        <span><b>带格式 PDF</b><small>文本、矢量与链接可选中</small></span>
+                      </label>
+                      <label className={"ppt-radio-card" + (pdfMode === "image" ? " on" : "")}>
+                        <input type="radio" name="pdf-export-mode" checked={pdfMode === "image"} onChange={() => setPdfMode("image")} />
+                        <span><b>图片版 PDF</b><small>每页整图，最高保真</small></span>
+                      </label>
+                    </div>
+                  </div>
+                ) : null}
+                {exportTab === "video" ? (
+                  <div className="ppt-dlg-section">
+                    <div className="ppt-dlg-label">视频导出</div>
+                    <div className="ppt-dlg-hint" style={{ marginTop: 0 }}>通过 Video Studio 按页录制（带解说词与 TTS 音频），输出 MP4。导出耗时取决于页数与语音设置。</div>
+                  </div>
+                ) : null}
+                {exportTab === "site" ? (
+                  <div className="ppt-dlg-section">
+                    <div className="ppt-dlg-label">站点设置</div>
+                    <label className="ppt-optsrow"><span>导出音频</span><input type="checkbox" checked={exportOpts.voice} onChange={(e: any) => patchExportOptions({ voice: (e.target as HTMLInputElement).checked })} /></label>
+                    <div className="ppt-optssub">勾选时用当前语音设置合成解说音频并内嵌到站点；取消则生成静音站点（有音频时播放器仍可手动切换语音）。</div>
+                    <label className="ppt-optsrow" style={{ marginTop: 8 }}><span>全部内联为 data URL（单文件站点）</span><input type="checkbox" checked={exportOpts.inlineAssets} onChange={(e: any) => patchExportOptions({ inlineAssets: (e.target as HTMLInputElement).checked })} /></label>
+                    <div className="ppt-optssub">勾选后把引用的图片、背景图、音频等全部内联成 data URL 写入 index.html（不复制 assets 文件，生成单文件即可分享；文件会变大）。</div>
+                    <div className="ppt-optslabel">播放器</div>
+                    <div className="ppt-pathrow">
+                      <select className="ppt-sel" style={{ flex: 1, minWidth: 0 }} value={exportOpts.player} onChange={(e: any) => patchExportOptions({ player: (e.target as HTMLSelectElement).value })}>
+                        <optgroup label="我的播放器">{(playerLib.custom || []).map((p) => <option key={p.id} value={p.id}>{p.name || p.id}</option>)}</optgroup>
+                        <optgroup label="预置播放器">{PPT_SITE_PLAYERS.map((p) => {
+                          const presets = playerLib.presets || [];
+                          const serverName = presets.find((x) => x.id === p.id)?.nameZh || presets.find((x) => x.id === p.id)?.name;
+                          return <option key={p.id} value={p.id}>{serverName || p.label}</option>;
+                        })}</optgroup>
+                      </select>
+                      <button type="button" className="ppt-sbtn" onClick={openPlayerLibrary}>播放器库…</button>
+                    </div>
+                    {playerLibError ? <div className="ppt-optssub warn">播放器库加载失败：{playerLibError}</div> : null}
+                    <div className="ppt-optsrow" style={{ marginTop: 6 }}>
+                      <span>播放器主色（可选）</span>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <input type="color" value={exportOpts.playerAccent || "#4f8cff"} aria-label="播放器主色" onChange={(e: any) => patchExportOptions({ playerAccent: (e.target as HTMLInputElement).value })} />
+                        {exportOpts.playerAccent ? <button type="button" className="ppt-sbtn" onClick={() => patchExportOptions({ playerAccent: "" })}>默认</button> : null}
+                      </span>
+                    </div>
+                    <div className="ppt-optslabel">发布目标</div>
+                    <select className="ppt-sel" style={{ width: "100%" }} value={pubTarget} onChange={(e: any) => setPubTarget((e.target as HTMLSelectElement).value as "local" | "github-pages" | "edgeone")}>
+                      <option value="local">仅生成站点（本地）</option>
+                      <option value="github-pages">GitHub Pages</option>
+                      <option value="edgeone">EdgeOne</option>
+                    </select>
+                    <div className="ppt-optssub">仅生成站点：本地输出静态站点；GitHub Pages / EdgeOne：生成并发布到对应平台（需确认）。</div>
+                    {pubTarget !== "local" ? <div className="ppt-optssub warn">将发布到 {pubTarget === "github-pages" ? "GitHub Pages" : "EdgeOne"}，请确认后继续。</div> : null}
+                  </div>
+                ) : null}
+
+                <div className="ppt-dlg-section">
+                  <div className="ppt-dlg-label">保存位置</div>
+                  <div className="ppt-seg">
+                    <button type="button" className={exportDest === "download" ? "on" : ""} onClick={() => setExportDest("download")}><Ic name="download" size={14} />浏览器下载</button>
+                    <button type="button" className={exportDest === "server" ? "on" : ""} onClick={() => setExportDest("server")}><Ic name="folder" size={14} />服务端地址</button>
+                  </div>
+                  {exportDest === "server" ? (
+                    <div style={{ marginTop: 10 }}>
+                      <div className="ppt-pathrow">
+                        <input className="ppt-input" value={exportDirValue} placeholder={defaultServerDir || "/绝对目录"} onChange={(e: any) => { patchExportOptions({ dir: (e.target as HTMLInputElement).value }); setExportOptsMsg(""); }} />
+                        <button type="button" className="ppt-sbtn" disabled={exportPickBusy} onClick={() => void chooseExportDir()}>{exportPickBusy ? "选择中…" : "选择文件夹…"}</button>
+                      </div>
+                      <div className="ppt-dlg-hint">
+                        {exportTab === "site" ? "站点将生成到 " : "文件将保存到 "}
+                        <code>{String(exportDirValue || defaultServerDir).replace(/[\\/]+$/, "")}/{exportTab === "site" ? `publish-${deckStemName()}/` : `${deckStemName()}.${exportTab === "pptx" ? "pptx" : exportTab === "pdf" ? "pdf" : "mp4"}`}</code>
+                      </div>
+                      {exportOptsMsg ? <div className="ppt-dlg-hint err">{exportOptsMsg}</div> : null}
+                    </div>
+                  ) : (
+                    <div className="ppt-dlg-hint">{exportTab === "site" ? "完成后将站点打包为 zip，由浏览器直接下载。" : "完成后由浏览器直接下载文件，无需填写服务端路径。"}</div>
+                  )}
+                </div>
+
+                {exportTab === "pptx" && (result || error) ? (
+                  <div className="ppt-dlg-result">
+                    {result ? <span className="ppt-msg ok">已导出 {result.summary?.slides ?? "?"} 页 · {fmtBytes(result.summary?.mediaBytes)}</span> : null}
+                    {error ? <span className="ppt-msg err">{error}</span> : null}
+                    {result ? <button type="button" className="ppt-sbtn" onClick={() => triggerBrowserDownload(result.downloadUrl || ("/download/" + result.id), result.name)}>下载</button> : null}
+                    {result?.savedPath ? <button type="button" className="ppt-sbtn" onClick={() => openFolderInApp(dirnameOfPath(String(result.savedPath)))}>打开目录</button> : null}
+                  </div>
+                ) : null}
+                {exportTab === "pdf" && (pdfResult || pdfMsg) ? (
+                  <div className="ppt-dlg-result">
+                    {pdfResult ? <span className="ppt-msg ok">PDF 已导出{pdfResult.mode === "image" ? "（图片版）" : "（带格式）"}</span> : null}
+                    {pdfResult?.path ? <span className="ppt-muted" style={{ maxWidth: 300, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={pdfResult.path}>{pdfResult.path}</span> : null}
+                    {pdfMsg ? <span className="ppt-msg err">{pdfMsg}</span> : null}
+                    {pdfResult?.downloadUrl ? <button type="button" className="ppt-sbtn" onClick={() => triggerBrowserDownload(String(pdfResult.downloadUrl), pdfResult.name || "deck.pdf")}>下载</button> : null}
+                    {pdfResult?.path ? <button type="button" className="ppt-sbtn" onClick={() => openFile(pdfResult.path)}>打开 PDF</button> : null}
+                    {pdfResult?.path ? <button type="button" className="ppt-sbtn" onClick={() => openFolderInApp(dirnameOfPath(pdfResult.path))}>打开目录</button> : null}
+                  </div>
+                ) : null}
+                {exportTab === "video" && (videoResult || videoMsg) ? (
+                  <div className="ppt-dlg-result">
+                    {videoResult ? <span className="ppt-msg ok">视频已生成</span> : null}
+                    {videoResult?.path ? <span className="ppt-muted" style={{ maxWidth: 300, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={videoResult.path}>{videoResult.path}</span> : null}
+                    {videoMsg ? <span className="ppt-msg err">{videoMsg}</span> : null}
+                    {videoResult?.downloadUrl ? <button type="button" className="ppt-sbtn" onClick={() => triggerBrowserDownload(String(videoResult.downloadUrl), videoResult.name || "deck.mp4")}>下载</button> : null}
+                    {videoResult?.path ? <button type="button" className="ppt-sbtn" onClick={() => openFile(videoResult.path)}>打开视频</button> : null}
+                    {videoResult?.path ? <button type="button" className="ppt-sbtn" onClick={() => openFolderInApp(dirnameOfPath(videoResult.path))}>打开目录</button> : null}
+                  </div>
+                ) : null}
+                {exportTab === "site" && (pubResult || pubMsg || pubActionMsg) ? (
+                  <div className="ppt-dlg-result">
+                    {pubResult ? <span className="ppt-msg ok">{pubResult.deployed ? "已发布" : "站点已生成"}</span> : null}
+                    {pubResult?.dir ? <span className="ppt-muted" style={{ maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={pubResult.dir}>{pubResult.dir}</span> : null}
+                    {pubMsg ? <span className="ppt-msg err">{pubMsg}</span> : null}
+                    {pubActionMsg ? <span className="ppt-msg warn">{pubActionMsg}</span> : null}
+                    {pubResult?.zip?.downloadUrl ? <button type="button" className="ppt-sbtn" onClick={() => triggerBrowserDownload(String(pubResult.zip?.downloadUrl || ""), pubResult.zip?.name || "site.zip")}>下载 zip</button> : null}
+                    {pubResult?.siteToken ? <button type="button" className="ppt-sbtn primary" onClick={() => openPublishedSite(pubResult.siteToken || "")}>打开站点</button> : null}
+                    {pubResult?.dir ? <button type="button" className="ppt-sbtn" onClick={() => openFolderInApp(pubResult.dir)}>打开目录</button> : null}
+                    {pubResult?.dir ? <button type="button" className="ppt-sbtn" onClick={() => void revealInFileManager(pubResult.dir)}>在系统中显示</button> : null}
+                    {pubResult?.warnings && pubResult.warnings.length ? <span className="ppt-msg warn">{pubResult.warnings.join("；")}</span> : null}
+                  </div>
+                ) : null}
+              </div>
+              <div className="ppt-dlg-foot">
+                <button type="button" className="ppt-sbtn" disabled={exportBusy} onClick={() => setExportCenter((c) => ({ ...c, open: false }))}>取消</button>
+                <button type="button" className="ppt-sbtn primary" disabled={exportBusy || !slideCount} onClick={() => void runExportPrimary()}>{exportPrimaryLabel}</button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {toolchainOpen ? (
+          <div className="ppt-dlg-mask" onClick={() => setToolchainOpen(false)}>
+            <div className="ppt-dlg" role="dialog" aria-modal="true" data-modal-dialog="1" tabIndex={-1} onClick={(e: any) => e.stopPropagation()}>
+              <div className="ppt-dlg-head"><b>工具链状态</b><span className="ppt-dlg-sub">本地转换依赖与外部能力</span><button type="button" className="ppt-icbtn" title="关闭" onClick={() => setToolchainOpen(false)}><Ic name="x" size={14} /></button></div>
+              <div className="ppt-dlg-body">
+                <div className="ppt-dlg-hint" style={{ marginTop: 0 }}>{status?.skill ? `工具链：${status.skill.dir} · dom-to-pptx ${status.versions?.domToPptx ?? "?"}` : "未找到 skills/ppt-deck（可设 AITI_PPT_SKILL_DIR 指向技能目录）"}</div>
+                <div className="ppt-dlg-section" style={{ marginTop: 10 }}>
+                  <div className="ppt-dlg-label">能力检查</div>
+                  <div className="ppt-lib-chips">
+                    {caps ? ([['工具链', caps.toolkit], ['TTS', caps.tts], ['ASR', caps.asr], ['Chrome', caps.chrome], ['ffmpeg', caps.ffmpeg], ['Video', caps.videoStudio], ['EdgeOne', caps.edgeone]] as Array<[string, boolean]>).map(([k, v]) => (
+                      <span key={k} className={"ppt-cap" + (v ? " ok" : "")}>{k} {v ? "✓" : "✗"}</span>
+                    )) : <span className="ppt-muted">检查中…</span>}
+                  </div>
+                </div>
+                {status ? <div className="ppt-dlg-hint">elements: {String(!!status.elements)} · recording: {String(!!status.recording)}</div> : null}
+              </div>
+              <div className="ppt-dlg-foot"><button type="button" className="ppt-sbtn primary" onClick={() => setToolchainOpen(false)}>关闭</button></div>
+            </div>
+          </div>
+        ) : null}
         </div>
       </div>
     </div>
-
-    {publishDialogOpen ? (
-      <div className="ppt-pubmask" onClick={() => { if (!pubBusy) setPublishDialogOpen(false); }}>
-        <div
-          className="ppt-pubbox"
-          role="dialog"
-          aria-modal="true"
-          data-modal-dialog="1"
-          tabIndex={-1}
-          onClick={(e: any) => e.stopPropagation()}
-          onKeyDown={(e: any) => { if (e.key === "Escape" && !pubBusy) { e.stopPropagation(); setPublishDialogOpen(false); } }}
-        >
-          <div className="ppt-pubhead">
-            <b>{pubTarget === "local" ? "生成站点" : "发布站点"}</b>
-            <button className="ppt-x" aria-label="关闭" title="关闭" disabled={pubBusy} onClick={() => setPublishDialogOpen(false)}>✕</button>
-          </div>
-          <label className="ppt-optsrow">
-            <span>导出音频</span>
-            <input type="checkbox" checked={exportOpts.voice} onChange={(e: any) => patchExportOptions({ voice: (e.target as HTMLInputElement).checked })} />
-          </label>
-          <div className="ppt-optssub">勾选时用当前语音设置合成解说音频并内嵌到站点；取消则生成静音站点（有音频时播放器仍可手动切换语音）。</div>
-          <label className="ppt-optsrow">
-            <span>全部内联为 data URL（单文件站点）</span>
-            <input type="checkbox" checked={exportOpts.inlineAssets} onChange={(e: any) => patchExportOptions({ inlineAssets: (e.target as HTMLInputElement).checked })} />
-          </label>
-          <div className="ppt-optssub">勾选后发布时把引用的图片、背景图、音频等全部内联成 data URL 写入 index.html（不复制 assets 文件，生成单文件即可分享；文件会变大）。</div>
-          <div className="ppt-optslabel">播放器</div>
-          <div className="ppt-plib-pickrow">
-            <select className="ppt-sel" value={exportOpts.player} onChange={(e: any) => patchExportOptions({ player: (e.target as HTMLSelectElement).value })}>
-              <optgroup label="我的播放器">
-                {(playerLib.custom || []).map((p) => <option key={p.id} value={p.id}>{p.name || p.id}</option>)}
-              </optgroup>
-              <optgroup label="预置播放器">
-                {PPT_SITE_PLAYERS.map((p) => {
-                  const presets = playerLib.presets || [];
-                  const serverName = presets.find((x) => x.id === p.id)?.nameZh || presets.find((x) => x.id === p.id)?.name;
-                  return <option key={p.id} value={p.id}>{serverName || p.label}</option>;
-                })}
-              </optgroup>
-            </select>
-            <button type="button" className="ppt-btn" onClick={openPlayerLibrary}>播放器库…</button>
-          </div>
-          {playerLibError ? <div className="ppt-optssub warn">播放器库加载失败：{playerLibError}</div> : null}
-          <div className="ppt-optsrow">
-            <span>播放器主色（可选）</span>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <input type="color" value={exportOpts.playerAccent || "#4f8cff"} aria-label="播放器主色" onChange={(e: any) => patchExportOptions({ playerAccent: (e.target as HTMLInputElement).value })} />
-              {exportOpts.playerAccent ? <button type="button" className="ppt-btn" onClick={() => patchExportOptions({ playerAccent: "" })}>默认</button> : null}
-            </span>
-          </div>
-          <div className="ppt-optssub">点击「播放器库…」可查看/复制预置播放器，并增删改查自己的播放器（名称、引擎/主题、主色、配置与 CSS/JS 代码）。生成后也可在 index.html 的 aiti-player-config 中继续调整。</div>
-          <div className="ppt-optslabel">发布目标</div>
-          <select className="ppt-sel" value={pubTarget} onChange={(e: any) => setPubTarget((e.target as HTMLSelectElement).value as "local" | "github-pages" | "edgeone")}>
-            <option value="local">仅生成站点（本地）</option>
-            <option value="github-pages">GitHub Pages</option>
-            <option value="edgeone">EdgeOne</option>
-          </select>
-          <div className="ppt-optssub">仅生成站点：本地输出静态站点；GitHub Pages / EdgeOne：生成并发布到对应平台（需确认）。</div>
-          <div className="ppt-optslabel">导出路径</div>
-          <div className="ppt-optsdirrow">
-            <input
-              className="ppt-lib-input"
-              value={exportOpts.dir}
-              placeholder="默认：与演示文件同目录"
-              onChange={(e: any) => patchExportOptions({ dir: (e.target as HTMLInputElement).value })}
-            />
-            <button className="ppt-btn" disabled={exportPickBusy || pubBusy} onClick={chooseExportDir}>{exportPickBusy ? "选择中…" : "选择文件夹…"}</button>
-            <button className="ppt-btn" disabled={!exportOpts.dir || pubBusy} onClick={() => { patchExportOptions({ dir: "" }); setExportOptsMsg(""); }}>恢复默认</button>
-          </div>
-          <div className="ppt-optssub">留空保持默认：与演示文件同目录，站点输出到其中的 publish-&lt;演示名&gt;/；选中目录后站点输出到 &lt;目录&gt;/publish-&lt;演示名&gt;/。</div>
-          {exportOptsMsg ? <div className="ppt-optssub warn">{exportOptsMsg}</div> : null}
-          {pubTarget !== "local" ? <div className="ppt-optssub warn">将发布到 {pubTarget === "github-pages" ? "GitHub Pages" : "EdgeOne"}，请确认后继续。</div> : null}
-          <div className="ppt-optsactions">
-            <button className="ppt-btn" disabled={pubBusy} onClick={() => setPublishDialogOpen(false)}>取消</button>
-            <button className="ppt-btn primary" disabled={pubBusy} onClick={() => { setPublishDialogOpen(false); void publishDeck(pubTarget !== "local"); }}>
-              {pubBusy ? "发布中…" : pubTarget === "local" ? "生成站点" : "确认发布"}
-            </button>
-          </div>
-        </div>
-      </div>
-    ) : null}
 
     {playerLibOpen ? (
       <div className="ppt-plibmask" onClick={() => { if (!playerLibBusy) setPlayerLibOpen(false); }}>
@@ -5424,15 +6683,15 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
       <div ref={presentRootRef} tabIndex={-1} data-aiti-no-dialog-ai="1" data-player={presentPlayerDef.id} style={presentStyle} className={"ppt-present" + (chromeHidden ? " chrome-hidden" : "")}>
         <div className="ppt-present-top">
           <span className="ppt-present-count">{slideCount ? `${current + 1} / ${slideCount}` : "没有 .slide"}</span>
-          {showPresentTimer ? <span className="ppt-present-count" title="已用时间">⏱ {String(Math.floor(presentElapsed / 60)).padStart(2, "0")}:{String(presentElapsed % 60).padStart(2, "0")}</span> : null}
+          {showPresentTimer ? <span className="ppt-present-count" title="已用时间" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><Ic name="clock" size={13} />{String(Math.floor(presentElapsed / 60)).padStart(2, "0")}:{String(presentElapsed % 60).padStart(2, "0")}</span> : null}
           <span className="ppt-present-hint ppt-present-hint-desktop">← → / 空格翻页 · N 备注 · F 全屏 · Esc 退出</span>
           <span className="ppt-present-hint ppt-present-hint-touch">左右滑动翻页 · 点按画面切换控制栏</span>
           <div className="ppt-present-actions">
             <select className="ppt-sel" value={presentPlayerDef.id} title="切换播放器" aria-label="播放器" onChange={(e: any) => patchPresentPlayer((e.target as HTMLSelectElement).value)}>
               {presentPlayerOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
-            <button className={"ppt-btn" + (autoPlay ? " on" : "")} title="自动演示：自动翻页并按解说词播放语音" onClick={toggleAuto}>{autoPlay ? "⏸" : "▶"} <span className="ppt-present-lbl-full">自动演示</span><span className="ppt-present-lbl-short">演示</span></button>
-            <button className={"ppt-btn" + (voiceSettings.enabled ? " on" : "")} title={voiceSettings.enabled ? "自动演示时自动播放语音（点击静音）" : "自动演示时静音（点击开启自动语音）"} onClick={() => patchVoiceSettings({ enabled: !voiceSettings.enabled })}>{voiceSettings.enabled ? "🔊" : "🔇"}<span className="ppt-present-lbl-full"> 自动语音</span></button>
+            <button className={"ppt-btn" + (autoPlay ? " on" : "")} title="自动演示：自动翻页并按解说词播放语音" onClick={toggleAuto}>{autoPlay ? <Ic name="pause" size={13} /> : <Ic name="play" size={13} />}<span className="ppt-present-lbl-full">自动演示</span><span className="ppt-present-lbl-short">演示</span></button>
+            <button className={"ppt-btn" + (voiceSettings.enabled ? " on" : "")} title={voiceSettings.enabled ? "自动演示时自动播放语音（点击静音）" : "自动演示时静音（点击开启自动语音）"} onClick={() => patchVoiceSettings({ enabled: !voiceSettings.enabled })}>{voiceSettings.enabled ? <Ic name="volume" size={13} /> : <Ic name="volume-x" size={13} />}<span className="ppt-present-lbl-full"> 自动语音</span></button>
             {voiceSettings.enabled ? <button className="ppt-btn" title="语音设置：音色、语速、音量、字幕" onClick={openVoiceSettings}><span className="ppt-present-lbl-full">语音设置</span><span className="ppt-present-lbl-short">语音</span></button> : null}
             <button className="ppt-btn" onClick={() => { setShowNotes((v) => !v); setChromeHidden(false); }}>{showNotes ? "隐藏备注" : "备注"}</button>
             <button className="ppt-btn" title={presentFs ? "退出全屏 (F)" : "全屏 (F)"} onClick={togglePresentFullscreen}>{presentFs ? "退出全屏" : "全屏"}</button>
@@ -5525,7 +6784,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                 <input type="range" min="0" max="100" step="5" value={Math.round(voiceSettings.volume * 100)} onChange={(e: any) => patchVoiceSettings({ volume: Number((e.target as HTMLInputElement).value) / 100 })} />
               </label>
               <div className="ppt-voice-foot">
-                <button className="ppt-btn" disabled={voicePreviewBusy} onClick={previewVoice}>{voicePreviewBusy ? "试听中…" : "▶ 试听"}</button>
+                <button className="ppt-btn" disabled={voicePreviewBusy} onClick={previewVoice}><Ic name="play" size={12} />{voicePreviewBusy ? "试听中…" : "试听"}</button>
                 <span className="ppt-muted">{voiceListMsg || "设置立即生效并记住"}</span>
                 <button className="ppt-btn primary" onClick={closeVoiceSettings}>完成</button>
               </div>
