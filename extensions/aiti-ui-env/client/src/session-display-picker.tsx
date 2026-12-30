@@ -73,6 +73,8 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
   const [globalHeaded, setGlobalHeaded] = useState(false);
   const [pendingHeaded, setPendingHeadedState] = useState<PendingHeaded | null>(() => getPendingHeaded());
   const [browserDialog, setBrowserDialog] = useState(false);
+  const [restartAsk, setRestartAsk] = useState(false);
+  const [restarting, setRestarting] = useState(false);
 
   async function load() {
     try {
@@ -189,7 +191,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) throw new Error(d.error || "HTTP " + r.status);
       setCurrent(d.display === "default" ? "default" : d.display === "sys" ? "sys" : typeof d.display === "string" && d.display.startsWith("win:") ? d.display : Number(d.display));
-      setOpen(false);
+      closeWithRestartAsk();
     } catch (e: any) { setErr(String(e?.message || e)); }
     finally { setBusy(false); }
   }
@@ -211,7 +213,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) throw new Error(d.error || "HTTP " + r.status);
       setCurrentBrowser(String(d.browser || value));
-      setOpen(false);
+      closeWithRestartAsk();
     } catch (e: any) { setErr(String(e?.message || e)); }
     finally { setBusy(false); }
   }
@@ -235,9 +237,32 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) throw new Error(d.error || "HTTP " + r.status);
       setCurrentHeaded(d.headed === true ? "headed" : d.headed === false ? "headless" : "default");
-      setOpen(false);
+      closeWithRestartAsk();
     } catch (e: any) { setErr(String(e?.message || e)); }
     finally { setBusy(false); }
+  }
+
+  /** Subprocess/detached sessions carry their env from spawn time: after a saved
+   *  change, offer the same process-level stop the agent badge exposes (DELETE
+   *  hosting) so the next use respawns with the new environment. */
+  function closeWithRestartAsk() {
+    setOpen(false);
+    if (delayed) setRestartAsk(true);
+  }
+
+  async function stopProcessNow() {
+    if (!sessionId) return;
+    setRestarting(true); setErr(null);
+    try {
+      const r = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/hosting`), {
+        method: "DELETE", headers: { accept: "application/json" },
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d?.ok === false) throw new Error(d?.error || "HTTP " + r.status);
+      setRestartAsk(false);
+      void load();
+    } catch (e: any) { setErr(String(e?.message || e)); }
+    finally { setRestarting(false); }
   }
 
   async function createAndChoose() {
@@ -398,6 +423,32 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
             {sessionId && delayed ? <div style={{ fontSize: 9.5, color: C.dim, padding: "0 8px 3px", lineHeight: 1.45 }}>{t("子进程/跨重启会话：重启后生效")}</div> : null}
           </div>
         </>
+      ) : null}
+      {restartAsk ? (
+        <div style={{ position: "fixed", inset: 0, zIndex: 1300, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}
+          onClick={() => { if (!restarting) setRestartAsk(false); }}>
+          <div role="dialog" aria-modal="true" data-modal-dialog="1" tabIndex={-1} aria-label={t("停止进程以应用新环境？")}
+            onClick={(e: any) => e.stopPropagation()}
+            style={{ width: 400, maxWidth: "92vw", background: C.panel, color: C.text, border: "1px solid " + C.border, borderRadius: 10, boxShadow: "0 14px 40px rgba(0,0,0,0.35)", padding: 14, fontSize: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+            <div style={{ fontWeight: 700, fontSize: 13 }}>{t("停止进程以应用新环境？")}</div>
+            <div style={{ color: C.muted, lineHeight: 1.55 }}>
+              {t("子进程会话的环境在进程启动时固定；已保存的设置需停止当前进程，下次使用时以新环境重启后生效。运行中的回合将被放弃。")}
+            </div>
+            {err ? <div style={{ color: C.bad, fontSize: 11, wordBreak: "break-word" }}>{err}</div> : null}
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <button type="button" disabled={restarting}
+                onClick={() => setRestartAsk(false)}
+                style={{ padding: "5px 10px", borderRadius: 6, border: "1px solid " + C.border, background: "none", color: C.text, cursor: "pointer", fontSize: 12 }}>
+                {t("稍后再说")}
+              </button>
+              <button type="button" disabled={restarting} data-agent-badge-stop="1"
+                onClick={() => void stopProcessNow()}
+                style={{ padding: "5px 10px", borderRadius: 6, border: "1px solid " + C.bad, background: "none", color: C.bad, cursor: restarting ? "default" : "pointer", fontSize: 12, opacity: restarting ? 0.6 : 1 }}>
+                {restarting ? t("停止中…") : t("停止进程")}
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
       {browserDialog ? <BrowserSettingsDialog sessionId={sessionId} onClose={() => { setBrowserDialog(false); void load(); }} onChanged={() => void load()} /> : null}
     </span>
