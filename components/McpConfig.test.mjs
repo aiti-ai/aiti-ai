@@ -292,6 +292,10 @@ test("MCP being off, a refused project folder, and file problems are said above 
   assert.match(internals, /cannot load the SDK's MCP modules\. .* cannot find module/);
   const builtin = text(view({ load: { state: "loaded", data: overview({ mcp: { available: false, reason: "builtin-disabled", error: "x", settingsPath: "/Users/me/.pi/agent/settings.json" } }) } }));
   assert.match(builtin, /the extensions setting in ~\/\.pi\/agent\/settings\.json turns off builtin:mcp/);
+  const adapter = text(view({ load: { state: "loaded", data: overview({ mcp: { available: true, externalAdapter: "pi-mcp-adapter" }, servers: [server()] }) } }));
+  assert.match(adapter, /MCP is provided by pi-mcp-adapter/);
+  assert.doesNotMatch(adapter, /MCP is off/);
+  assert.match(adapter, /github/);
 
   const projectError = view({
     cwd: "/Users/me/gone",

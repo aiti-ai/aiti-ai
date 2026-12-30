@@ -1238,6 +1238,7 @@ export const arLocale: LocalePlugin = {
     "mcp.unavailable.internals-unavailable": "MCP متوقف: لا يستطيع Pi Web تحميل وحدات MCP الخاصة بـ SDK. الخوادم مسرودة دون فحص، ولا توصلها أي جلسة.",
     "mcp.unavailable.builtin-disabled": "MCP متوقف: يوقف إعداد extensions في {path} المكوّن builtin:mcp، لذا لا توصل أي جلسة هذه الخوادم.",
     "mcp.unavailable.builtin-disabled-unknown": "MCP متوقف: يوقف أحد إعدادات extensions المكوّن builtin:mcp، لذا لا توصل أي جلسة هذه الخوادم.",
+    "mcp.externalAdapter": "MCP is provided by {name}: Pi's built-in MCP (builtin:mcp) is off and this package replaces it. Servers in mcp.json are listed and edited here; {name} connects them in sessions its own way.",
     "mcp.trust.untrusted": "هذا المشروع غير موثوق، لذا لا تتصل الخوادم الموجودة في .pi/mcp.json الخاص به.",
     "mcp.trust.untrustedThrough": "هذا المشروع غير موثوق ({path} معلَّم بأنه غير موثوق)، لذا لا تتصل الخوادم الموجودة في .pi/mcp.json الخاص به.",
     "mcp.trust.trustedThrough": "موثوق عبر {path}: تتصل الخوادم الموجودة في .pi/mcp.json الخاص بهذا المشروع، كما في كل مجلد تحته.",

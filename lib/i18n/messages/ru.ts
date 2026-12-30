@@ -1270,6 +1270,7 @@ export const ruLocale: LocalePlugin = {
     "mcp.unavailable.internals-unavailable": "MCP выключен: Pi Web не может загрузить модули MCP SDK. Серверы указаны непроверенными, и к ним не подключается ни один сеанс.",
     "mcp.unavailable.builtin-disabled": "MCP отключен: настройка расширений в {path} отключает встроенный: mcp, поэтому к этим серверам не подключается ни один сеанс.",
     "mcp.unavailable.builtin-disabled-unknown": "MCP отключен: настройка расширений отключает встроенный: mcp, поэтому ни один сеанс не подключает эти серверы.",
+    "mcp.externalAdapter": "MCP is provided by {name}: Pi's built-in MCP (builtin:mcp) is off and this package replaces it. Servers in mcp.json are listed and edited here; {name} connects them in sessions its own way.",
     "mcp.trust.untrusted": "Этому проекту не доверяют, поэтому серверы в его .pi/mcp.json не подключаются.",
     "mcp.trust.untrustedThrough": "Этот проект не является доверенным ({path} помечен как недоверенный), поэтому серверы в его .pi/mcp.json не подключаются.",
     "mcp.trust.trustedThrough": "Доверено через {path}: серверы в .pi/mcp.json этого проекта подключаются, как и в каждой папке под ним.",

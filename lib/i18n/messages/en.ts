@@ -1693,6 +1693,7 @@ export const enMessages = {
   "mcp.unavailable.internals-unavailable": "MCP is off: Pi Web cannot load the SDK's MCP modules. The servers are listed unchecked, and no session connects them.",
   "mcp.unavailable.builtin-disabled": "MCP is off: the extensions setting in {path} turns off builtin:mcp, so no session connects these servers.",
   "mcp.unavailable.builtin-disabled-unknown": "MCP is off: an extensions setting turns off builtin:mcp, so no session connects these servers.",
+  "mcp.externalAdapter": "MCP is provided by {name}: Pi's built-in MCP (builtin:mcp) is off and this package replaces it. Servers in mcp.json are listed and edited here; {name} connects them in sessions its own way.",
   "mcp.trust.untrusted": "This project is not trusted, so the servers in its .pi/mcp.json do not connect.",
   "mcp.trust.untrustedThrough": "This project is not trusted ({path} is marked untrusted), so the servers in its .pi/mcp.json do not connect.",
   "mcp.trust.trustedThrough": "Trusted through {path}: the servers in this project's .pi/mcp.json connect, as in every folder under it.",

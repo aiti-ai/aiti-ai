@@ -44,6 +44,7 @@ import { findWebPasswordField, resolvedConfigValues, WEB_PASSWORD_VARIABLE } fro
 import { realPathOrResolved, samePath } from "./paths.ts";
 import { hasParentDirectorySegment, isPathWithinRoots, resolveRealRoots } from "./path-security.ts";
 import { loadPiSdkInternals, type PiSdkInternals } from "./pi-sdk-internals.ts";
+import { detectExternalMcpAdapter } from "./mcp-external-adapter.ts";
 import { freshFolderTrustBreadth, getProjectTrustStatus, hasTrustRelevantEntries } from "./project-trust.ts";
 import { errorCode, errorMessage } from "./errors.ts";
 import { isRecord } from "./is-record.ts";
@@ -782,6 +783,7 @@ function mcpAvailability(
   environment: NodeJS.ProcessEnv,
   internals: Awaited<ReturnType<typeof loadPiSdkInternals>>,
   mcpSwitch: BuiltinExtensionSwitch | undefined,
+  externalAdapter: string | undefined,
 ): McpAvailability {
   if (isMcpDisabledByOperator(environment)) {
     return { available: false, reason: "operator-disabled", error: `${MCP_DISABLE_VARIABLE} is set` };
@@ -795,6 +797,7 @@ function mcpAvailability(
     };
   }
   if (mcpSwitch && !mcpSwitch.enabled) {
+    if (externalAdapter) return { available: true, externalAdapter };
     return {
       available: false,
       reason: "builtin-disabled",
@@ -922,8 +925,12 @@ export async function readMcpOverview(options: McpOverviewOptions): Promise<McpR
   });
   // A file whose servers are all listed: statuses of names it no longer defines can go.
   const listedFiles = files.filter((file) => !file.problems.some((item) => item.reason !== "auto-enable-codemode-invalid"));
+  const mcpSwitch = switches?.mcp;
+  const externalAdapter = mcpSwitch && !mcpSwitch.enabled
+    ? await detectExternalMcpAdapter({ agentDir, cwd: project?.cwd, projectTrusted: projectSettingsLoad })
+    : undefined;
   return {
-    mcp: mcpAvailability(environment, internals, switches?.mcp),
+    mcp: mcpAvailability(environment, internals, mcpSwitch, externalAdapter?.packageName),
     codemode: await codemodeInfo(agentDir, switches?.codemode, project && projectSettingsLoad ? project.cwd : undefined),
     files,
     servers: withMcpStatuses(servers, listedFiles),

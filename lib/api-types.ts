@@ -466,7 +466,11 @@ export interface McpTestResponse extends McpServerRef {
 export type McpUnavailableReason = "operator-disabled" | "internals-unavailable" | "builtin-disabled";
 
 export type McpAvailability =
-  | { available: true }
+  | {
+      available: true;
+      /** A third-party Pi package replaces builtin:mcp in sessions (e.g. pi-mcp-adapter). */
+      externalAdapter?: string;
+    }
   | {
       available: false;
       reason: McpUnavailableReason;

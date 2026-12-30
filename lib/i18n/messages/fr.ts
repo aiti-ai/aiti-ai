@@ -1238,6 +1238,7 @@ export const frLocale: LocalePlugin = {
     "mcp.unavailable.internals-unavailable": "MCP est désactivé : Pi Web ne peut pas charger les modules MCP du SDK. Les serveurs sont listés sans être vérifiés, et aucune session ne les connecte.",
     "mcp.unavailable.builtin-disabled": "MCP est désactivé : le réglage des extensions dans {path} désactive builtin:mcp, donc aucune session ne connecte ces serveurs.",
     "mcp.unavailable.builtin-disabled-unknown": "MCP est désactivé : un réglage d'extension désactive builtin:mcp, donc aucune session ne connecte ces serveurs.",
+    "mcp.externalAdapter": "MCP is provided by {name}: Pi's built-in MCP (builtin:mcp) is off and this package replaces it. Servers in mcp.json are listed and edited here; {name} connects them in sessions its own way.",
     "mcp.trust.untrusted": "Ce projet n'est pas approuvé, donc les serveurs dans son fichier .pi/mcp.json ne se connectent pas.",
     "mcp.trust.untrustedThrough": "Ce projet n'est pas approuvé ({path} est marqué comme non approuvé), donc les serveurs dans son fichier .pi/mcp.json ne se connectent pas.",
     "mcp.trust.trustedThrough": "Approuvé via {path} : les serveurs du fichier .pi/mcp.json de ce projet se connectent, comme dans tout dossier situé en dessous.",

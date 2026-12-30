@@ -929,6 +929,7 @@ test("the panel is read-only while MCP is off on the server, and for a project n
   const builtin = { available: false, reason: "builtin-disabled", error: "x" };
   assert.equal(mcpWritesOff(builtin), false);
   assert.equal(mcpWriteBlock("global", data(builtin)), undefined);
+  assert.equal(mcpWritesOff({ available: true, externalAdapter: "pi-mcp-adapter" }), false);
   // A project needs a decision that trusts it, as the MCP host reads its file; an unreadable store blocks too.
   assert.equal(mcpWriteBlock("project", data(available, { cwd: "/repo", trust: { requiresTrust: true, trusted: false, decision: null, inherited: false } })), "project-untrusted");
   assert.equal(mcpWriteBlock("project", data(available, { cwd: "/repo", trust: { requiresTrust: true, trusted: false, decision: false, decisionPath: "/repo", inherited: false } })), "project-untrusted");

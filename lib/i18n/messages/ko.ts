@@ -1689,6 +1689,7 @@ export const koLocale: LocalePlugin = {
     "mcp.unavailable.internals-unavailable": "MCP 비활성화됨: SDK의 MCP 모듈을 불러올 수 없습니다. 목록은 미검증 상태로 표시되며 세션에서는 연결하지 않습니다.",
     "mcp.unavailable.builtin-disabled": "MCP 비활성화됨: {path}의 extensions 설정에서 builtin:mcp가 꺼져 있어 세션에서 서버에 연결하지 않습니다.",
     "mcp.unavailable.builtin-disabled-unknown": "MCP 비활성화됨: extensions 설정에서 builtin:mcp가 꺼져 있어 세션에서 서버에 연결하지 않습니다.",
+    "mcp.externalAdapter": "MCP is provided by {name}: Pi's built-in MCP (builtin:mcp) is off and this package replaces it. Servers in mcp.json are listed and edited here; {name} connects them in sessions its own way.",
     "mcp.trust.untrusted": "아직 신뢰하지 않은 프로젝트이므로 .pi/mcp.json의 서버에 연결하지 않습니다.",
     "mcp.trust.untrustedThrough": "신뢰하지 않음으로 지정된 경로({path}) 아래에 있어 .pi/mcp.json의 서버에 연결하지 않습니다.",
     "mcp.trust.trustedThrough": "상위 경로({path})를 통해 신뢰됨: 이 프로젝트의 .pi/mcp.json 서버들이 정상 연결됩니다.",

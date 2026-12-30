@@ -1030,7 +1030,8 @@ export function McpConfigView({
   const addedServer = added ? servers.find((server) => mcpServerKey(server) === added.key) : undefined;
   const unavailable = data ? mcpUnavailableNotice(data.mcp) : undefined;
   // MCP off says more: no session connects anything then.
-  const hostInactive = unavailable ? undefined : data?.hostInactive;
+  const externalAdapter = data?.mcp.available ? data.mcp.externalAdapter : undefined;
+  const hostInactive = unavailable || externalAdapter ? undefined : data?.hostInactive;
   const projectFile = data?.files.find((file) => file.scope === "project");
   const trustNotice = data ? mcpTrustNotice(data.project, projectFile) : undefined;
   // Trust only where the dialog would offer it: the folder requires trust and is not trusted.
@@ -1120,6 +1121,9 @@ export function McpConfigView({
               <> <code className="mcp-config-chip">{revealHiddenCharacters(data.mcp.detail)}</code></>
             )}
           </ConfigNotice>
+        )}
+        {externalAdapter && (
+          <ConfigNotice>{t("mcp.externalAdapter", { name: revealHiddenCharacters(externalAdapter) })}</ConfigNotice>
         )}
         {hostInactive && (
           <ConfigNotice>{t("mcp.hostInactive", { path: displayMcpPath(hostInactive.cwd), owner: displayMcpPath(hostInactive.owner) })}</ConfigNotice>

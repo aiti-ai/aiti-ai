@@ -1595,6 +1595,7 @@ export const zhTWLocale: LocalePlugin = {
     "mcp.unavailable.internals-unavailable": "MCP 已關閉：Pi Web 無法載入 SDK 的 MCP 模組。伺服器未經檢查地列出，沒有工作階段會連線到它們。",
     "mcp.unavailable.builtin-disabled": "MCP 已關閉：{path} 中的 extensions 設定關閉了 builtin:mcp，沒有工作階段會連線到這些伺服器。",
     "mcp.unavailable.builtin-disabled-unknown": "MCP 已關閉：某個 extensions 設定關閉了 builtin:mcp，沒有工作階段會連線到這些伺服器。",
+    "mcp.externalAdapter": "MCP 由 {name} 提供：Pi 內建的 builtin:mcp 已關閉，改由該擴充功能接管。mcp.json 中的伺服器仍可在這裡檢視和編輯，工作階段中由 {name} 以自己的方式連線它們。",
     "mcp.trust.untrusted": "此專案未受信任，其 .pi/mcp.json 中的伺服器不會連線。",
     "mcp.trust.untrustedThrough": "此專案未受信任（{path} 被標記為不受信任），其 .pi/mcp.json 中的伺服器不會連線。",
     "mcp.trust.trustedThrough": "透過 {path} 受信任：此專案 .pi/mcp.json 中的伺服器會連線，它底下的每個資料夾都是如此。",
