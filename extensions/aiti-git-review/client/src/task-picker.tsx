@@ -4,7 +4,7 @@
  * 新建（树形选文件 + 类型反选 + 搜索 + AI 预审选项）/ 打开现有（列表，含标注数/时间/绑定会话）/
  * 其他仓库任务折叠展示。任务是有 ID 的持久产物——不再隐式建任务。
  */
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { t, apiUrl } from "./host-shim";
 import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
@@ -12,6 +12,7 @@ import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
 import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
 import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 import { api, jsonBody, G, lastSeg, statusIcon, statusColor, overlay, pickerCard, segBtn, segOn, btnPrimary } from "./shared";
+import { buildCommitGraph, CommitGraph, type GraphRow } from "./commit-graph";
 // aiti-folder 工作区切换器（与 session-manager 同法：构建期内联复用同一组件）
 import { WorkspaceDropdown } from "../../../aiti-folder/client/src/folder-switcher";
 import { isDirectoryPickerTarget } from "@aiti-ai/ext-shared/directory-picker-dom";
@@ -19,8 +20,8 @@ import { displayCwd } from "../../../aiti-folder/client/src/lib";
 
 /** 版本选项（分支/tag/远程） */
 type RefOpt = { name: string; kind: string; label?: string };
-/** commit 项（date=YYYY-MM-DD，供按天分组） */
-type CommitOpt = { id: string; date: string; subject: string };
+/** commit item (date=YYYY-MM-DD for day grouping; parents=short hashes for the lane graph) */
+type CommitOpt = { id: string; date: string; subject: string; parents?: string[] };
 
 const refIcon = (k: string) => (k === "tag" ? "🏷" : k === "remote" ? "🌐" : "⎇");
 
@@ -52,6 +53,13 @@ function RefInput({ value, onChange, options, commits, placeholder, title }: {
   placeholder?: string;
   title?: string;
 }) {
+  // Commit graph rows: computed over the full newest-first list once, so
+  // lanes (and colors) stay stable when the list is filtered or grouped.
+  const graphById = useMemo(() => {
+    const m = new Map<string, GraphRow>();
+    for (const r of buildCommitGraph(commits.map((c) => ({ sha: c.id, parents: c.parents || [] })))) m.set(r.sha, r);
+    return m;
+  }, [commits]);
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const [grpOpen, setGrpOpen] = useState<Set<string>>(() => new Set(["branch", "remote"])); // 默认开分支/远程；tag/commit 收起
@@ -123,7 +131,9 @@ function RefInput({ value, onChange, options, commits, placeholder, title }: {
         onMouseEnter={() => setHi(idx)}
         style={itemRowStyle(idx === hiEff)}
       >
-        <span style={{ fontSize: 10, flexShrink: 0 }}>{icon}</span>
+        {row.kind === "commit" && graphById.has(row.com!.id)
+          ? <CommitGraph row={graphById.get(row.com!.id)!} />
+          : <span style={{ fontSize: 10, flexShrink: 0 }}>{icon}</span>}
         <span style={{ fontFamily: "var(--font-mono,monospace)", fontSize: 11, color: "var(--text,#222)", whiteSpace: "nowrap" }}>{name}</span>
         {label ? <span style={{ fontSize: 10.5, color: "var(--text-dim,#999)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{label}</span> : null}
       </div>

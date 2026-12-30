@@ -1011,14 +1011,22 @@ export default {
           const { repo } = await openRepo(q);
           let head = "";
           try { head = (await git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])).trim(); } catch (e) {}
-          // 最近 commit（短哈希可直接作 ref 用；date=提交日期 YYYY-MM-DD，前端按天分组）
-          let commits: { id: string; date: string; subject: string }[] = [];
+          // Recent commits (short hash doubles as a ref; date=YYYY-MM-DD for day grouping; parents for the lane graph)
+          let commits: { id: string; date: string; subject: string; parents: string[] }[] = [];
           try {
-            commits = (await git(repo, ["log", "-n", "100", "--format=%h%x09%cs%x09%s"]))
+            commits = (await git(repo, ["log", "-n", "100", "--format=%h%x09%cs%x09%s%x09%p"]))
               .split("\n").filter(Boolean)
               .map((l: string) => {
-                const i = l.indexOf("\t"), j = l.indexOf("\t", i + 1);
-                return { id: l.slice(0, i), date: j >= 0 ? l.slice(i + 1, j) : "", subject: j >= 0 ? l.slice(j + 1) : "" };
+                const parts = l.split("\t");
+                const last = parts[parts.length - 1] || "";
+                // %p is the last field; a subject containing a literal tab must not be mistaken for it
+                const looksLikeParents = /^[0-9a-f]{4,}( [0-9a-f]+)*$/.test(last);
+                return {
+                  id: parts[0] || "",
+                  date: parts[1] || "",
+                  subject: (looksLikeParents ? parts.slice(2, -1) : parts.slice(2)).join("\t"),
+                  parents: looksLikeParents ? last.split(" ").filter(Boolean) : [],
+                };
               });
           } catch (e) {}
           return json({ ok: true, repo, head, refs: await listRefs(repo), commits });
