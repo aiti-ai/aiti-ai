@@ -64,15 +64,20 @@ const post = (body) => new Request("http://127.0.0.1/api/extensions/aiti-ppt/pub
   body: JSON.stringify(body),
 });
 
-const readSiteNarration = (html) => {
-  const m = html.match(/<script[^>]*id="aiti-ppt-narration"[^>]*>([\s\S]*?)<\/script>/i);
-  assert.ok(m, "site HTML must embed the narration block");
-  return JSON.parse(m[1]);
+const readSiteNarrations = (html) => {
+  const out = [];
+  for (const m of html.matchAll(/<ppt-narration\b([^>]*)>([\s\S]*?)<\/ppt-narration>/gi)) {
+    const attrs = {};
+    for (const a of m[1].matchAll(/([a-zA-Z-]+)="([^"]*)"/g)) attrs[a[1]] = a[2];
+    out.push({ attrs, text: m[2] });
+  }
+  return out;
 };
 
 test("POST /publish (voice on): synthesizes narration audio, reuses it, and keeps the deck untouched", async () => {
   const deckPath = path.join(WORK, "voice-deck.ppt.html");
   writeFileSync(deckPath, deckHtml("Voice Deck", "This slide text becomes narration."));
+  const deckBefore = readFileSync(deckPath, "utf8");
   const { calls, service } = fakeTts();
 
   const r = await ext.server.api(post({
@@ -90,12 +95,16 @@ test("POST /publish (voice on): synthesizes narration audio, reuses it, and keep
 
   const outDir = path.join(WORK, "publish-voice-deck");
   const html = readFileSync(path.join(outDir, "index.html"), "utf8");
-  const narr = readSiteNarration(html);
-  assert.equal(narr.slides.length, 2);
-  for (const s of narr.slides) {
-    assert.match(s.audio, /^voice-deck\.ppt\.assets\/site-narration-[0-9a-f]{12}\.mp3$/);
-    assert.ok(existsSync(path.join(outDir, s.audio)), "audio asset must be copied into the site");
+  const narr = readSiteNarrations(html);
+  assert.equal(narr.length, 2);
+  for (const n of narr) {
+    assert.equal(n.attrs.source, "tts");
+    assert.match(n.attrs.src, /^voice-deck-[0-9a-f]{8}\.ppt\.assets\/tts-[0-9a-f]{16}\.mp3$/);
+    assert.ok(existsSync(path.join(outDir, n.attrs.src)), "TTS audio asset must be copied into the site");
+    assert.ok(n.text.length > 0, "materialized TTS slide keeps its narration text");
   }
+  assert.equal(html.includes("aiti-ppt-narration"), false, "no embedded narration JSON block");
+  assert.match(html, /querySelector\('ppt-narration'\)/, "player reads per-slide <ppt-narration> elements");
   assert.match(html, /id="ppt-speed"/);
   assert.match(html, /<option value="0\.5">0\.5×<\/option>/);
   assert.match(html, /<option value="1" selected>1×<\/option>/);
@@ -112,7 +121,7 @@ test("POST /publish (voice on): synthesizes narration audio, reuses it, and keep
   assert.match(pageRes.headers.get("content-type") || "", /text\/html/);
   const pageHtml = await pageRes.text();
   assert.match(pageHtml, /id="ppt-speed"/);
-  const audioRes = await siteReq([d.siteToken, ...narr.slides[0].audio.split("/")]);
+  const audioRes = await siteReq([d.siteToken, ...narr[0].attrs.src.split("/")]);
   assert.equal(audioRes.status, 200);
   assert.equal(audioRes.headers.get("content-type"), "audio/mpeg");
   assert.equal(Buffer.from(await audioRes.arrayBuffer()).toString("utf8"), "FAKE-MP3-k1");
@@ -123,8 +132,8 @@ test("POST /publish (voice on): synthesizes narration audio, reuses it, and keep
   assert.equal(travRes.status, 403);
   const unknownRes = await siteReq(["ffffffffffffffffffff", "index.html"]);
   assert.equal(unknownRes.status, 404);
-  // The source deck is never rewritten with generated audio.
-  assert.ok(!readFileSync(deckPath, "utf8").includes("aiti-ppt-narration"));
+  // The source deck is never rewritten with generated audio or materialized TTS elements.
+  assert.equal(readFileSync(deckPath, "utf8"), deckBefore);
   // Temporary deck copies are cleaned up.
   assert.deepEqual(readdirSync(WORK).filter((n) => n.endsWith(".site.ppt.html")), []);
 
@@ -154,9 +163,8 @@ test("POST /publish (voice off): builds a silent site without audio assets", asy
 
   const outDir = path.join(WORK, "publish-silent-deck");
   const html = readFileSync(path.join(outDir, "index.html"), "utf8");
-  const narr = readSiteNarration(html);
-  assert.equal(narr.siteVoice, false);
-  for (const s of narr.slides) assert.equal(s.audio, undefined);
+  assert.equal(readSiteNarrations(html).length, 0, "silent site strips narration elements");
+  assert.equal(html.includes("aiti-ppt-narration"), false);
   assert.deepEqual(readdirSync(outDir).sort(), ["index.html", "manifest.json"]);
   const manifest = JSON.parse(readFileSync(path.join(outDir, "manifest.json"), "utf8"));
   assert.equal(manifest.voiceIncluded, false);
@@ -174,9 +182,47 @@ test("POST /publish (voice on, TTS unavailable): still publishes and reports a w
   assert.ok(Array.isArray(d.warnings) && d.warnings.some((w) => /TTS/.test(w)));
   const outDir = path.join(WORK, "publish-fallback-deck");
   const html = readFileSync(path.join(outDir, "index.html"), "utf8");
-  const narr = readSiteNarration(html);
-  for (const s of narr.slides) assert.equal(s.audio, undefined);
+  const narr = readSiteNarrations(html);
+  assert.equal(narr.length, 2);
+  for (const n of narr) {
+    assert.equal(n.attrs.source, "tts");
+    assert.equal(n.attrs.src, undefined, "no TTS file when TTS service is unavailable");
+    assert.ok(n.text.length > 0, "text remains so the player falls back to browser speech");
+  }
+  assert.equal(html.includes("aiti-ppt-narration"), false);
   assert.match(html, /id="ppt-voice"/);
+});
+
+test("POST /publish prefers user recordings over TTS and copies the recorded asset", async () => {
+  const deckPath = path.join(WORK, "recorded-deck.ppt.html");
+  const assetsName = (await import("../../skills/ppt-deck/scripts/ppt-elements.mjs")).deckAssetsDirname(deckPath);
+  const assetsDir = path.join(WORK, assetsName);
+  mkdirSync(assetsDir, { recursive: true });
+  writeFileSync(path.join(assetsDir, "meta.json"), JSON.stringify({ version: 1, source: path.basename(deckPath) }));
+  const clip = Buffer.from("RECORDED-CLIP");
+  writeFileSync(path.join(assetsDir, "narration-0123456789abcdef.webm"), clip);
+  writeFileSync(deckPath, `<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8" /><title>Recorded</title><style>.slide{width:1920px;height:1080px}</style></head><body>
+<section class="slide"><h1>Recorded slide</h1><ppt-narration source="record" src="${assetsName}/narration-0123456789abcdef.webm" audio-duration="1500" mime="audio/webm">my own voice</ppt-narration></section>
+<section class="slide"><h1>Second slide</h1><ppt-narration source="tts">tts script</ppt-narration></section>
+</body></html>`);
+  const { calls, service } = fakeTts();
+  const r = await ext.server.api(post({ deckPath, target: "local", voice: true, tts: { engine: "edge", voice: "zh-CN-XiaoxiaoNeural" } }), apiCtx(service));
+  const d = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(d));
+  assert.equal(d.voice.reused, 1, "recorded slide reuses the user clip");
+  assert.equal(d.voice.generated, 1, "only the TTS slide is synthesized");
+  assert.equal(calls.length, 1);
+  const outDir = path.join(WORK, "publish-recorded-deck");
+  const html = readFileSync(path.join(outDir, "index.html"), "utf8");
+  const narr = readSiteNarrations(html);
+  assert.equal(narr.length, 2);
+  assert.equal(narr[0].attrs.source, "record");
+  assert.equal(narr[0].attrs.src, `${assetsName}/narration-0123456789abcdef.webm`);
+  assert.equal(narr[0].text, "my own voice");
+  assert.deepEqual(readFileSync(path.join(outDir, narr[0].attrs.src)), clip);
+  assert.equal(narr[1].attrs.source, "tts");
+  assert.match(narr[1].attrs.src, new RegExp(`^${assetsName.replace(/[.]/g, "\\.")}/tts-[0-9a-f]{16}\\.mp3$`));
 });
 
 test("POST /publish honors a custom outDir and rejects invalid outDirs across export APIs", async () => {
@@ -247,6 +293,28 @@ test("POST /publish selects a player library entry and accent color", async () =
   assert.match(classicHtml, /data-player="classic"/);
   assert.match(classicHtml, /id="ppt-speed"/);
   assert.match(classicHtml, /id="ppt-voice"/);
+});
+
+test("POST /tts with deckPath caches a content-addressed clip in the deck asset dir", async () => {
+  const deckPath = path.join(WORK, "tts-cache.ppt.html");
+  writeFileSync(deckPath, deckHtml("TTS Cache", "Cache me."));
+  const { calls, service } = fakeTts();
+  const makeReq = () => new Request("http://127.0.0.1/api/extensions/aiti-ppt/tts", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text: "缓存测试", engine: "edge", voice: "zh-CN-XiaoxiaoNeural", deckPath }),
+  });
+  const ctx = { ...apiCtx(service), path: ["tts"] };
+  const r1 = await ext.server.api(makeReq(), ctx);
+  assert.equal(r1.status, 200);
+  const rel = r1.headers.get("x-tts-rel") || "";
+  assert.match(rel, /^tts-cache-[0-9a-f]{8}\.ppt\.assets\/tts-[0-9a-f]{16}\.mp3$/);
+  assert.ok(existsSync(path.join(WORK, rel)), "cached TTS clip written into the deck asset dir");
+  assert.equal(Buffer.from(await r1.arrayBuffer()).toString("utf8"), "FAKE-MP3-k1");
+  const r2 = await ext.server.api(makeReq(), ctx);
+  assert.equal(r2.status, 200);
+  assert.equal(r2.headers.get("x-tts-rel"), rel);
+  assert.equal(r2.headers.get("x-tts-reused"), "1");
+  assert.equal(calls.length, 1, "second call reuses the cached clip");
 });
 
 test("POST /tts still serves synthesized audio (shared helper)", async () => {

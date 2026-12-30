@@ -1,3 +1,15 @@
+/** Rewrite relative CSS url(...) references inside a preview HTML string to the deck file endpoint. */
+function resolvePreviewAssetUrls(html: string, deckPath?: string): string {
+  if (!deckPath) return html;
+  const base = apiUrl(API + "/deck/file");
+  return String(html || "").replace(/url\((?:&quot;|&apos;|["'])?([^)"'&\s][^)"'&]*?)(?:&quot;|&apos;|["'])?\)/gi, (all, raw: string) => {
+    const u = String(raw || "").trim();
+    if (!u || /^(data:|https?:|blob:|#|var\(|\/)/i.test(u)) return all;
+    const abs = base + "?deckPath=" + encodeURIComponent(deckPath) + "&rel=" + encodeURIComponent(u);
+    return `url("${abs}")`;
+  });
+}
+
 /**
  * aiti-ppt · panel UI (JSX, built to dist/aiti-ppt.mjs by vite lib mode).
  *
@@ -9,8 +21,10 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl, ensureMaterialized, extSvc, getLocale, openFile, openFolder, sendChatMessage } from "./host-shim";
+import { uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
 import { WebEditorModal } from "./web-editor";
 import type { WebEditUi, WebEditConflict, WebHistUi } from "./web-editor";
+import { PageSetupPanel } from "./page-setup";
 import { slideSpans, slideHiddenFlags, extractSlideForEdit, replaceSlideHtml, insertSlideHtml, duplicateSlideHtml, deleteSlideHtml, setSlideHidden, blankSlideHtml, conflictPromptLang, buildConflictMergePrompt } from "./web-edit-utils";
 
 const API = "/api/extensions/aiti-ppt";
@@ -253,6 +267,16 @@ html.dark .ppt-pubbox { color-scheme: dark; }
 .ppt-dock-body { padding: 8px 12px 10px; display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; overflow: auto; min-height: 0; }
 .ppt-dock-body .ppt-aiinput { flex: 1; }
 .ppt-dock .ppt-narr-head, .ppt-dock .ppt-narr-actions { width: 100%; }
+.ppt-es { align-items: center; gap: 8px; }
+.ppt-es-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; width: 100%; }
+.ppt-es-lbl { font-size: 12px; min-width: 32px; color: var(--text, #1a1a1a); }
+.ppt-es-in { width: 190px; flex: 0 1 210px; }
+.ppt-es-num { width: 88px; padding: 4px 6px; border: 1px solid var(--border, #e0e0e0); border-radius: 6px; background: var(--bg, #fff); color: var(--text, #1a1a1a); font-size: 12px; }
+.ppt-es-scopebar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; width: 100%; }
+.ppt-lib-item { position: relative; }
+.ppt-rename { position: absolute; right: 6px; top: 6px; border: none; background: transparent; color: var(--text-dim, #888); cursor: pointer; font-size: 12px; padding: 2px 4px; border-radius: 5px; display: none; }
+.ppt-lib-item:hover .ppt-rename { display: inline-flex; }
+.ppt-rename:hover { background: var(--bg-hover, #eee); color: var(--text, #1a1a1a); }
 .ppt-newmask { position: fixed; inset: 0; z-index: 2147483500; background: rgba(15,23,42,.45); display: flex; align-items: center; justify-content: center; padding: 12px; box-sizing: border-box; }
 .ppt-newbox { width: min(1100px, calc(100vw - 24px)); height: min(840px, calc(100vh - 24px)); background: var(--bg, #fff); color: var(--text, #1a1a1a); border-radius: 14px; box-shadow: 0 24px 80px rgba(0,0,0,.35); display: flex; flex-direction: column; overflow: hidden; font-size: 13px; }
 .ppt-newhead { padding: 13px 18px; border-bottom: 1px solid var(--border, #e0e0e0); display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
@@ -543,7 +567,7 @@ const DECK_AI_HINT = `<!-- aiti-ppt-deck-ai:1
   AI authoring note: this is a .ppt.html slide deck (aiti-ppt v1). Each slide is one .slide
   block, fixed 1920x1080 px (or the imported native size), position:relative; overflow:hidden.
   Use fixed-px layout, real text elements and data-pptx-notes="..." for speaker notes.
-  Images: https (CORS) or data: URI. Narration: aiti-ppt-narration JSON block.
+  Images: https (CORS) or data: URI. Narration: per-slide <ppt-narration> elements.
   Keep this note and the byte-0 deck marker; leave the data-aiti-player block untouched.
   Full spec: https://aiti.pw/guide/ppt-html-spec.html
 -->`;
@@ -564,7 +588,7 @@ ${DECK_AI_HINT}
   <section class="slide"><h2>一条流水线</h2><ul><li>写 1920x1080 的 .slide</li><li>校验溢出与越界</li><li>导出可编辑 PPTX</li></ul></section>
 </body></html>`;
 
-type Status = { skill: { dir: string; source: string } | null; versions: Record<string, string> | null };
+type Status = { skill: { dir: string; source: string } | null; versions: Record<string, string> | null; elements?: boolean; recording?: boolean };
 type TemplateMeta = { id: string; name: string; nameEn?: string; description?: string; descriptionEn?: string; tags?: string[]; tagsEn?: string[]; scheme?: string; palette?: Record<string, string>; slideCount?: number; layouts?: string[]; source?: { repo?: string; license?: string } };
 
 const BLANK_DECK_HTML = `<!DOCTYPE html>
@@ -647,7 +671,7 @@ const NEW_DLG = {
   },
 };
 
-type ExportOptions = { dir: string; voice: boolean; player: string; playerAccent: string };
+type ExportOptions = { dir: string; voice: boolean; inlineAssets: boolean; player: string; playerAccent: string };
 type PlayerEntry = {
   id: string; name?: string; nameZh?: string; desc?: string; descEn?: string; description?: string;
   engine?: string; theme?: string; accent?: string; config?: Record<string, any>;
@@ -680,11 +704,12 @@ function readExportOptions(): ExportOptions {
     return {
       dir: typeof raw?.dir === "string" ? raw.dir.trim() : "",
       voice: raw?.voice !== false,
+      inlineAssets: raw?.inlineAssets === true,
       player,
       playerAccent: typeof raw?.playerAccent === "string" && /^#[0-9a-fA-F]{3,8}$/.test(raw.playerAccent) ? raw.playerAccent : "",
     };
   } catch { /* storage unavailable */ }
-  return { dir: "", voice: true, player: "classic", playerAccent: "" };
+  return { dir: "", voice: true, inlineAssets: false, player: "classic", playerAccent: "" };
 }
 function dirnameOfPath(p: string): string {
   const s = String(p || "");
@@ -707,7 +732,17 @@ function readNewLang(): "zh" | "en" {
 type ExportResult = { id: string; name: string; size: number; summary: { slides?: number; textRuns?: number; pictures?: number; tables?: number; mediaBytes?: number; durationMs?: number; mode?: string } | null };
 type PubVoiceSummary = { generated?: number; reused?: number; failed?: number[] };
 type PubResult = { dir: string; siteToken?: string; target: string; deployed: boolean; voice?: PubVoiceSummary | null; warnings?: string[] };
-type DeckManifestLite = { path: string; bytes: number; mtimeMs: number; slideCount: number; notes?: string[]; textBriefs?: string[]; hidden?: boolean[]; narration?: any };
+type SlideNarrationElement = {
+  source: "tts" | "record" | "upload";
+  src?: string;
+  duration?: number;
+  audioDuration?: number;
+  mime?: string;
+  recorded?: string;
+  subtitle?: string;
+  text: string;
+};
+type DeckManifestLite = { path: string; bytes: number; mtimeMs: number; slideCount: number; notes?: string[]; textBriefs?: string[]; hidden?: boolean[]; narrations?: Array<SlideNarrationElement | null> };
 type LazyPage = { html: string; notes?: string; assets?: Array<{ hash: string }> };
 type LazyDeckState = { path: string; manifest: DeckManifestLite; prefix: string; suffix: string; shellReady?: boolean; pages: Map<number, LazyPage> };
 
@@ -726,21 +761,82 @@ function countSlides(html: string): number {
   }
 }
 
-// ---------- narration (embedded in the deck HTML) ----------
-const NARRATION_ID = "aiti-ppt-narration";
+// ---------- narration (per-slide <ppt-narration> elements) ----------
 
-function readNarrationBlock(html: string): any | null {
-  const m = html.match(new RegExp(`<script[^>]*id=["']${NARRATION_ID}["'][^>]*>([\\s\\S]*?)</script>`, "i"));
-  if (!m) return null;
-  try { return JSON.parse(m[1]); } catch { return null; }
+/** Parse per-slide <ppt-narration> elements from full deck HTML (null when a slide has none). */
+function parseNarrationsFromHtml(html: string): Array<SlideNarrationElement | null> {
+  const doc = new DOMParser().parseFromString(String(html || ""), "text/html");
+  return [...doc.querySelectorAll(".slide")].map((slide) => {
+    const el = slide.querySelector("ppt-narration");
+    if (!el) return null;
+    const rawSource = String(el.getAttribute("source") || "tts").toLowerCase();
+    const source: SlideNarrationElement["source"] = rawSource === "record" || rawSource === "upload" ? rawSource : "tts";
+    const duration = Number(el.getAttribute("duration")) || 0;
+    const audioDuration = Number(el.getAttribute("audio-duration")) || 0;
+    return {
+      source,
+      ...(el.getAttribute("src") ? { src: String(el.getAttribute("src")) } : {}),
+      ...(duration > 0 ? { duration } : {}),
+      ...(audioDuration > 0 ? { audioDuration } : {}),
+      ...(el.getAttribute("mime") ? { mime: String(el.getAttribute("mime")) } : {}),
+      ...(el.getAttribute("recorded") ? { recorded: String(el.getAttribute("recorded")) } : {}),
+      ...(el.getAttribute("subtitle") ? { subtitle: String(el.getAttribute("subtitle")) } : {}),
+      text: String(el.textContent || "").trim(),
+    };
+  });
 }
 
-function writeNarrationBlock(html: string, narration: any): string {
-  const block = `<script type="application/json" id="${NARRATION_ID}">\n${JSON.stringify(narration, null, 2)}\n</script>`;
-  const re = new RegExp(`<script[^>]*id=["']${NARRATION_ID}["'][^>]*>[\\s\\S]*?</script>`, "i");
-  if (re.test(html)) return html.replace(re, block);
-  if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, `${block}\n</body>`);
-  return html + "\n" + block;
+/** Build the narration edit model from per-slide elements (falls back to text briefs / auto drafts). */
+function narrationModelFromElements(narrations: Array<any | null>, slideCount: number, fallbackTexts?: string[]): any {
+  return {
+    version: 1,
+    slides: Array.from({ length: slideCount }, (_v, i) => {
+      const n = narrations[i];
+      const fallback = fallbackTexts?.[i] ?? "";
+      return {
+        text: String(n ? n.text : fallback),
+        durationMs: Number(n?.duration) || 0,
+        ...(n?.subtitle ? { subtitle: String(n.subtitle) } : {}),
+      };
+    }),
+  };
+}
+
+function narrationModelFromHtml(html: string): any {
+  const narrations = parseNarrationsFromHtml(html);
+  const hasAny = narrations.some(Boolean);
+  if (!hasAny) return autoNarration(html);
+  return narrationModelFromElements(narrations, narrations.length);
+}
+
+/** Apply narration text/duration/subtitle edits back into a full HTML string (full-edit mode). */
+function writeNarrationModelToHtml(html: string, model: any): string {
+  const doc = new DOMParser().parseFromString(String(html || ""), "text/html");
+  const slides = [...doc.querySelectorAll(".slide")];
+  slides.forEach((slide, i) => {
+    const s = model?.slides?.[i] || {};
+    const text = String(s.text || "").trim();
+    const durationMs = Number(s.durationMs) > 0 ? Math.round(Number(s.durationMs)) : 0;
+    const subtitle = s.subtitle ? String(s.subtitle) : "";
+    const existing = slide.querySelector("ppt-narration");
+    if (!existing && !text && !durationMs && !subtitle) return;
+    const el = doc.createElement("ppt-narration");
+    if (existing) {
+      for (const attr of [...existing.attributes]) {
+        if (attr.name === "duration" || attr.name === "subtitle") continue;
+        el.setAttribute(attr.name, attr.value);
+      }
+    } else {
+      el.setAttribute("source", "tts");
+    }
+    if (durationMs > 0) el.setAttribute("duration", String(durationMs));
+    if (subtitle) el.setAttribute("subtitle", subtitle);
+    el.textContent = text;
+    if (existing) existing.replaceWith(el);
+    else slide.appendChild(el);
+  });
+  const doctype = /^<!DOCTYPE\s+html[^>]*>/i.test(String(html || "").trimStart()) ? "<!DOCTYPE html>\n" : "";
+  return doctype + doc.documentElement.outerHTML;
 }
 
 /** Plain narration draft from a slide's visible text; tables become per-row clauses instead of cell-by-cell reading. */
@@ -836,18 +932,71 @@ function narrationBriefsForAi(html: string, indices: number[], narration: any): 
   return out;
 }
 
+function stripPausesClient(text: unknown): string {
+  return String(text || "").replace(/\[\[\s*pause(?:\s*[:=]?\s*\d+(?:\.\d+)?\s*(?:ms|s)?)?\s*\]\]/gi, "").trim();
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || "").split(",")[1] || "");
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+function probeBlobDurationMs(blob: Blob): Promise<number> {
+  return new Promise((resolve) => {
+    let done = false;
+    let timer: any = null;
+    const url = URL.createObjectURL(blob);
+    const finish = (v: number) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      resolve(v);
+    };
+    const a = new Audio();
+    timer = setTimeout(() => finish(0), 2500);
+    a.onloadedmetadata = () => finish(Number.isFinite(a.duration) && a.duration > 0 ? Math.round(a.duration * 1000) : 0);
+    a.onerror = () => finish(0);
+    a.src = url;
+  });
+}
+
+function downloadBlobFile(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function audioExtFromMime(mime: string, name?: string): string {
+  const raw = String(mime || "").split(";")[0].trim().toLowerCase();
+  const fromName = String(name || "").toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
+  if (fromName && ["mp3", "wav", "ogg", "m4a", "aac", "webm", "mp4"].includes(fromName)) return fromName === "mp4" ? "m4a" : fromName;
+  if (raw === "audio/webm") return "webm";
+  if (raw === "audio/mp4" || raw === "audio/x-m4a" || raw === "audio/m4a") return "m4a";
+  if (raw === "audio/wav" || raw === "audio/x-wav") return "wav";
+  if (raw === "audio/ogg") return "ogg";
+  if (raw === "audio/aac") return "aac";
+  return "mp3";
+}
+
 function normalizeNarration(n: any, count: number): any {
   const slides = Array.isArray(n?.slides) ? n.slides : [];
   return {
     version: 1,
-    voice: typeof n?.voice === "string" ? n.voice : "",
-    rate: Number(n?.rate) > 0 ? Number(n.rate) : 1,
     slides: Array.from({ length: count }, (_v, i) => {
       const s = slides[i] || {};
       return {
         text: typeof s.text === "string" ? s.text : "",
         durationMs: Number(s.durationMs) > 0 ? Math.round(Number(s.durationMs)) : 0,
-        ...(s.audio ? { audio: String(s.audio) } : {}),
         ...(s.subtitle ? { subtitle: String(s.subtitle) } : {}),
       };
     }),
@@ -883,6 +1032,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const [mode, setMode] = useState<"editable" | "image">("editable");
   const [slideIndex, setSlideIndex] = useState(0);
   const [status, setStatus] = useState<Status | null>(null);
+  const elementsSupportedRef = useRef(false);
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<ExportResult | null>(null);
@@ -893,12 +1043,16 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const [deckPath, setDeckPath] = useState(String(filePath || ""));
   const [dirty, setDirty] = useState(false);
   const [stale, setStale] = useState(false);
-  const [dockTab, setDockTab] = useState<"" | "narration" | "ai">("");
+  const [dockTab, setDockTab] = useState<"" | "narration" | "page" | "ai">("");
   const [narration, setNarration] = useState<any | null>(null);
+  const [narrations, setNarrations] = useState<Array<SlideNarrationElement | null>>([]);
   const [narrMsg, setNarrMsg] = useState("");
   const [narrAiBusy, setNarrAiBusy] = useState(false);
   const [asrAsk, setAsrAsk] = useState<{ index: number; rel: string } | null>(null);
   const [asrBusy, setAsrBusy] = useState(false);
+  const [recState, setRecState] = useState<"idle" | "recording">("idle");
+  const [recElapsedMs, setRecElapsedMs] = useState(0);
+  const [recBusy, setRecBusy] = useState(false);
   const [autoPlay, setAutoPlay] = useState(false);
   const [videoBusy, setVideoBusy] = useState(false);
   const [videoMsg, setVideoMsg] = useState("");
@@ -954,6 +1108,14 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const [mobileTab, setMobileTab] = useState<MobileTab>(embedded || filePath ? "preview" : "lib");
   const autoTokenRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recStreamRef = useRef<MediaStream | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recTimerRef = useRef<any>(null);
+  const recStartRef = useRef(0);
+  const recIndexRef = useRef(0);
+  const narrPreviewRef = useRef<HTMLAudioElement | null>(null);
+  const narrationsRef = useRef<Array<SlideNarrationElement | null>>([]);
   const playResolveRef = useRef<(() => void) | null>(null);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const autoPlayingRef = useRef(false);
@@ -1009,6 +1171,13 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const deckPathRef = useRef(deckPath);
   htmlRef.current = html;
   deckPathRef.current = deckPath;
+  narrationsRef.current = narrations;
+  useEffect(() => () => {
+    if (recTimerRef.current) clearInterval(recTimerRef.current);
+    try { if (recorderRef.current && recorderRef.current.state !== "inactive") recorderRef.current.stop(); } catch { /* ignore */ }
+    try { recStreamRef.current?.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+    try { narrPreviewRef.current?.pause(); } catch { /* ignore */ }
+  }, []);
   const hiddenFlagsRef = useRef<boolean[]>([]);
   const [webEdit, setWebEdit] = useState<WebEditUi | null>(null);
   const webEditRef = useRef<WebEditUi | null>(null);
@@ -1306,7 +1475,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const lazyShellDoc = (extraCss: string): string | null => {
     const lz = lazyRef.current;
     if (!lz || !lz.shellReady) return null;
-    return `${lz.prefix}<div id="__ppt_lazy_slot__"></div>${lz.suffix}${extraCss}`;
+    return resolvePreviewAssetUrls(`${lz.prefix}<div id="__ppt_lazy_slot__"></div>${lz.suffix}${extraCss}`, lz.path);
   };
 
   /** Put the current slide's HTML (or a loading hint) into the iframe's slot. */
@@ -1317,7 +1486,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     if (!slot) return false;
     const page = lz.pages.get(index);
     slot.innerHTML = page
-      ? page.html
+      ? resolvePreviewAssetUrls(page.html, lz.path)
       : `<div style="padding:24px;font:14px sans-serif;color:#8a94a8">加载第 ${index + 1} 页…</div>`;
     return true;
   };
@@ -1396,7 +1565,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         lazyFetchingRef.current.clear();
         setLazy({ ...cur, manifest: md });
         setLazyVer((v) => v + 1);
-        setNarration(normalizeNarration(md.narration || lazyAutoNarration(md), md.slideCount));
+        applyManifestNarrations(md);
         await ensureSlides(src.index, 3);
       }
       setSlideSrc({ index: src.index, html: src.html, dirty: false, msg: "已保存" });
@@ -1473,7 +1642,36 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   }, [lazy, current]);
 
   function lazyAutoNarration(m: DeckManifestLite): any {
-    return { version: 1, voice: "", rate: 1, slides: (m.textBriefs || []).map((t) => ({ text: String(t || ""), durationMs: 0 })) };
+    return { version: 1, slides: (m.textBriefs || []).map((t) => ({ text: String(t || ""), durationMs: 0 })) };
+  }
+
+  function applyManifestNarrations(m: DeckManifestLite): void {
+    const list = Array.isArray(m.narrations) ? m.narrations : [];
+    narrationsRef.current = list;
+    setNarrations(list);
+    setNarration(narrationModelFromElements(list, m.slideCount, m.textBriefs || []));
+  }
+
+  function updateNarrationsState(list: any[]): void {
+    const arr = Array.isArray(list) ? list : [];
+    narrationsRef.current = arr;
+    setNarrations(arr);
+    const lz = lazyRef.current;
+    if (lz) lz.manifest.narrations = arr;
+  }
+
+  function currentNarrations(): Array<SlideNarrationElement | null> {
+    const lz = lazyRef.current;
+    if (lz) return Array.isArray(lz.manifest.narrations) ? lz.manifest.narrations : [];
+    const fromRef = narrationsRef.current;
+    if (fromRef && fromRef.length) return fromRef;
+    return parseNarrationsFromHtml(htmlRef.current);
+  }
+
+  function resolveNarrationModel(): any {
+    const lz = lazyRef.current;
+    if (lz) return narrationModelFromElements(Array.isArray(lz.manifest.narrations) ? lz.manifest.narrations : [], lz.manifest.slideCount, lz.manifest.textBriefs || []);
+    return parseNarrationsFromHtml(html).some(Boolean) ? narrationModelFromHtml(html) : autoNarration(html);
   }
 
   async function readFullHtmlFromServer(path: string): Promise<string> {
@@ -1506,7 +1704,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   }
 
   useEffect(() => {
-    fetch(apiUrl(API + "/status")).then((r) => r.json()).then(setStatus).catch(() => setStatus(null));
+    fetch(apiUrl(API + "/status")).then((r) => r.json()).then((s) => { setStatus(s); elementsSupportedRef.current = !!s?.elements; }).catch(() => setStatus(null));
   }, []);
 
   // Browser Web Speech voices (browser engine option in the voice settings).
@@ -1882,6 +2080,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       lazyFetchingRef.current.clear();
       setLazy(null);
       setNarration(null);
+      narrationsRef.current = parseNarrationsFromHtml(d.html);
+      setNarrations(narrationsRef.current);
       setHtml(d.html);
       setSlideIndex(0);
       setMobileTab("preview");
@@ -1992,6 +2192,12 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
             // meta-only frame: refresh manifest + current page window (no full HTML push)
             void (async () => {
               try {
+                if (elementsSupportedRef.current) {
+                  // Edit-time automation: sync ppt-* elements after external deck changes (no-op when already in sync).
+                  try {
+                    await fetch(apiUrl(API + "/deck/elements"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: lz.path, op: "sync" }) });
+                  } catch { /* ignore */ }
+                }
                 const mr = await fetch(apiUrl(API + "/deck/manifest"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: lz.path }) });
                 const md = await mr.json().catch(() => null);
                 const cur = lazyRef.current;
@@ -2002,7 +2208,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
                 cur.pages.clear();
                 lazyFetchingRef.current.clear();
                 setLazy({ ...cur, manifest: md });
-                setNarration(normalizeNarration(md.narration || lazyAutoNarration(md), md.slideCount));
+                applyManifestNarrations(md);
                 setLazyVer((v) => v + 1);
                 void ensureSlides(slideIndexRef.current, 3);
                 setStale(false);
@@ -2032,6 +2238,56 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
   useEffect(() => () => { esRef.current?.close(); esRef.current = null; }, []);
 
+  /** Refresh the current deck after element edits, keeping the current page. */
+  async function reloadDeckKeepIndex(targetIndex?: number) {
+    const p = deckPath || lazyRef.current?.path || "";
+    if (!p) return;
+    const wanted = Number.isInteger(targetIndex) ? Number(targetIndex) : current;
+    if (lazyRef.current && lazyRef.current.path === p) {
+      try {
+        const mr = await fetch(apiUrl(API + "/deck/manifest"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: p }) });
+        const md = await mr.json().catch(() => null);
+        if (md && md.ok && Number(md.slideCount) > 0) {
+          const lz: LazyDeckState = { path: p, manifest: md, prefix: "", suffix: "", shellReady: false, pages: new Map() };
+          lazyFetchingRef.current.clear();
+          lazyRef.current = lz;
+          setLazy(lz);
+          setLazyVer((v) => v + 1);
+          const idx = Math.max(0, Math.min(wanted, Number(md.slideCount) - 1));
+          setSlideIndex(idx);
+          slideIndexRef.current = idx;
+          setSlideSrc(null);
+          applyManifestNarrations(md);
+          await ensureSlides(idx, 3);
+          if (idx > 0) void ensureSlides(idx - 1, 1);
+          return;
+        }
+      } catch { /* fall through to full read */ }
+    }
+    try {
+      const full = await readFullHtmlFromServer(p);
+      setHtml(full);
+      setDirty(false);
+      setSlideIndex(Math.max(0, Math.min(wanted, slideCountRef.current - 1)));
+    } catch { /* ignore */ }
+  }
+
+  /** Rename a deck file (moves its hash asset dir and rewrites internal references). */
+  async function renameDeckFromLib(d: any) {
+    const oldName = String(d?.name || "");
+    const next = await uiPrompt({ message: "新的文件名（可省略 .ppt.html）", value: oldName.replace(/\.ppt\.html$/i, "") });
+    if (!next || !next.trim()) return;
+    try {
+      const r = await fetch(apiUrl(API + "/deck/rename"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: String(d.path || ""), name: next.trim() }) });
+      const data = await r.json().catch(() => null);
+      if (!data || !data.ok) throw new Error((data && data.error) || `HTTP ${r.status}`);
+      await refreshLibrary();
+      if (deckPath && deckPath === String(d.path || "")) await loadDeck(String(data.path));
+    } catch (e) {
+      setLibMsg("重命名失败：" + ((e as Error).message || e));
+    }
+  }
+
   async function loadDeck(p: string) {
     setError("");
     try {
@@ -2050,7 +2306,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         slideIndexRef.current = 0;
         setDirty(false);
         setStale(false);
-        setNarration(normalizeNarration(md.narration || lazyAutoNarration(md), md.slideCount));
+        applyManifestNarrations(md);
         setMobileTab("preview");
         await ensureSlides(0, 3);
         if (lazyRef.current && lazyRef.current.pages.size === 0) {
@@ -2071,6 +2327,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
       setNarration(null);
+      narrationsRef.current = parseNarrationsFromHtml(d.html);
+      setNarrations(narrationsRef.current);
       setHtml(d.html);
       setDeckPath(d.path);
       setSlideIndex(0);
@@ -2340,9 +2598,18 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
 
   // ---------- narration editor ----------
   function openNarration() {
-    setNarration((n: any) => n || (lazyRef.current
-      ? normalizeNarration(lazyRef.current.manifest.narration || lazyAutoNarration(lazyRef.current.manifest), slideCount)
-      : normalizeNarration(readNarrationBlock(html) || autoNarration(html), slideCount)));
+    const lz = lazyRef.current;
+    if (lz) {
+      const list = Array.isArray(lz.manifest.narrations) ? lz.manifest.narrations : [];
+      narrationsRef.current = list;
+      setNarrations(list);
+      setNarration((n: any) => n || narrationModelFromElements(list, slideCount, lz.manifest.textBriefs || []));
+    } else {
+      const parsed = parseNarrationsFromHtml(html);
+      narrationsRef.current = parsed;
+      setNarrations(parsed);
+      setNarration((n: any) => n || narrationModelFromHtml(html));
+    }
     setDockTab("narration");
     setNarrMsg("");
   }
@@ -2351,25 +2618,79 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     setNarration((n: any) => (n ? { ...n, slides: n.slides.map((s: any, j: number) => (j === i ? { ...s, ...patch } : s)) } : n));
   }
 
+  function stopNarrPreview() {
+    try { narrPreviewRef.current?.pause(); } catch { /* ignore */ }
+    narrPreviewRef.current = null;
+  }
+
+  async function playNarrBlob(blob: Blob): Promise<void> {
+    stopNarrPreview();
+    const url = URL.createObjectURL(blob);
+    const a = new Audio(url);
+    narrPreviewRef.current = a;
+    const cleanup = () => {
+      URL.revokeObjectURL(url);
+      if (narrPreviewRef.current === a) narrPreviewRef.current = null;
+    };
+    a.onended = cleanup;
+    a.onerror = cleanup;
+    try { await a.play(); } catch { cleanup(); setNarrMsg("试听播放失败（浏览器可能拦截了自动播放）"); }
+  }
+
+  function ensureNarrationTarget(): Promise<string | null> {
+    const lz = lazyRef.current;
+    if (lz) return Promise.resolve(lz.path);
+    // Full-edit mode: persist pending HTML edits first so recording ops never act on a stale file.
+    return persistDeck();
+  }
+
+  async function fetchDeckAudioBlob(rel: string): Promise<Blob | null> {
+    const target = await ensureNarrationTarget();
+    if (!target || !rel) return null;
+    try {
+      const url = apiUrl(API + "/deck/file") + "?deckPath=" + encodeURIComponent(target) + "&rel=" + encodeURIComponent(rel);
+      const r = await fetch(url);
+      if (!r.ok) return null;
+      return await r.blob();
+    } catch { return null; }
+  }
+
+  async function refreshFullHtmlAfterWrite(target: string): Promise<void> {
+    if (lazyRef.current) return;
+    try {
+      const full = await readFullHtmlFromServer(target);
+      setHtml(full);
+      setDirty(false);
+      const parsed = parseNarrationsFromHtml(full);
+      narrationsRef.current = parsed;
+      setNarrations(parsed);
+    } catch { /* ignore refresh failure */ }
+  }
+
   async function saveNarration() {
     if (!narration) return;
     const norm = normalizeNarration(narration, slideCount);
-    if (lazyRef.current) {
+    const lz = lazyRef.current;
+    if (lz) {
       try {
         const r = await fetch(apiUrl(API + "/deck/narration"), {
           method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ path: lazyRef.current.path, narration: norm }),
+          body: JSON.stringify({ path: lz.path, narration: norm }),
         });
         const d = await r.json().catch(() => null);
         if (!d || !d.ok) throw new Error((d && d.error) || `保存失败 (HTTP ${r.status})`);
-        lazyRef.current.manifest.narration = d.narration || norm;
+        updateNarrationsState(d.narrations || lz.manifest.narrations || []);
         setNarrMsg("已写入文件（分页模式）");
       } catch (e) {
         setNarrMsg("保存失败：" + ((e as Error).message || e));
       }
       return;
     }
-    setHtml(writeNarrationBlock(html, norm));
+    const nextHtml = writeNarrationModelToHtml(html, norm);
+    setHtml(nextHtml);
+    const parsed = parseNarrationsFromHtml(nextHtml);
+    narrationsRef.current = parsed;
+    setNarrations(parsed);
     setDirty(true);
     setNarrMsg("已写入 HTML · 点底部「保存」写回文件");
   }
@@ -2377,12 +2698,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   async function aiOptimizeNarration(scope: "current" | "all") {
     if (narrAiBusy) return;
     const lz = lazyRef.current;
-    const base = narration || normalizeNarration(
-      lz
-        ? (lz.manifest.narration || lazyAutoNarration(lz.manifest))
-        : (readNarrationBlock(html) || autoNarration(html)),
-      slideCount,
-    );
+    const base = narration || (lz
+      ? narrationModelFromElements(lz.manifest.narrations || [], lz.manifest.slideCount, lz.manifest.textBriefs || [])
+      : narrationModelFromHtml(html));
     const indices = scope === "current" ? [current] : base.slides.map((_: unknown, i: number) => i);
     const slides = lz ? await lazyBriefsForAi(indices, base) : narrationBriefsForAi(html, indices, base);
     if (!slides.length) { setNarrMsg("没有可优化的页面"); return; }
@@ -2402,7 +2720,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       }
       if (!byIndex.size) throw new Error("AI 没有返回可用解说词");
       setNarration({ ...base, slides: base.slides.map((s: any, i: number) => byIndex.has(i) ? { ...s, text: byIndex.get(i) } : s) });
-      setNarrMsg(`AI 已优化 ${byIndex.size} 页（${d.model || d.provider || "AI"}）· 点「保存到 HTML」再「保存」写回文件`);
+      setNarrMsg(`AI 已优化 ${byIndex.size} 页（${d.model || d.provider || "AI"}）· 点「保存解说词」写回文件`);
     } catch (e) {
       setNarrMsg("AI 优化失败：" + ((e as Error).message || e));
     } finally {
@@ -2410,34 +2728,220 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     }
   }
 
-  async function uploadAudio(i: number, file: File) {
+  function pickRecorderMime(): string {
+    if (typeof MediaRecorder === "undefined") return "";
+    const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+    for (const m of candidates) {
+      try { if (MediaRecorder.isTypeSupported(m)) return m; } catch { /* ignore */ }
+    }
+    return "";
+  }
+
+  async function attachRecordingBlob(i: number, blob: Blob, source: "record" | "upload", durationMs: number, mime: string, name?: string): Promise<string | null> {
+    setRecBusy(true);
     setNarrMsg("");
     try {
-      const target = deckPath || (await persistDeck());
-      if (!target) throw new Error("需要工作区才能保存语音文件");
-      const dataUrl = await readFile(file, "data");
-      const r = await fetch(apiUrl(API + "/audio"), {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ deckPath: target, name: file.name, mime: file.type, base64: dataUrl.split(",")[1] || "" }),
+      const target = await ensureNarrationTarget();
+      if (!target) throw new Error("需要工作区才能保存音频文件");
+      const base64 = await blobToBase64(blob);
+      const r = await fetch(apiUrl(API + "/deck/recording"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          path: target, op: "attach", index: i, base64,
+          mime: mime || blob.type || "audio/webm",
+          ...(name ? { name } : {}),
+          durationMs: Math.round(durationMs) || 0,
+          source,
+        }),
       });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
-      patchNarr(i, { audio: d.rel });
-      setAsrAsk({ index: i, rel: d.rel });
+      updateNarrationsState(d.narrations || []);
+      await refreshFullHtmlAfterWrite(target);
+      return String(d.rel || "");
     } catch (e) {
-      setNarrMsg("语音上传失败：" + ((e as Error).message || e));
+      setNarrMsg((source === "record" ? "录音保存失败：" : "音频附加失败：") + ((e as Error).message || e));
+      return null;
+    } finally {
+      setRecBusy(false);
+    }
+  }
+
+  async function startRecording() {
+    if (recState === "recording") return;
+    if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setNarrMsg("当前浏览器/环境不支持录音（需要 HTTPS 或 localhost）；可用「附加音频」");
+      return;
+    }
+    if (!window.isSecureContext && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+      setNarrMsg("当前页面不是安全上下文（HTTPS/localhost），无法访问麦克风；可用「附加音频」");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = pickRecorderMime();
+      let rec: MediaRecorder;
+      try { rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); }
+      catch { rec = new MediaRecorder(stream); }
+      recChunksRef.current = [];
+      recIndexRef.current = current;
+      rec.ondataavailable = (ev: any) => { if (ev.data && ev.data.size) recChunksRef.current.push(ev.data); };
+      rec.onstop = () => {
+        const runtimeMime = rec.mimeType || mime || "audio/webm";
+        const blob = new Blob(recChunksRef.current, { type: runtimeMime });
+        recChunksRef.current = [];
+        try { stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+        recStreamRef.current = null;
+        recorderRef.current = null;
+        const elapsed = Date.now() - recStartRef.current;
+        if (recTimerRef.current) { clearInterval(recTimerRef.current); recTimerRef.current = null; }
+        setRecElapsedMs(elapsed);
+        setRecState("idle");
+        const idx = recIndexRef.current;
+        if (blob.size > 0) {
+          void attachRecordingBlob(idx, blob, "record", elapsed, runtimeMime).then((rel) => {
+            if (rel) setNarrMsg(`录音已保存（${(elapsed / 1000).toFixed(1)}s）`);
+          });
+        } else {
+          setNarrMsg("录音为空，未保存");
+        }
+      };
+      recorderRef.current = rec;
+      recStreamRef.current = stream;
+      rec.start();
+      recStartRef.current = Date.now();
+      setRecElapsedMs(0);
+      setRecState("recording");
+      setNarrMsg("录音中… 再点「停止」保存");
+      recTimerRef.current = setInterval(() => setRecElapsedMs(Date.now() - recStartRef.current), 200);
+    } catch (e) {
+      const name = (e as any)?.name || "";
+      setNarrMsg(name === "NotAllowedError"
+        ? "麦克风权限被拒绝；请在浏览器允许麦克风后重试，或使用「附加音频」"
+        : `无法开始录音：${(e as Error)?.message || e}`);
+    }
+  }
+
+  function stopRecording() {
+    const rec = recorderRef.current;
+    if (rec && rec.state !== "inactive") {
+      try { rec.stop(); } catch { /* ignore */ }
+    }
+  }
+
+  async function clearRecording() {
+    if (recBusy) return;
+    const rec = narrationsRef.current[current];
+    if (!rec) { setNarrMsg("当前页没有录音可清除"); return; }
+    setRecBusy(true);
+    setNarrMsg("");
+    try {
+      const target = await ensureNarrationTarget();
+      if (!target) throw new Error("需要文件才能修改录音来源");
+      const r = await fetch(apiUrl(API + "/deck/recording"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: target, op: "use-tts", index: current }),
+      });
+      const d = await r.json().catch(() => null);
+      if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+      updateNarrationsState(d.narrations || []);
+      await refreshFullHtmlAfterWrite(target);
+      setNarrMsg("已恢复为 TTS 自动生成（旧录音已移入回收站）");
+    } catch (e) {
+      setNarrMsg("清除失败：" + ((e as Error).message || e));
+    } finally {
+      setRecBusy(false);
+    }
+  }
+
+  async function previewTts(): Promise<Blob | null> {
+    const text = stripPausesClient(narration?.slides?.[current]?.text || "");
+    if (!text) { setNarrMsg("当前页没有解说词，无法生成 TTS"); return null; }
+    const target = await ensureNarrationTarget();
+    const vs = voiceSettingsRef.current;
+    const engine = vs.engine === "edge" || vs.engine === "local" ? vs.engine : "auto";
+    const payload: Record<string, unknown> = { text, engine, ...(target ? { deckPath: target } : {}) };
+    if (vs.rate) payload.rate = vs.rate;
+    if (engine !== "local" && vs.edgeVoice) payload.voice = vs.edgeVoice;
+    if (engine !== "edge") {
+      if (vs.localVoice) payload.localVoice = vs.localVoice;
+      if (vs.localProvider) payload.provider = vs.localProvider;
+    }
+    const r = await fetch(apiUrl(API + "/tts"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+    if (!r.ok) {
+      const d = await r.json().catch(() => null);
+      throw new Error((d && d.error) || `HTTP ${r.status}`);
+    }
+    const rel = r.headers.get("x-tts-rel") || "";
+    if (rel) setNarrMsg(`TTS 已生成并缓存：${rel}`);
+    return await r.blob();
+  }
+
+  async function previewNarration() {
+    const rec = narrationsRef.current[current];
+    try {
+      if (rec?.src) {
+        const blob = await fetchDeckAudioBlob(rec.src);
+        if (!blob) throw new Error("找不到音频文件");
+        await playNarrBlob(blob);
+        setNarrMsg(`试听：第 ${current + 1} 页（${rec.source === "record" ? "用户录制" : rec.source === "upload" ? "附加音频" : "TTS 音频"}）`);
+        return;
+      }
+      setNarrMsg("正在生成 TTS…");
+      const blob = await previewTts();
+      if (blob) await playNarrBlob(blob);
+    } catch (e) {
+      setNarrMsg("试听失败：" + ((e as Error).message || e));
+    }
+  }
+
+  function deckStemName(): string {
+    const p = lazyRef.current?.path || deckPath || "deck";
+    const base = String(p).split(/[\\/]/).pop() || "deck";
+    return base.replace(/\.ppt\.html$/i, "").replace(/\.[^.]+$/, "") || "deck";
+  }
+
+  async function exportNarrationAudio() {
+    const rec = narrationsRef.current[current];
+    try {
+      let blob: Blob | null = null;
+      let ext = "mp3";
+      if (rec?.src) {
+        blob = await fetchDeckAudioBlob(rec.src);
+        if (!blob) throw new Error("找不到音频文件");
+        const m = rec.src.toLowerCase().match(/\.([a-z0-9]+)(?:[?#].*)?$/);
+        ext = m ? m[1] : audioExtFromMime(rec.mime || blob.type || "");
+      } else {
+        blob = await previewTts();
+        if (!blob) throw new Error("当前页没有可导出的音频");
+        ext = audioExtFromMime(blob.type || "", rec?.src);
+      }
+      downloadBlobFile(blob, `${deckStemName()}-slide-${current + 1}.${ext}`);
+      setNarrMsg(`已导出第 ${current + 1} 页音频（${ext}）`);
+    } catch (e) {
+      setNarrMsg("导出失败：" + ((e as Error).message || e));
+    }
+  }
+
+  async function uploadAudio(i: number, file: File) {
+    if (recBusy) return;
+    setNarrMsg("");
+    const durationMs = await probeBlobDurationMs(file);
+    const rel = await attachRecordingBlob(i, file, "upload", durationMs, file.type, file.name);
+    if (rel) {
+      setAsrAsk({ index: i, rel });
+      setNarrMsg(`已附加音频：${rel}（${(durationMs / 1000).toFixed(1)}s）`);
     }
   }
 
   async function runAsr() {
-    if (!asrAsk || !deckPath) return;
+    const target = lazyRef.current?.path || deckPath;
+    if (!asrAsk || !target) return;
     setAsrBusy(true);
     try {
       const r = await fetch(apiUrl(API + "/asr"), {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ deckPath, rel: asrAsk.rel }),
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ deckPath: target, rel: asrAsk.rel }),
       });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
@@ -2455,9 +2959,11 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
 
   // ---------- auto presentation ----------
   async function fetchAudioUrl(rel: string): Promise<string | null> {
-    if (!deckPath) return null;
+    const target = lazyRef.current?.path || deckPath;
+    if (!target || !rel) return null;
     try {
-      const r = await fetch(apiUrl(API + "/audio/read"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deckPath, rel }) });
+      const url = apiUrl(API + "/deck/file") + "?deckPath=" + encodeURIComponent(target) + "&rel=" + encodeURIComponent(rel);
+      const r = await fetch(url);
       if (!r.ok) return null;
       return URL.createObjectURL(await r.blob());
     } catch {
@@ -2686,7 +3192,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         // (TTS request / audio / browser TTS) and restart this slide in the new mode.
         const idx = presentIndexRef.current;
         stopSpeech();
-        const n = narration || (lazyRef.current ? (lazyRef.current.manifest.narration || normalizeNarration(lazyAutoNarration(lazyRef.current.manifest), slideCount)) : (readNarrationBlock(html) || normalizeNarration(autoNarration(html), slideCount)));
+        const n = narration || resolveNarrationModel();
         setNarration(n);
         const token = ++autoTokenRef.current;
         setAutoPlay(true);
@@ -2923,23 +3429,25 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     }
     setSlideIndex(i);
     const n = (narr?.slides || [])[i] || {};
+    const rec = currentNarrations()[i] || null;
+    const recSrc = rec && rec.src ? String(rec.src) : "";
     const t0 = Date.now();
     const voiceOn = voiceSettingsRef.current.enabled;
-    if (n.audio) {
+    if (recSrc) {
       if (voiceOn) {
-        const url = await fetchAudioUrl(n.audio);
+        const url = await fetchAudioUrl(recSrc);
         if (token !== autoTokenRef.current) { if (url) URL.revokeObjectURL(url); return; }
-        if (url) { await playUrl(url, String(n.subtitle || n.text || ""), token); URL.revokeObjectURL(url); }
+        if (url) { await playUrl(url, String(n.subtitle || rec?.subtitle || n.text || ""), token); URL.revokeObjectURL(url); }
       }
     } else if (n.text) {
       if (voiceOn) await speakText(n.text, token);
     }
     if (token !== autoTokenRef.current) return;
     setPresentSubtitle("");
-    const captionText = String(n.subtitle || n.text || "");
+    const captionText = String(n.subtitle || rec?.subtitle || n.text || "");
     const cfgAutoMs = Number(presentPlayerRef.current?.config?.autoplayMs);
     const silentDur = cfgAutoMs > 0 ? Math.max(1000, Math.round(cfgAutoMs)) : Math.max(2500, Math.round(captionText.length * 180) + 1000);
-    const dur = Number(n.durationMs) || (voiceOn ? (n.text || n.audio ? 500 : (cfgAutoMs > 0 ? Math.round(cfgAutoMs) : 5000)) : silentDur);
+    const dur = Number(n.durationMs) || Number(rec?.duration) || (voiceOn ? (n.text || recSrc ? 500 : (cfgAutoMs > 0 ? Math.round(cfgAutoMs) : 5000)) : silentDur);
     const left = dur - (Date.now() - t0);
     if (left > 0) await new Promise((r) => setTimeout(r, left));
     if (token !== autoTokenRef.current) return;
@@ -2963,7 +3471,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     presentIndexRef.current = t;
     setSlideIndex(t);
     if (!wasAuto) { autoPlayingRef.current = false; setAutoPlay(false); return; }
-    const n = narration || (lazyRef.current ? (lazyRef.current.manifest.narration || normalizeNarration(lazyAutoNarration(lazyRef.current.manifest), slideCount)) : (readNarrationBlock(html) || normalizeNarration(autoNarration(html), slideCount)));
+    const n = narration || resolveNarrationModel();
     setNarration(n);
     const token = ++autoTokenRef.current;
     setAutoPlay(true);
@@ -2975,8 +3483,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   function toggleAuto() {
     if (autoPlay) { stopAuto(); return; }
     // Pass the freshly computed narration into autoRun: state updates are async, and a deck
-    // without an embedded narration block relies on this auto-generated draft for voice/subs.
-    const n = narration || (lazyRef.current ? (lazyRef.current.manifest.narration || normalizeNarration(lazyAutoNarration(lazyRef.current.manifest), slideCount)) : (readNarrationBlock(html) || normalizeNarration(autoNarration(html), slideCount)));
+    // without <ppt-narration> elements relies on this auto-generated draft for voice/subs.
+    const n = narration || resolveNarrationModel();
     setNarration(n);
     const token = ++autoTokenRef.current;
     setAutoPlay(true);
@@ -3102,6 +3610,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         body: JSON.stringify({
           deckPath: target, target: pubTarget, deploy,
           voice: pubVoice,
+          inlineAssets: exportOpts.inlineAssets === true,
           player: exportOpts.player,
           playerAccent: exportOpts.playerAccent || undefined,
           outDir: exportOpts.dir || undefined,
@@ -3580,7 +4089,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     if (!md || !md.ok || !cur || cur.path !== lz.path) return;
     cur.manifest = md;
     setLazy({ ...cur, manifest: md });
-    setNarration(normalizeNarration(md.narration || lazyAutoNarration(md), md.slideCount));
+    applyManifestNarrations(md);
     const newCount = Number(md.slideCount) || cur.manifest.slideCount;
     const hid = Array.isArray(md.hidden) ? md.hidden : [];
     s.slideCount = newCount;
@@ -3756,7 +4265,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         lazyFetchingRef.current.clear();
         setLazy({ ...cur, manifest: cur.manifest });
         setLazyVer((v) => v + 1);
-        setNarration(normalizeNarration(cur.manifest.narration || lazyAutoNarration(cur.manifest), cur.manifest.slideCount));
+        applyManifestNarrations(cur.manifest);
         slideSrcRef.current = null;
         setSlideSrc({ index: slideIndexRef.current, html: "", dirty: false });
         void ensureSlides(slideIndexRef.current, 3);
@@ -3808,7 +4317,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       cur.pages.clear();
       lazyFetchingRef.current.clear();
       setLazy({ ...cur, manifest: md });
-      setNarration(normalizeNarration(md.narration || lazyAutoNarration(md), md.slideCount));
+      applyManifestNarrations(md);
       setLazyVer((v) => v + 1);
     } else if (Array.isArray(d.hiddenFlags)) {
       cur.manifest = { ...cur.manifest, slideCount: count, hidden: d.hiddenFlags };
@@ -3992,6 +4501,13 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   void lazyPageSize;
   const lazyPreviewShell = lazy ? lazyShellDoc(`<style id="__ppt_preview__">${PREVIEW_CSS}</style>`) : null;
   const lazyPresentShell = lazy ? lazyShellDoc(`<style id="__ppt_present__">${PRESENT_CSS}</style>`) : null;
+  const pageSetupSlideHtml = useMemo(() => {
+    if (slideSrc && slideSrc.index === current && slideSrc.html) return slideSrc.html;
+    if (lazy) return lazy.pages.get(current)?.html || "";
+    const spans = slideSpans(html);
+    const sp = spans[current];
+    return sp ? html.slice(sp.start, sp.end) : "";
+  }, [slideSrc, lazy, lazyVer, current, html]);
   const localUp = !!(localRunning || speekStatus?.local?.up || String(speekStatus?.local?.status || "") === "ready");
   const localPrep = localPrepare || speekStatus?.local?.prepare || null;
   const localPhase = String(localPrep?.phase || "");
@@ -4007,6 +4523,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const edgeAvailable = speekStatus ? !!speekStatus.edge?.available : true;
   const edgeFeatureOn = speekStatus ? !!speekStatus.edge?.featureOn : true;
   const ns = (narration?.slides && narration.slides[current]) || {};
+  const curRec = narrations[current] || null;
   const floatProps = embedded ? {} : {
     "data-ext-float": "1",
     "data-ext-float-key": "aiti-ppt:panel",
@@ -4086,6 +4603,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
                   <div key={d.path} className={"ppt-lib-item" + (d.path === deckPath ? " on" : "")} title={d.path} onClick={() => { void loadDeck(d.path); }}>
                     <div className="ppt-lib-name">{String(d.name).replace(/\.ppt\.html$/i, "")}</div>
                     <div className="ppt-lib-meta">{d.slides} 页 · {new Date(Number(d.mtime)).toLocaleDateString()} {d.narration ? "· 解说" : ""}{d.audio ? " · 语音" : ""}</div>
+                    <button className="ppt-rename" title="重命名（同步移动资源目录并改写引用）" onClick={(e: any) => { e.stopPropagation(); void renameDeckFromLib(d); }}>✎</button>
                   </div>
                 ))}
                 {!filteredDecks.length && !libBusy ? <div className="ppt-muted" style={{ padding: "8px 10px" }}>没有 *.ppt.html</div> : null}
@@ -4130,7 +4648,10 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
                 lazyFetchingRef.current.clear();
                 setLazy(null);
                 setNarration(null);
-                setHtml(await readFile(f, "text"));
+                const text = await readFile(f, "text");
+                narrationsRef.current = parseNarrationsFromHtml(text);
+                setNarrations(narrationsRef.current);
+                setHtml(text);
                 setSlideIndex(0);
               }} />
           </label>
@@ -4236,7 +4757,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
                 style={{ width: previewW ? previewW + "px" : "100%", height: frameHeight }}
                 srcDoc={lazy
                   ? (lazyPreviewShell || `<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;font:14px sans-serif;color:#8a94a8;background:#fff}</style></head><body>加载第 ${current + 1} 页…</body></html>`)
-                  : html + `<style id="__ppt_preview__">${PREVIEW_CSS}</style>`}
+                  : resolvePreviewAssetUrls(html, deckPath) + `<style id="__ppt_preview__">${PREVIEW_CSS}</style>`}
                 onLoad={() => {
                   fillLazySlot(iframeRef.current?.contentDocument, current);
                   applyPreview();
@@ -4249,8 +4770,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         <div className="ppt-dock">
           <div className="ppt-dock-tabs">
             <button className={"ppt-tab" + (dockTab === "narration" ? " on" : "")} onClick={() => { if (dockTab === "narration") setDockTab(""); else openNarration(); }}>解说词</button>
+            <button className={"ppt-tab" + (dockTab === "page" ? " on" : "")} onClick={() => setDockTab(dockTab === "page" ? "" : "page")}>页面设置</button>
             <button className={"ppt-tab" + (dockTab === "ai" ? " on" : "")} onClick={() => setDockTab(dockTab === "ai" ? "" : "ai")}>AI 调整</button>
-            <span className="ppt-muted" style={{ marginLeft: "auto" }}>{dockTab ? "再次点击收起" : "解说词 / AI 二选一"}</span>
+            <span className="ppt-muted" style={{ marginLeft: "auto" }}>{dockTab ? "再次点击收起" : "解说词 / 页面设置 / AI 三选一"}</span>
           </div>
           {dockTab === "ai" ? (
             <div className="ppt-dock-body">
@@ -4260,6 +4782,16 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
               <button className="ppt-btn primary" disabled={aiBusy || !aiText.trim()} onClick={sendToAi}>{aiBusy ? "发送中…" : "发给 AI"}</button>
               <span className="ppt-aihint">AI 会收到当前演示文件；要改某页就在要求里写页码</span>
             </div>
+          ) : null}
+          {dockTab === "page" ? (
+            <PageSetupPanel
+              deckPath={deckPath || lazy?.path || ""}
+              index={current}
+              slideCount={slideCount}
+              slideHtml={pageSetupSlideHtml}
+              supported={!!status?.elements}
+              onChanged={reloadDeckKeepIndex}
+            />
           ) : null}
           {dockTab === "narration" ? (
             <div className="ppt-dock-body">
@@ -4271,26 +4803,52 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
                     <button className="ppt-btn" disabled={current >= narration.slides.length - 1} onClick={() => setSlideIndex(current + 1)}>›</button>
                     <label>时长 <input type="number" min={0} step={0.5} value={ns.durationMs ? ns.durationMs / 1000 : ""} placeholder="自动"
                       onChange={(e: any) => patchNarr(current, { durationMs: Math.round(Number((e.target as HTMLInputElement).value) * 1000) || 0 })} /> s</label>
-                    <label className="ppt-btn">语音<input type="file" accept="audio/*" style={{ display: "none" }}
-                      onChange={(e: any) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) uploadAudio(current, f); e.target.value = ""; }} /></label>
-                    {ns.audio ? <span className="ppt-chip">{ns.audio}<button onClick={() => patchNarr(current, { audio: undefined })}>✕</button></span> : null}
                   </div>
+                  <div className="ppt-narr-head">
+                    <span className="ppt-chip" title={curRec?.src ? `音频：${curRec.src}` : "未录制，使用 TTS 自动生成"}>
+                      来源：{curRec?.source === "record" ? "用户录制" : curRec?.source === "upload" ? "附加文件" : "TTS 自动生成"}
+                      {curRec?.audioDuration ? ` · ${(curRec.audioDuration / 1000).toFixed(1)}s` : ""}
+                      {curRec?.src ? ` · ${curRec.src.split("/").pop()}` : ""}
+                    </span>
+                    <button className="ppt-btn" onClick={() => void previewNarration()} title={curRec?.src ? "试听当前页录音/音频" : "生成并试听 TTS"}>▶ {curRec?.src ? "试听" : "试听 TTS"}</button>
+                    {recState === "recording" ? (
+                      <button className="ppt-btn primary" onClick={stopRecording}>⏹ 停止录制（{(recElapsedMs / 1000).toFixed(1)}s）</button>
+                    ) : (
+                      <button className="ppt-btn" disabled={recBusy || status?.recording === false} onClick={() => void startRecording()}>🎙 录制本页</button>
+                    )}
+                    <button className="ppt-btn" disabled={recBusy || !curRec} onClick={() => void clearRecording()} title="清除录制/附加音频并恢复为 TTS 自动生成（旧文件移入系统回收站）">恢复为 TTS / 清除</button>
+                    <button className="ppt-btn" disabled={recBusy} onClick={() => void exportNarrationAudio()} title="导出当前页音频文件">导出</button>
+                    <label className="ppt-btn">附加音频…<input type="file" accept="audio/*" style={{ display: "none" }}
+                      onChange={(e: any) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) void uploadAudio(current, f); e.target.value = ""; }} /></label>
+                  </div>
+                  <div className="ppt-muted">已录制/附加的音频优先使用；没有录制时按下方解说词自动生成 TTS。可先「试听 TTS」，不满意再自行录制，录制后可随时恢复为 TTS。</div>
+                  {status && status.recording === false ? <div className="ppt-msg warn">当前 @aiti-ai/ppt-deck 版本过旧（不支持 &lt;ppt-narration&gt;），请升级工具包后再录音。</div> : null}
                   <textarea className="ppt-narr-ta" value={ns.text || ""} placeholder="第 N 页解说词；断句点写 [[pause 1.5]]"
                     onChange={(e: any) => patchNarr(current, { text: (e.target as HTMLTextAreaElement).value })} />
                   {ns.subtitle ? <div className="ppt-muted">字幕：{ns.subtitle}</div> : null}
                   {asrAsk && asrAsk.index === current ? (
                     <div className="ppt-narr-actions">
-                      <span className="ppt-muted">是否用 ASR 识别这段语音的文字？</span>
+                      <span className="ppt-muted">是否用 ASR 识别这段音频的文字？</span>
                       <button className="ppt-btn primary" disabled={asrBusy} onClick={runAsr}>{asrBusy ? "识别中…" : "识别为字幕"}</button>
                       <button className="ppt-btn" onClick={() => setAsrAsk(null)}>跳过</button>
                     </div>
                   ) : null}
                   <div className="ppt-narr-actions">
                     <button className="ppt-btn" onClick={() => setNarration(normalizeNarration(lazyRef.current ? lazyAutoNarration(lazyRef.current.manifest) : autoNarration(html), slideCount))}>重新生成全部</button>
-                    <button className="ppt-btn" onClick={() => setNarration(normalizeNarration(lazyRef.current ? (lazyRef.current.manifest.narration || lazyAutoNarration(lazyRef.current.manifest)) : (readNarrationBlock(html) || autoNarration(html)), slideCount))}>重新读取</button>
+                    <button className="ppt-btn" onClick={() => {
+                      const lz = lazyRef.current;
+                      if (lz) {
+                        applyManifestNarrations(lz.manifest);
+                      } else {
+                        const parsed = parseNarrationsFromHtml(html);
+                        narrationsRef.current = parsed;
+                        setNarrations(parsed);
+                        setNarration(narrationModelFromHtml(html));
+                      }
+                    }}>重新读取</button>
                     <button className="ppt-btn primary" disabled={narrAiBusy} title="用 AI 根据本页内容改写成自然口语演说词（表格会归纳结论，不逐格念）" onClick={() => aiOptimizeNarration("current")}>{narrAiBusy ? "AI 优化中…" : "✨ AI 优化本页"}</button>
                     <button className="ppt-btn" disabled={narrAiBusy} title="用 AI 重写全部页的解说词" onClick={() => aiOptimizeNarration("all")}>AI 优化全部</button>
-                    <button className="ppt-btn primary" onClick={saveNarration}>保存到 HTML</button>
+                    <button className="ppt-btn primary" onClick={saveNarration}>保存解说词</button>
                     <span className="ppt-muted">{narrMsg}</span>
                   </div>
                 </>
@@ -4382,6 +4940,11 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
             <input type="checkbox" checked={exportOpts.voice} onChange={(e: any) => patchExportOptions({ voice: (e.target as HTMLInputElement).checked })} />
           </label>
           <div className="ppt-optssub">勾选时用当前语音设置合成解说音频并内嵌到站点；取消则生成静音站点（有音频时播放器仍可手动切换语音）。</div>
+          <label className="ppt-optsrow">
+            <span>全部内联为 data URL（单文件站点）</span>
+            <input type="checkbox" checked={exportOpts.inlineAssets} onChange={(e: any) => patchExportOptions({ inlineAssets: (e.target as HTMLInputElement).checked })} />
+          </label>
+          <div className="ppt-optssub">勾选后发布时把引用的图片、背景图、音频等全部内联成 data URL 写入 index.html（不复制 assets 文件，生成单文件即可分享；文件会变大）。</div>
           <div className="ppt-optslabel">播放器</div>
           <div className="ppt-plib-pickrow">
             <select className="ppt-sel" value={exportOpts.player} onChange={(e: any) => patchExportOptions({ player: (e.target as HTMLSelectElement).value })}>
@@ -4811,7 +5374,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
             tabIndex={-1}
             srcDoc={lazy
               ? (lazyPresentShell || `<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;font:14px sans-serif;color:#8a94a8;background:#0b0d12}</style></head><body>加载第 ${current + 1} 页…</body></html>`)
-              : html + `<style id="__ppt_present__">${PRESENT_CSS}</style>`}
+              : resolvePreviewAssetUrls(html, deckPath) + `<style id="__ppt_present__">${PRESENT_CSS}</style>`}
             onLoad={() => {
               if (lazyRef.current) fillLazySlot(presentFrameRef.current?.contentDocument, slideIndexRef.current);
               applyPresent();

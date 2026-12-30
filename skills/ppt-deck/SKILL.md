@@ -29,7 +29,7 @@ One self-contained HTML file:
   AI authoring note: this is a .ppt.html slide deck (aiti-ppt v1). Each slide is one .slide
   block, fixed 1920x1080 px (or the imported native size), position:relative; overflow:hidden.
   Use fixed-px layout, real text elements and data-pptx-notes="..." for speaker notes.
-  Images: https (CORS) or data: URI. Narration: aiti-ppt-narration JSON block.
+  Images: https (CORS) or data: URI. Narration: per-slide <ppt-narration> elements.
   Keep this note and the byte-0 deck marker; leave the data-aiti-player block untouched.
   Full spec: https://aiti.pw/guide/ppt-html-spec.html
 -->
@@ -95,8 +95,7 @@ The AI hand-off uses that file too: the extension saves the current deck as
 # 0. import an existing PPTX back into editable HTML (round trip)
 node scripts/import.mjs deck.pptx -o deck.html
 
-# 0b. narration embedded in the deck (generate / inspect / set a slide duration)
-node scripts/narration.mjs deck.html --generate --write
+# 0b. per-slide <ppt-narration> elements (inspect / set a slide duration)
 node scripts/narration.mjs deck.html --json
 node scripts/narration.mjs deck.html --set-duration 2=12s
 
@@ -120,6 +119,9 @@ node scripts/export-pdf.mjs deck.html --image -o deck-image.pdf
 
 # 5. apply an existing PowerPoint template (editable mode)
 node scripts/export.mjs deck.html -o deck.pptx --template corp.pptx --base-layout "Title Slide"
+
+# 5b. sync ppt-* chrome elements (page numbers / {title} tokens / background styles)
+node scripts/ppt-elements.mjs sync deck.ppt.html
 
 # 6. full self-test on the bundled demo
 node scripts/smoke.mjs
@@ -230,23 +232,33 @@ Exotic chart types (or equations without a cached picture) still use the
 `@jvmr/pptx-to-html` fallback rendering. Run import/export with
 `PPT_DECK_DEBUG=1` for stage timings.
 
-## Narration (embedded, invisible while presenting)
+## Narration (per-slide `<ppt-narration>` elements)
 
-Narration lives in the deck itself, after the slides:
+Each slide carries its narration in a hidden custom element inside the `.slide` (no JSON block):
 
 ```html
-<script type="application/json" id="aiti-ppt-narration">
-{ "version": 1, "voice": "zh-CN-XiaoxiaoNeural", "rate": 1,
-  "slides": [ { "text": "大家好。[[pause 1.5]]今天讲三件事。", "durationMs": 12000,
-                "audio": "deck.ppt.assets/narration-1.mp3", "subtitle": "ASR text" } ] }
-</script>
+<ppt-narration source="tts" duration="12000" subtitle="ASR text">大家好。[[pause 1.5]]今天讲三件事。</ppt-narration>
+
+<ppt-narration source="record"
+  src="deck-1a2b3c4d.ppt.assets/narration-9a8b7c6d5e4f3a2b.webm"
+  audio-duration="12400" mime="audio/webm"
+  recorded="2026-12-30T08:15:30Z">大家好。[[pause 1.5]]今天讲三件事。</ppt-narration>
 ```
 
-- break points: `[[pause 1.5]]` (seconds), `[[pause 800ms]]`, bare `[[pause]]` = 1s;
-- `durationMs`: total on-screen time for that slide (0 = fit to speech);
-- `audio`: optional recorded voice, `subtitle`: optional subtitle text;
-- `autoplay`: optional top-level boolean that starts the published site in autoplay;
-- never rendered into the slide - presentation and published pages do not show it.
+- `source`: `tts` (default — synthesize from the text) | `record` (recorded in the editor) |
+  `upload` (attached local audio file). Recorded/uploaded audio wins over TTS.
+- `duration`: on-screen time for the slide in ms (0/absent = fit to speech).
+- `audio-duration`: actual recorded/attached clip length in ms; `mime`, `recorded`: clip metadata.
+- `src`: audio path relative to the deck; recorded/attached files live in
+  `<stem>-<hash8>.ppt.assets/narration-<sha1_16>.<ext>`. Omitted for dynamic TTS.
+- `subtitle`: optional subtitle text (e.g. ASR transcript).
+- inner text: narration script; break points `[[pause 1.5]]` (seconds), `[[pause 800ms]]`,
+  bare `[[pause]]` = 1s.
+- TTS sources can be pre-generated and auditioned in the editor (`tts-<hash>.<ext>` cache in the
+  deck asset dir); restore TTS at any time to drop a recording (the old clip goes to the system trash).
+- The element is never rendered into the slide or the published page body.
+- Run `node scripts/ppt-elements.mjs sync` after manual edits; `narration.mjs` inspects the
+  elements (`--json`) and sets a slide's duration (`--set-duration N=12s`).
 
 ## Published site player
 
@@ -260,7 +272,8 @@ blink). Speed scales speech rate / audio playback speed and every wait.
 `--no-voice` builds a silent site: narration audio is not copied and the player
 never speaks (it still honors `durationMs` or the reading estimate). The
 `aiti-ppt` extension can synthesize missing narration audio with TTS at publish
-time (`voice` option) and reuses cached clips in `<deck>.ppt.assets/`.
+time (`voice` option) and reuses cached clips in the deck asset directory
+`<stem>-<hash8>.ppt.assets/` (next to the deck, with `meta.json` recording the source file name).
 
 ## Demo and docs
 
@@ -277,3 +290,48 @@ time (`voice` option) and reuses cached clips in `<deck>.ppt.assets/`.
 3. `preview.mjs` → look at every PNG.
 4. `export.mjs` → check the summary; open the PPTX once if possible.
 5. Deliver the HTML **and** the PPTX; mention which mode was used.
+
+## Deck custom elements (header / footer / page number / background / narration)
+
+Optional per-slide custom elements placed where they render (attributes are the config;
+styles are standard CSS so editable PPTX conversion keeps native text/runs):
+
+```html
+<section class="slide">
+  <ppt-background preset="paper" color="#FDFAE7" accent="#1E2BFA" angle="135"></ppt-background>
+  <ppt-header align="left">Deck title · {title}</ppt-header>
+  <ppt-footer align="left">Confidential · {date}</ppt-footer>
+  <ppt-footer align="right"><ppt-page-number format="{n:2} / {total:2}"></ppt-page-number></ppt-footer>
+  ...
+</section>
+```
+
+- `<ppt-background preset="solid|gradient|paper|dots|grid|blueprint|glow|image" color accent angle image>`:
+  first child of `.slide`; renders a full-bleed background layer behind content. `image` can be an
+  `https:` URL or a relative path inside the deck asset dir (uploaded images are stored as
+  `<stem>-<hash8>.ppt.assets/bg-<sha1_16>.<ext>`, never inline data URLs). Omit it to keep the
+  slide's own CSS background.
+- `<ppt-header align="left|center|right">` / `<ppt-footer align="left|center|right">`:
+  top/bottom text placeholders; tokens `{title}` and `{date}` are resolved by sync. Absent on a
+  slide = not shown on that slide. Typography via standard `style` (font-size/color/opacity/...).
+- `<ppt-page-number format mode start>`: slide-number field. Place it inside a header/footer
+  (or standalone). `mode`: `normal` (default), `hold` (show previous number, not counted),
+  `skip` (hidden, not counted). `start` resets numbering at that slide (new segment).
+  Format variables: `{n}` (alias `{page}`), `{total}` (all counted slides), `{subtotal}` (current
+  numbering segment); pad width with `{n:2}`. All visible slides count by default even without the
+  element; hidden slides (`data-pptx-hidden="1"`) never count. The element text is a cached field
+  value refreshed by sync.
+- `<ppt-narration source="tts|record|upload" duration audio-duration src mime recorded subtitle>`:
+  per-slide narration (see the Narration section above); hidden by the generated style block. New pages
+  do not inherit narration; duplicating a page copies its element (shared audio file, reference-safe
+  trash cleanup).
+- Run `node scripts/ppt-elements.mjs sync deck.ppt.html` after manual edits. The extension syncs
+  automatically on panel edits/saves/page operations, and export/publish/validate scripts sync on
+  a temp copy so output never carries stale page numbers.
+- Deck asset directories are `<stem>-<hash8>.ppt.assets/` (hash8 = sha1(stem)[0..8]) with a
+  `meta.json` recording the source deck filename. Uploaded background images up to 64 KB are
+  inlined as data URLs; larger ones are stored hash-named in that directory. Renaming a deck moves
+  the directory and rewrites internal references; copying a deck while the source still exists
+  copies only referenced files into the copy's own directory.
+- `publish.mjs --inline-assets` (panel dialog option "全部内联为 data URL") inlines every referenced
+  local image/background/audio into `index.html` for a single-file site (no assets copied).

@@ -40,8 +40,8 @@ npm install          # jszip, pptxgenjs, playwright, ...
 # 把现有 PPTX 导入为可编辑 HTML（往返）
 node scripts/import.mjs deck.pptx -o deck.html
 
-# 演示文稿内嵌旁白（生成 / 查看 / 设置时长）
-node scripts/narration.mjs deck.html --generate --write
+# 逐页 <ppt-narration> 元素（查看 / 设置单页时长）
+node scripts/narration.mjs deck.html --json
 node scripts/narration.mjs deck.html --set-duration 2=12s
 
 # 结构 lint：溢出、越界、过小文字、不支持的标签
@@ -104,7 +104,7 @@ scripts/players/                站点播放器库（经典 + Bespoke.js 主题�
 scripts/validate.mjs            结构 lint
 scripts/preview.mjs             PNG 预览
 scripts/import.mjs              PPTX -> HTML，经 @jvmr/pptx-to-html（Node 中配 jsdom）
-scripts/narration.mjs           内嵌旁白：停顿标记、时长、生成/读取/写入
+scripts/narration.mjs           旁白辅助：停顿标记、时长、<ppt-narration> 查看/CLI
 scripts/video.mjs               经 Video Studio 导出 MP4（项目 + 媒体场景 + 录制）
 scripts/publish.mjs             交互式静态站点（语音开关、语速控制）+ GitHub Pages / EdgeOne 适配器
 scripts/export.mjs              可编辑 / 图片版 PPTX 导出 + 产物自检

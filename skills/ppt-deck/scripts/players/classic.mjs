@@ -35,9 +35,17 @@ export function render({ slidesHtml, slideCount = 0, accent = "#4f8cff", config 
   try { cfg = JSON.parse((document.getElementById('aiti-player-config') || {}).textContent || '{}'); } catch (e) {}
   if (cfg.accent) document.documentElement.style.setProperty('--ppt-accent', cfg.accent);
   var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
-  var narration = {};
-  try { narration = JSON.parse(document.getElementById('aiti-ppt-narration').textContent || '{}'); } catch (e) {}
-  var notes = narration.slides || [];
+  var narrEls = slides.map(function (s) { return s.querySelector('ppt-narration'); });
+  var notes = narrEls.map(function (el) {
+    if (!el) return {};
+    return {
+      text: String(el.textContent || '').trim(),
+      durationMs: Number(el.getAttribute('duration')) || 0,
+      subtitle: el.getAttribute('subtitle') || ''
+    };
+  });
+  var recordings = narrEls.map(function (el) { return el ? String(el.getAttribute('src') || '').trim() : ''; });
+  var recDurations = narrEls.map(function (el) { return el ? (Number(el.getAttribute('audio-duration')) || 0) : 0; });
   var idx = 0, auto = false, token = 0, audio = null, audioResolve = null;
   var stage = document.getElementById('ppt-stage');
   var counter = document.getElementById('ppt-count');
@@ -49,8 +57,8 @@ export function render({ slidesHtml, slideCount = 0, accent = "#4f8cff", config 
   var SPEED_KEY = 'aiti-ppt-player-speed';
   var TAIL_MS = 900;
   var EMPTY_SLIDE_MS = 6000;
-  var baseRate = Number(narration.rate) > 0 ? Number(narration.rate) : 1;
-  var siteHasVoice = narration.siteVoice !== false && notes.some(function (n) { return n && (n.audio || String(n.text || '').trim()); });
+  var baseRate = 1;
+  var siteHasVoice = notes.some(function (n) { return n && String(n.text || '').trim(); }) || recordings.some(Boolean);
   var voiceOn = siteHasVoice;
   var speed = 1;
   try { var savedSpeed = Number(localStorage.getItem(SPEED_KEY)); if (SPEEDS.indexOf(savedSpeed) >= 0) speed = savedSpeed; } catch (e) {}
@@ -115,6 +123,7 @@ export function render({ slidesHtml, slideCount = 0, accent = "#4f8cff", config 
   function estimateMs(n, i) {
     var explicit = Number(n && n.durationMs) || 0;
     if (explicit > 0) return explicit;
+    if (recDurations[i] > 0) return recDurations[i] + 900;
     var parsed = pauseParse(n && n.text ? n.text : '');
     if (!parsed.clean.trim() && !parsed.pause && slides[i]) parsed = pauseParse(String(slides[i].textContent || '').replace(/\\s+/g, ' ').trim());
     var chars = String(parsed.clean || '').replace(/\\s+/g, '').length;
@@ -166,11 +175,12 @@ export function render({ slidesHtml, slideCount = 0, accent = "#4f8cff", config 
     var n = notes[i] || {};
     var t0 = performance.now();
     var hasText = String(n.text || '').trim();
-    var wantVoice = voiceOn && siteHasVoice && !!(n.audio || hasText);
+    var rec = recordings[i] || '';
+    var wantVoice = voiceOn && siteHasVoice && !!(rec || hasText);
     var spoke = false, blocked = false;
     if (wantVoice) {
-      if (n.audio) {
-        var ar = await playAudio(n.audio, tk);
+      if (rec) {
+        var ar = await playAudio(rec, tk);
         if (tk !== token) return;
         if (ar.ok) spoke = true;
         else if (hasText) {
@@ -252,7 +262,7 @@ export function render({ slidesHtml, slideCount = 0, accent = "#4f8cff", config 
     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { setAuto(false); show(idx + (dx < 0 ? 1 : -1)); }
   }, { passive: true });
   layout();
-  if (narration.autoplay) setAuto(true);
+  if (cfg.autoplay) setAuto(true);
   window.__aitiPlayer = { engine: 'classic', next: function () { setAuto(false); show(idx + 1); }, prev: function () { setAuto(false); show(idx - 1); }, go: function (i) { setAuto(false); show(i); }, get index() { return idx; } };
 })();
 `;

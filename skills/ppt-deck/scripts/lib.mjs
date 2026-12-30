@@ -3,8 +3,38 @@
  */
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { browserHeadlessFromEnv, ensureBrowserExecutable } from "./browser.mjs";
+import { syncDeckElements } from "./ppt-elements.mjs";
+
+/** True when a deck contains ppt-* custom elements or their generated style block. */
+export function deckHasElements(html) {
+  return /<ppt-(?:background|header|footer|page-number|narration)\b|data-ppt-elements/i.test(String(html || ""));
+}
+
+/** Sync deck chrome elements in memory: { html, stale, result }. */
+export function syncDeckHtml(raw, filePath) {
+  if (!deckHasElements(raw)) return { html: raw, stale: false, result: null };
+  const result = syncDeckElements(raw, { filePath });
+  return { html: result.html, stale: !!result.changed, result };
+}
+
+/**
+ * Export/publish/preview guard: when a deck has ppt-* custom elements, sync them on a
+ * temp copy next to the original (same dir so relative assets resolve). The source deck
+ * is never modified. Returns { path, stale, cleanup }.
+ */
+export function prepareSyncedDeck(htmlPath) {
+  const raw = readFileSync(htmlPath, "utf8");
+  const synced = syncDeckHtml(raw, htmlPath);
+  if (!synced.stale) return { path: htmlPath, stale: false, cleanup() {} };
+  const dir = path.dirname(path.resolve(htmlPath));
+  const base = path.basename(htmlPath);
+  const tmp = path.join(dir, `.${base}.sync-${process.pid}-${Date.now()}.ppt.html`);
+  writeFileSync(tmp, synced.html, "utf8");
+  return { path: tmp, stale: true, cleanup() { try { unlinkSync(tmp); } catch { /* ignore */ } } };
+}
 
 /**
  * Minimal argv parser.
@@ -143,10 +173,19 @@ function findMatchingBrace(src, openIdx) {
  * Returns { source, patched, scalePatched, fastPathPatched }.
  */
 export function patchDomToPptxBundleSource(src) {
-  const result = { source: src, patched: false, scalePatched: false, fastPathPatched: false };
+  const result = { source: src, patched: false, scalePatched: false, fastPathPatched: false, iconsPatched: false };
   if (typeof src !== "string" || !src) return result;
+  const patchIcons = (input) => {
+    if (input.includes("!/^ppt-(background|header|footer|page-number|narration)$/.test(tag)")) return { source: input, patched: true };
+    const re = /tag\.includes\('\-'\)(\s*\|\|\s*\r?\n\s*\['material-icon')/;
+    const m = re.exec(input);
+    if (!m) return { source: input, patched: false };
+    const replaced = "(tag.includes('-') && !/^ppt-(background|header|footer|page-number|narration)$/.test(tag))" + m[1];
+    return { source: input.slice(0, m.index) + replaced + input.slice(m.index + m[0].length), patched: true };
+  };
   if (src.includes("/* ppt-deck: reuse original image")) {
-    return { source: src, patched: true, scalePatched: true, fastPathPatched: true };
+    const ic = patchIcons(src);
+    return { ...result, source: ic.source, patched: ic.patched, scalePatched: true, fastPathPatched: true, iconsPatched: ic.patched };
   }
   const m = /(?:async\s+)?function\s+getProcessedImage\s*\([^)]*\)\s*\{/.exec(src);
   if (!m) return result;
@@ -180,10 +219,14 @@ export function patchDomToPptxBundleSource(src) {
     body = body.slice(0, insertAt) + fastPath + body.slice(insertAt);
     fastPathPatched = true;
   }
-  result.source = src.slice(0, openIdx) + body + src.slice(endIdx);
+  let out = src.slice(0, openIdx) + body + src.slice(endIdx);
+  const ic = patchIcons(out);
+  out = ic.source;
+  result.source = out;
   result.scalePatched = scalePatched;
   result.fastPathPatched = fastPathPatched;
-  result.patched = scalePatched && fastPathPatched;
+  result.iconsPatched = ic.patched;
+  result.patched = scalePatched && fastPathPatched && ic.patched;
   return result;
 }
 

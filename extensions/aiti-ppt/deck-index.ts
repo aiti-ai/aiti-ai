@@ -6,9 +6,9 @@
  *  - `:root{--ppt-img-N:url("data:...")}` declarations from the importer's
  *    `<style id="ppt-deck-image-vars-...">` block into a sidecar file, so page
  *    chunks can inline only the images they actually reference;
- *  - the embedded narration JSON block and the `data-pptx-notes` per slide;
- *  - short per-slide text briefs (for narration drafts);
- *  - `</body>` / narration insertion offsets.
+ *  - per-slide `<ppt-narration>` elements (script text, timing, subtitle, audio source)
+ *    and the `data-pptx-notes` per slide;
+ *  - short per-slide text briefs (for narration drafts).
  *
  * Everything is cached under `cacheDir` keyed by path + mtime + size (the cache
  * is regenerable and safe to delete).
@@ -17,14 +17,24 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 
-export interface SlideSpan { start: number; end: number; notes: string; text: string; hidden?: boolean }
+export interface SlideNarration {
+  source: "tts" | "record" | "upload";
+  src?: string;
+  duration?: number;
+  audioDuration?: number;
+  mime?: string;
+  recorded?: string;
+  subtitle?: string;
+  text: string;
+}
+export interface SlideSpan { start: number; end: number; notes: string; text: string; hidden?: boolean; narration?: SlideNarration | null }
 export interface VarDef { name: string; offset: number; len: number }
 export interface VarSpan { start: number; end: number }
 
 export const DECK_MARKER_PREFIX = "<!-- aiti-ppt-deck:";
 export const DECK_MARKER_VERSION = 1;
 export const DECK_AI_HINT_PREFIX = "<!-- aiti-ppt-deck-ai:";
-export const DECK_AI_HINT_VERSION = 1;
+export const DECK_AI_HINT_VERSION = 2;
 export const DECK_AI_HINT_SPEC_URL = "https://aiti.pw/guide/ppt-html-spec.html";
 
 /** Byte-0 marker line for `.ppt.html` files (P1b): an HTML comment, parsed as a comment by deck-index. */
@@ -57,7 +67,10 @@ export function deckAiHintBlock(version = DECK_AI_HINT_VERSION): string {
   AI authoring note: this is a .ppt.html slide deck (aiti-ppt v1). Each slide is one .slide
   block, fixed 1920x1080 px (or the imported native size), position:relative; overflow:hidden.
   Use fixed-px layout, real text elements and data-pptx-notes="..." for speaker notes.
-  Images: https (CORS) or data: URI. Narration: aiti-ppt-narration JSON block.
+  Images: https (CORS), relative asset paths or data: URI. Narration: per-slide <ppt-narration>
+  custom elements (script text + timing/subtitle + audio source).
+  Elements (optional): ppt-background / ppt-header / ppt-footer / ppt-page-number / ppt-narration
+  in slides (attributes are the config); run scripts/ppt-elements.mjs sync after manual edits.
   Keep this note and the byte-0 deck marker; leave the data-aiti-player block untouched.
   Full spec: ${DECK_AI_HINT_SPEC_URL}
 -->`;
@@ -85,12 +98,10 @@ export interface DeckManifest {
   prefixEnd: number;
   suffixStart: number;
   slides: SlideSpan[];
-  narration: any | null;
-  narrationSpan: { start: number; end: number } | null;
-  narrationInsertAt: number;
   varDefs: VarDef[];
   varSpans: VarSpan[];
   hasAudio: boolean;
+  narrations: Array<SlideNarration | null>;
   indexMs: number;
   varsFile: string;
   hasVars: boolean;
@@ -99,6 +110,8 @@ export interface DeckManifest {
 
 const RAW_TEXT_TAGS = new Set(["script", "style", "textarea", "title"]);
 const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+/** Custom chrome elements whose text must not leak into narration/AI slide briefs. */
+const CHROME_TEXT_TAGS = new Set(["ppt-background", "ppt-header", "ppt-footer", "ppt-page-number", "ppt-narration"]);
 
 class ByteReader {
   fd: number;
@@ -167,13 +180,26 @@ interface ScanResult {
   slides: SlideSpan[];
   prefixEnd: number;
   suffixStart: number;
-  narration: any | null;
-  narrationSpan: { start: number; end: number } | null;
-  narrationInsertAt: number;
   varDefs: VarDef[];
   varSpans: VarSpan[];
   hasAudio: boolean;
   hasVars: boolean;
+}
+
+function normalizeNarrationAttrs(attrs: Record<string, string>, text = ""): SlideNarration {
+  const raw = String(attrs.source || "tts").trim().toLowerCase();
+  const source: SlideNarration["source"] = raw === "record" || raw === "upload" ? raw : "tts";
+  const out: SlideNarration = { source, text };
+  const src = String(attrs.src || "").trim();
+  if (src) out.src = src;
+  const duration = /^\d+$/.test(String(attrs.duration || "").trim()) ? Number(attrs.duration) : 0;
+  if (duration > 0) out.duration = duration;
+  const audioDuration = /^\d+$/.test(String(attrs["audio-duration"] || "").trim()) ? Number(attrs["audio-duration"]) : 0;
+  if (audioDuration > 0) out.audioDuration = audioDuration;
+  if (attrs.mime) out.mime = String(attrs.mime).trim();
+  if (attrs.recorded) out.recorded = String(attrs.recorded).trim();
+  if (attrs.subtitle) out.subtitle = decodeEntities(attrs.subtitle);
+  return out;
 }
 
 /** Parse our `<style id="ppt-deck-image-vars-...">` content and stream var values into varsFd. */
@@ -228,23 +254,27 @@ function scanDeckFile(file: string, varsFile: string): ScanResult {
   let slideHidden = false;
   let slideText = "";
   let slideTextCapped = false;
+  let slideNarration: SlideNarration | null = null;
+  let slideNarrationRaw = "";
+  let inNarration = false;
+  let chromeTextDepth = 0;
   const slides: SlideSpan[] = [];
   const varDefs: VarDef[] = [];
   const varSpans: VarSpan[] = [];
-  let narration: any | null = null;
-  let narrationSpan: { start: number; end: number } | null = null;
-  let narrationInsertAt = -1;
   let hasAudio = false;
   let prefixEnd = -1;
-  let lastBodyClose = -1;
-  let lastHtmlClose = -1;
   let hasVars = false;
 
   let pendingTagLen = 0;
+  let foundClose = false;
 
   const appendText = (bytes: Buffer) => {
-    if (!inSlide || slideTextCapped || !bytes.length) return;
-    if (hasAudio === false && bytes.includes(".ppt.assets/")) hasAudio = true;
+    if (!inSlide || !bytes.length) return;
+    if (inNarration) {
+      if (slideNarrationRaw.length < 8000) slideNarrationRaw += bytes.toString("latin1");
+      return;
+    }
+    if (slideTextCapped || chromeTextDepth > 0) return;
     const remaining = 4096 - slideText.length;
     if (remaining <= 0) { slideTextCapped = true; return; }
     const slice = bytes.length > remaining ? bytes.subarray(0, remaining) : bytes;
@@ -261,12 +291,22 @@ function scanDeckFile(file: string, varsFile: string): ScanResult {
     slideHidden = attrs["data-pptx-hidden"] === "1";
     slideText = "";
     slideTextCapped = false;
+    slideNarration = null;
+    slideNarrationRaw = "";
+    inNarration = false;
+    chromeTextDepth = 0;
   };
   const endSlide = (endOffset: number) => {
     if (!inSlide) return;
+    chromeTextDepth = 0;
     if (prefixEnd < 0) prefixEnd = slideStart;
     const decodedText = Buffer.from(slideText, "latin1").toString("utf8");
-    slides.push({ start: slideStart, end: endOffset, notes: slideNotes, text: collapseText(decodedText).slice(0, 600), hidden: slideHidden });
+    if (inNarration && slideNarration) {
+      const rawText = Buffer.from(slideNarrationRaw, "latin1").toString("utf8");
+      slideNarration = { ...slideNarration, text: decodeEntities(rawText.replace(/<[^>]*>/g, "")).trim() };
+    }
+    if (slideNarration && slideNarration.src) hasAudio = true;
+    slides.push({ start: slideStart, end: endOffset, notes: slideNotes, text: collapseText(decodedText).slice(0, 600), hidden: slideHidden, narration: slideNarration });
     inSlide = false;
     slideDepth = -1;
     slideTag = "";
@@ -335,6 +375,12 @@ function scanDeckFile(file: string, varsFile: string): ScanResult {
       if (tagInfo.kind === "text") continue;
       const { kind, name, attrs, selfClose } = tagInfo;
       if (kind === "start") {
+        if (CHROME_TEXT_TAGS.has(name) && !selfClose) chromeTextDepth++;
+        if (inSlide && name === "ppt-narration" && !slideNarration) {
+          slideNarration = normalizeNarrationAttrs(attrs, "");
+          slideNarrationRaw = "";
+          if (!selfClose) inNarration = true;
+        }
         const cls = attrs["class"] || "";
         const isSlideClass = /(^|\s)slide(\s|$)/.test(cls);
         if (name === "body" || name === "html") {
@@ -351,16 +397,11 @@ function scanDeckFile(file: string, varsFile: string): ScanResult {
         if (isSlideClass && selfClose && inSlide) endSlide(reader.pos);
         if (name === "script" || name === "style" || name === "textarea" || name === "title") {
           // raw text element: resolve until matching close tag
-          const isNarration = name === "script" && /(^|\s)aiti-ppt-narration(\s|$)/.test(attrs["id"] || "");
           const isVarStyle = name === "style" && /^ppt-deck-image-vars/i.test(attrs["id"] || "");
-          const contentStart = reader.pos;
-          const isRtl = name === "script" && /(^|\s)aiti-ppt-narration(\s|$)/.test(attrs["id"] || "");
           const closeNeedle = `</${name}`;
           const contentChunks: Buffer[] = [];
-          let contentLen = 0;
-          let foundClose = false;
           const keepChunk = (chunk: Buffer) => {
-            if ((isNarration || isVarStyle) && chunk.length) { contentChunks.push(chunk); contentLen += chunk.length; }
+            if (isVarStyle && chunk.length) contentChunks.push(chunk);
           };
           while (true) {
             if (!reader.buf.length && !reader.readMore()) break;
@@ -381,21 +422,16 @@ function scanDeckFile(file: string, varsFile: string): ScanResult {
                 if (gt >= 0) { reader.consume(gt + 1); break; }
                 if (!reader.readMore()) { reader.consumeAll(); break; }
               }
-              foundClose = true;
               break;
             }
             keepChunk(reader.consume(1));
           }
-          if (isNarration && !narrationSpan) {
-            try { narration = JSON.parse(Buffer.concat(contentChunks).toString("utf8")); } catch { narration = null; }
-            narrationSpan = { start: tagStartOffset, end: reader.pos };
-          } else if (isVarStyle) {
+          if (isVarStyle) {
             hasVars = true;
             varSpans.push({ start: tagStartOffset, end: reader.pos });
             const text = Buffer.concat(contentChunks).toString("latin1");
             extractVarDeclarations(text, varsFd, varDefs, varDefs.length ? varDefs[varDefs.length - 1].offset + varDefs[varDefs.length - 1].len : 0);
           }
-          void contentLen; void foundClose; void isRtl; void contentStart;
           // pop raw element from stack
           const idx = stack.lastIndexOf(name);
           if (idx >= 0) stack.length = idx;
@@ -403,8 +439,14 @@ function scanDeckFile(file: string, varsFile: string): ScanResult {
           continue;
         }
       } else if (kind === "end") {
-        if (name === "body") lastBodyClose = tagStartOffset;
-        if (name === "html") lastHtmlClose = tagStartOffset;
+        if (CHROME_TEXT_TAGS.has(name)) chromeTextDepth = Math.max(0, chromeTextDepth - 1);
+        if (name === "ppt-narration" && inNarration) {
+          inNarration = false;
+          if (slideNarration) {
+            const rawText = Buffer.from(slideNarrationRaw, "latin1").toString("utf8");
+            slideNarration = { ...slideNarration, text: decodeEntities(rawText.replace(/<[^>]*>/g, "")).trim() };
+          }
+        }
         const idx = stack.lastIndexOf(name);
         if (idx >= 0) {
           const depthBefore = stack.length;
@@ -419,9 +461,8 @@ function scanDeckFile(file: string, varsFile: string): ScanResult {
     const fileBytes = reader.pos;
     if (prefixEnd < 0) prefixEnd = fileBytes;
     const suffixStart = slides.length ? slides[slides.length - 1].end : prefixEnd;
-    narrationInsertAt = lastBodyClose >= 0 ? lastBodyClose : (lastHtmlClose >= 0 ? lastHtmlClose : fileBytes);
     return {
-      slides, prefixEnd, suffixStart, narration, narrationSpan, narrationInsertAt,
+      slides, prefixEnd, suffixStart,
       varDefs, varSpans, hasAudio, hasVars,
     };
   } finally {
@@ -444,7 +485,7 @@ export async function indexDeckFile(file: string, cacheDir: string): Promise<Dec
   const cp = cachePaths(cacheDir, file);
   try {
     const cached = JSON.parse(readFileSync(cp.json, "utf8")) as DeckManifest;
-    if (cached && cached.mtimeMs === st.mtimeMs && cached.bytes === st.size && (!cached.hasVars || existsSync(cp.vars))) {
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.bytes === st.size && (!cached.hasVars || existsSync(cp.vars)) && Array.isArray(cached.narrations)) {
       return cached;
     }
   } catch { /* rebuild */ }
@@ -462,12 +503,10 @@ export async function indexDeckFile(file: string, cacheDir: string): Promise<Dec
       prefixEnd: scan.prefixEnd,
       suffixStart: scan.suffixStart,
       slides: scan.slides,
-      narration: scan.narration,
-      narrationSpan: scan.narrationSpan,
-      narrationInsertAt: scan.narrationInsertAt,
       varDefs: scan.varDefs,
       varSpans: scan.varSpans,
       hasAudio: scan.hasAudio,
+      narrations: scan.slides.map((s) => s.narration || null),
       hasVars: scan.hasVars,
       varsFile: cp.vars,
       indexMs: Date.now() - t0,
@@ -598,37 +637,6 @@ export function collectSlideVarsCss(html: string, manifest: DeckManifest): strin
     if (varsFd !== null) try { closeSync(varsFd); } catch { /* ignore */ }
   }
   return decls.length ? `:root{${decls.join("")}}` : "";
-}
-
-/** Write a narration JSON block back into the deck file (streamed; never loads the whole file). */
-export function patchDeckNarration(file: string, manifest: DeckManifest, narration: any): void {
-  const block = `<script type="application/json" id="aiti-ppt-narration">\n${JSON.stringify(narration, null, 2)}\n</script>`;
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  const src = openSync(file, "r");
-  const dst = openSync(tmp, "w");
-  const chunk = Buffer.allocUnsafe(1 << 20);
-  const copyRange = (start: number, end: number) => {
-    let off = start;
-    while (off < end) {
-      const n = readSync(src, chunk, 0, Math.min(chunk.length, end - off), off);
-      if (n <= 0) break;
-      let w = 0;
-      while (w < n) w += writeSync(dst, chunk, w, n - w);
-      off += n;
-    }
-  };
-  try {
-    const start = manifest.narrationSpan ? manifest.narrationSpan.start : manifest.narrationInsertAt;
-    const end = manifest.narrationSpan ? manifest.narrationSpan.end : manifest.narrationInsertAt;
-    copyRange(0, start);
-    writeSync(dst, Buffer.from(block + (manifest.narrationSpan ? "" : "\n"), "utf8"));
-    copyRange(end, manifest.bytes);
-  } finally {
-    closeSync(src);
-    closeSync(dst);
-  }
-  // atomic replace
-  renameSync(tmp, file);
 }
 
 

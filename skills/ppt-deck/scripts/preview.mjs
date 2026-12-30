@@ -10,7 +10,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { openDeck, parseArgs, num } from "./lib.mjs";
+import { openDeck, parseArgs, num, prepareSyncedDeck } from "./lib.mjs";
 
 const args = parseArgs(process.argv.slice(2), { aliases: { s: "selector" }, booleans: ["skip-hidden"] });
 const html = args._[0];
@@ -22,10 +22,13 @@ const selector = args.selector || ".slide";
 const width = num(args.width, 1920);
 const height = num(args.height, 1080);
 const outDir = path.resolve(args.out || "preview");
+const syncedDeck = prepareSyncedDeck(html);
+const renderHtml = syncedDeck.path;
+process.on("exit", () => syncedDeck.cleanup());
 mkdirSync(outDir, { recursive: true });
 
 const base = path.basename(html).replace(/\.[^.]+$/, "");
-const { browser, page } = await openDeck(html, { width, height });
+const { browser, page } = await openDeck(renderHtml, { width, height });
 try {
   const all = await page.$$(selector);
   if (!all.length) {

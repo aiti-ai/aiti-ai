@@ -68,8 +68,8 @@ the Playwright window while debugging.
 # import an existing PPTX to editable HTML (round trip)
 node scripts/import.mjs deck.pptx -o deck.html
 
-# narration embedded in the deck (generate/inspect/set duration)
-node scripts/narration.mjs deck.html --generate --write
+# per-slide <ppt-narration> elements (inspect/set a slide duration)
+node scripts/narration.mjs deck.html --json
 node scripts/narration.mjs deck.html --set-duration 2=12s
 
 # structural lint: overflow, out-of-bounds, tiny text, unsupported tags
@@ -134,7 +134,7 @@ scripts/players/                site player library (classic + Bespoke.js themes
 scripts/validate.mjs            structural lint
 scripts/preview.mjs             PNG previews
 scripts/import.mjs              PPTX -> HTML via @jvmr/pptx-to-html (+ jsdom in Node)
-scripts/narration.mjs           embedded narration: pause markers, durations, generate/read/write
+scripts/narration.mjs           narration helpers: pause markers, durations, <ppt-narration> inspection/CLI
 scripts/video.mjs               MP4 through Video Studio (project + media scene + record)
 scripts/publish.mjs             interactive static site (voice toggle, speed control) + GitHub Pages / EdgeOne adapters
 scripts/export.mjs              editable / image PPTX export + output self-check

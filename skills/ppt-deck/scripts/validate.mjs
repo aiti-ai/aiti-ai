@@ -16,7 +16,10 @@
  *
  * Exit code: 0 = no errors, 1 = errors (or warnings with --strict).
  */
-import { openDeck, parseArgs, num } from "./lib.mjs";
+import { existsSync, statSync } from "node:fs";
+import path from "node:path";
+import { openDeck, parseArgs, num, prepareSyncedDeck } from "./lib.mjs";
+import { readNarrationElements } from "./ppt-elements.mjs";
 
 const args = parseArgs(process.argv.slice(2), {
   booleans: ["json", "strict"],
@@ -30,7 +33,10 @@ if (!html) {
 
 const selector = args.selector || ".slide";
 
-const { browser, page } = await openDeck(html, { width: 1920, height: 1080 });
+const syncedDeck = prepareSyncedDeck(html);
+const renderHtml = syncedDeck.path;
+process.on("exit", () => syncedDeck.cleanup());
+const { browser, page } = await openDeck(renderHtml, { width: 1920, height: 1080 });
 let slides;
 let width;
 let height;
@@ -81,6 +87,7 @@ try {
         let smallText = 0;
         const tinySamples = [];
         for (const el of slide.querySelectorAll("*")) {
+          if (el.closest("ppt-header, ppt-footer, ppt-page-number, ppt-background, ppt-narration")) continue;
           const r = el.getBoundingClientRect();
           if (r.width > 0 && r.height > 0) {
             if (r.left < sr.left - 2 || r.top < sr.top - 2 || r.right > sr.right + 2 || r.bottom > sr.bottom + 2) outOfBounds++;
@@ -121,15 +128,32 @@ try {
   await browser.close();
 }
 
+// Narration elements: recorded/attached clips must exist inside the deck directory.
+const deckDir = path.dirname(path.resolve(html));
+for (const [i, n] of readNarrationElements(html).entries()) {
+  if (!n || !slides[i]) continue;
+  if ((n.source === "record" || n.source === "upload") && !n.src) {
+    slides[i].issues.push({ level: "warn", code: "narration-src-missing", message: `<ppt-narration source="${n.source}"> has no src` });
+  }
+  if (n.src) {
+    const abs = path.resolve(deckDir, n.src);
+    if (!abs.startsWith(deckDir + path.sep) || !existsSync(abs) || !statSync(abs).isFile()) {
+      slides[i].issues.push({ level: "warn", code: "narration-file-missing", message: `narration audio not found: ${n.src}` });
+    }
+  }
+}
+
 const errors = slides.reduce((n, s) => n + s.issues.filter((i) => i.level === "error").length, 0);
 const warnings = slides.reduce((n, s) => n + s.issues.filter((i) => i.level === "warn").length, 0);
-const report = { ok: errors === 0 && (!args.strict || warnings === 0), slides: slides.length, errors, warnings, selector, details: slides };
+const staleElements = !!syncedDeck.stale;
+const report = { ok: errors === 0 && (!args.strict || warnings === 0), slides: slides.length, errors, warnings, selector, staleElements, details: slides };
 
 if (args.json) {
   console.log(JSON.stringify(report, null, 2));
 } else {
   console.log(`PPT deck validation: ${html}`);
   console.log(`  selector ${selector} - ${slides.length} slide(s) ${width}x${height}`);
+  if (staleElements) console.log("  note: ppt-* custom elements were stale - synced on a temp copy (run `ppt-elements.mjs sync <deck>` to update the file)");
   for (const s of slides) {
     if (!s.issues.length) { console.log(`  slide ${s.index}: ok`); continue; }
     for (const i of s.issues) console.log(`  slide ${s.index}: [${i.level}] ${i.code} - ${i.message}`);

@@ -15,7 +15,7 @@
  */
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { openDeck, parseArgs, withExt } from "./lib.mjs";
+import { openDeck, parseArgs, withExt, prepareSyncedDeck } from "./lib.mjs";
 
 const args = parseArgs(process.argv.slice(2), { booleans: ["image", "json"], aliases: { o: "output", s: "selector" } });
 const html = args._[0];
@@ -23,6 +23,10 @@ if (!html || !existsSync(html)) {
   console.error("usage: node scripts/export-pdf.mjs <deck.ppt.html> [-o out.pdf] [--mode formatted|image] [--image] [--selector .slide] [--json]");
   process.exit(2);
 }
+// Sync ppt-* custom elements on a temp copy so PDF output never carries stale values.
+const syncedDeck = prepareSyncedDeck(html);
+const renderHtml = syncedDeck.path;
+process.on("exit", () => syncedDeck.cleanup());
 const mode = typeof args.mode === "string" ? args.mode : (args.image ? "image" : "formatted");
 if (mode !== "formatted" && mode !== "image") {
   console.error(`invalid --mode: ${mode} (expected formatted or image)`);
@@ -52,7 +56,7 @@ async function measure(page) {
 
 /** Chromium print-to-PDF: text, vectors and links stay live; CSS backgrounds print. */
 async function runFormatted() {
-  const { browser, page } = await openDeck(html, { width: 1920, height: 1080 });
+  const { browser, page } = await openDeck(renderHtml, { width: 1920, height: 1080 });
   try {
     const meta = await measure(page);
     if (!meta || !meta.w || !meta.h) throw new Error(`no slide matched selector ${selector}`);
@@ -109,7 +113,7 @@ async function runFormatted() {
 
 /** Per-slide PNG screenshots placed full-bleed in the PDF (highest fidelity, raster). */
 async function runImage() {
-  const { browser, page } = await openDeck(html, { width: 1920, height: 1080 });
+  const { browser, page } = await openDeck(renderHtml, { width: 1920, height: 1080 });
   try {
     const meta = await measure(page);
     if (!meta || !meta.w || !meta.h) throw new Error(`no slide matched selector ${selector}`);

@@ -1,26 +1,35 @@
 #!/usr/bin/env node
 /**
- * narration.mjs - the embedded narration model of a *.ppt.html deck.
+ * narration.mjs - helpers for the per-slide <ppt-narration> elements of a *.ppt.html deck.
  *
- * The narration lives inside the deck itself:
- *   <script type="application/json" id="aiti-ppt-narration">{ ... }</script>
- * so a project stays one portable HTML file (no sidecar, no hidden dir).
+ * Narration data lives ONLY in each `.slide`'s custom element (no embedded JSON block):
  *
- * Per slide:
- *   text        narration, supports break points: [[pause 1.5]] / [[pause 800ms]] / [[pause]]
- *   durationMs  total on-screen time for the slide (pauses included); 0/absent = fit to speech
- *   audio       optional recorded voice (relative path under <deck>.assets/)
- *   subtitle    optional subtitle text (e.g. ASR of `audio`)
+ *   <ppt-narration source="tts|record|upload"
+ *     duration="12000" audio-duration="12400"
+ *     src="deck-1a2b3c4d.ppt.assets/narration-<hash>.webm"
+ *     mime="audio/webm" recorded="2026-12-30T08:15:30Z"
+ *     subtitle="ASR text">解说词文本，支持 [[pause 1.5]] 断句点</ppt-narration> cjk-ok
+ *
+ * Attributes:
+ *   source          tts (default) | record | upload
+ *   duration        on-screen duration for the slide in ms (0/absent = fit to speech)
+ *   audio-duration  recorded/attached clip length in ms
+ *   src             audio clip relative to the deck; recorded/uploaded clips live in
+ *                   <stem>-<hash8>.ppt.assets/; published TTS clips are materialized on the copy
+ *   mime            audio MIME (record/upload)
+ *   recorded        ISO timestamp of recording/attachment
+ *   subtitle        optional subtitle text (e.g. ASR result)
+ *   inner text      narration script (plain text)
  *
  * Library + small CLI:
- *   node scripts/narration.mjs deck.html [--json] [--generate] [--write]
- *   node scripts/narration.mjs deck.html --set-duration 2=12s
+ *   node scripts/narration.mjs deck.html [--json] [--set-duration 2=12s]
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
+import { applyNarrationUpdates, readNarrationElements } from "./ppt-elements.mjs";
 
-export const NARRATION_ID = "aiti-ppt-narration";
 export const DEFAULT_PAUSE_MS = 1000;
+export { readNarrationElements };
 
 /**
  * Split narration text into text/pause segments.
@@ -73,23 +82,6 @@ export function pauseMs(text) {
   return segmentNarration(text).filter((s) => s.type === "pause").reduce((n, s) => n + s.ms, 0);
 }
 
-/** Read the embedded narration object, or null. */
-export function readNarration(html) {
-  const m = String(html || "").match(new RegExp(`<script[^>]*id=["']${NARRATION_ID}["'][^>]*>([\\s\\S]*?)</script>`, "i"));
-  if (!m) return null;
-  try { return JSON.parse(m[1]); } catch { return null; }
-}
-
-/** Write/replace the embedded narration object, preserving the rest of the HTML verbatim. */
-export function writeNarration(html, narration) {
-  const src = String(html || "");
-  const block = `<script type="application/json" id="${NARRATION_ID}">\n${JSON.stringify(narration, null, 2)}\n</script>`;
-  const re = new RegExp(`<script[^>]*id=["']${NARRATION_ID}["'][^>]*>[\\s\\S]*?</script>`, "i");
-  if (re.test(src)) return src.replace(re, block);
-  if (/<\/body>/i.test(src)) return src.replace(/<\/body>/i, `${block}\n</body>`);
-  return src + "\n" + block;
-}
-
 /** Plain narration draft from a slide's visible text; tables are summarized per row instead of read cell by cell. */
 export function narrationFromSlide(slideEl) {
   const clean = (v) => String(v || "").replace(/\s+/g, " ").trim();
@@ -101,6 +93,7 @@ export function narrationFromSlide(slideEl) {
   // Visible text in document order (outermost blocks only, so nested p/li don't repeat).
   const blocks = [...slideEl.querySelectorAll("h1, h2, h3, p, li, blockquote, figcaption, dt, dd")]
     .filter((el) => !el.closest("table"))
+    .filter((el) => !el.closest("ppt-narration"))
     .filter((el) => {
       let p = el.parentElement;
       while (p && p !== slideEl) {
@@ -139,38 +132,11 @@ export function narrationFromSlide(slideEl) {
   return text;
 }
 
-/** Draft narration for every slide (never written back automatically). */
-export function autoNarration(html) {
+/** Draft narration text per slide from visible slide content (never written back automatically). */
+export function autoNarrationSlides(html) {
   const dom = new JSDOM(String(html || ""));
   const slides = [...dom.window.document.querySelectorAll(".slide")];
-  return {
-    version: 1,
-    voice: "",
-    rate: 1,
-    slides: slides.map((s) => ({ text: narrationFromSlide(s), durationMs: 0 })),
-  };
-}
-
-/** Normalize a narration object: one entry per slide, numeric durations, trimmed text. */
-export function normalizeNarration(narration, slideCount) {
-  const src = narration && typeof narration === "object" ? narration : {};
-  const slides = Array.isArray(src.slides) ? src.slides : [];
-  const out = {
-    version: 1,
-    voice: typeof src.voice === "string" ? src.voice : "",
-    rate: Number(src.rate) > 0 ? Number(src.rate) : 1,
-    slides: [],
-  };
-  for (let i = 0; i < slideCount; i++) {
-    const s = slides[i] || {};
-    out.slides.push({
-      text: typeof s.text === "string" ? s.text : "",
-      durationMs: Number(s.durationMs) > 0 ? Math.round(Number(s.durationMs)) : 0,
-      ...(s.audio ? { audio: String(s.audio) } : {}),
-      ...(s.subtitle ? { subtitle: String(s.subtitle) } : {}),
-    });
-  }
-  return out;
+  return slides.map((s) => ({ text: narrationFromSlide(s), durationMs: 0 }));
 }
 
 // ---------------- CLI ----------------
@@ -180,38 +146,44 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const has = (f) => argv.includes(f);
   const valueOf = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
   if (!file) {
-    console.error("usage: node scripts/narration.mjs <deck.html> [--json] [--generate] [--write] [--set-duration N=12s]");
+    console.error("usage: node scripts/narration.mjs <deck.html> [--json] [--set-duration N=12s]");
     process.exit(2);
   }
   let html = readFileSync(file, "utf8");
-  let narration = readNarration(html);
-  if (!narration || has("--generate")) {
-    narration = autoNarration(html);
-    if (has("--write")) {
-      html = writeNarration(html, narration);
-      writeFileSync(file, html);
-    }
-  }
   const setDur = valueOf("--set-duration");
   if (setDur) {
     const m = String(setDur).match(/^(\d+)\s*=\s*(.+)$/);
     if (!m) { console.error("--set-duration expects N=12s (1-based slide number)"); process.exit(2); }
-    const dom = new JSDOM(html);
-    narration = normalizeNarration(narration, dom.window.document.querySelectorAll(".slide").length);
+    const slides = readNarrationElements(html);
     const idx = Number(m[1]) - 1;
-    if (!narration.slides[idx]) { console.error(`no slide ${m[1]}`); process.exit(2); }
-    narration.slides[idx].durationMs = parseDuration(m[2]);
-    html = writeNarration(html, narration);
-    writeFileSync(file, html);
+    if (idx < 0 || idx >= slides.length) { console.error(`no slide ${m[1]}`); process.exit(2); }
+    const ms = parseDuration(m[2]);
+    const res = applyNarrationUpdates(html, [{ index: idx, duration: ms }], { filePath: file });
+    html = String(res.html);
+    const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+    writeFileSync(tmp, html, "utf8");
+    renameSync(tmp, file);
   }
-  if (has("--json")) console.log(JSON.stringify(narration, null, 2));
+  const narrations = readNarrationElements(html);
+  const slides = new JSDOM(html).window.document.querySelectorAll(".slide").length;
+  let autoSlides = [];
+  try { autoSlides = autoNarrationSlides(html); } catch { /* ignore */ }
+  const rows = narrations.map((n, i) => ({
+    index: i + 1,
+    source: n?.source || "tts",
+    ...(n?.src ? { src: n.src } : {}),
+    durationMs: n?.duration || 0,
+    ...(n?.audioDuration ? { audioDurationMs: n.audioDuration } : {}),
+    ...(n?.subtitle ? { subtitle: n.subtitle } : {}),
+    text: n?.text || autoSlides[i]?.text || "",
+    explicit: !!n,
+  }));
+  if (has("--json")) console.log(JSON.stringify({ slideCount: slides, slides: rows }, null, 2));
   else {
-    const dom = new JSDOM(html);
-    const slides = dom.window.document.querySelectorAll(".slide").length;
-    console.log(`narration: ${narration.slides.length} slide(s) in ${file} (deck has ${slides})`);
-    narration.slides.forEach((s, i) => {
-      const pauses = segmentNarration(s.text).filter((x) => x.type === "pause").length;
-      console.log(`  ${i + 1}. ${s.durationMs ? (s.durationMs / 1000).toFixed(1) + "s" : "auto"} - ${stripPauses(s.text).slice(0, 60)}${pauses ? ` (+${pauses} pause)` : ""}${s.audio ? " [audio]" : ""}`);
+    console.log(`narration: ${rows.length} entry(ies) in ${file} (deck has ${slides} slides, element-based)`);
+    rows.forEach((r) => {
+      const pauses = segmentNarration(r.text).filter((x) => x.type === "pause").length;
+      console.log(`  ${r.index}. ${r.durationMs ? (r.durationMs / 1000).toFixed(1) + "s" : "auto"} · ${r.source}${r.src ? ` (${r.src})` : ""} - ${stripPauses(r.text).slice(0, 60)}${pauses ? ` (+${pauses} pause)` : ""}`);
     });
   }
 }

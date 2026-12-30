@@ -167,10 +167,18 @@ ${BESPOKE_LIB}
   var stage = document.getElementById('ppt-stage');
   var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
   if (!slides.length) return;
-  var narration = {};
-  try { narration = JSON.parse((document.getElementById('aiti-ppt-narration') || {}).textContent || '{}'); } catch (e) {}
-  var notes = narration.slides || [];
-  var siteHasVoice = ${hasVoice ? "true" : "false"} && notes.some(function (n) { return n && (n.audio || String(n.text || '').trim()); });
+  var narrEls = slides.map(function (s) { return s.querySelector('ppt-narration'); });
+  var notes = narrEls.map(function (el) {
+    if (!el) return {};
+    return {
+      text: String(el.textContent || '').trim(),
+      durationMs: Number(el.getAttribute('duration')) || 0,
+      subtitle: el.getAttribute('subtitle') || ''
+    };
+  });
+  var recordings = narrEls.map(function (el) { return el ? String(el.getAttribute('src') || '').trim() : ''; });
+  var recDurations = narrEls.map(function (el) { return el ? (Number(el.getAttribute('audio-duration')) || 0) : 0; });
+  var siteHasVoice = notes.some(function (n) { return n && String(n.text || '').trim(); }) || recordings.some(Boolean);
   var voiceOn = siteHasVoice && cfg.voice !== false;
   var speed = 1;
   var SPEEDS = [0.75, 1, 1.25, 1.5, 2];
@@ -179,7 +187,7 @@ ${BESPOKE_LIB}
   var autoMs = Number(cfg.autoplayMs) > 0 ? Number(cfg.autoplayMs) : 5000;
   var loop = cfg.loop === true;
   var token = 0, audio = null, audioResolve = null;
-  var baseRate = Number(narration.rate) > 0 ? Number(narration.rate) : 1;
+  var baseRate = 1;
   var current = 0, overlaysOpen = 0;
   var startedAt = Date.now();
   var idleTimer = null;
@@ -372,6 +380,7 @@ ${BESPOKE_LIB}
   function estimateMs(n, i) {
     var explicit = Number(n && n.durationMs) || 0;
     if (explicit > 0) return explicit;
+    if (recDurations[i] > 0) return recDurations[i] + 900;
     var parsed = pauseParse(n && n.text ? n.text : '');
     if (!parsed.clean.trim() && !parsed.pause && slides[i]) parsed = pauseParse(String(slides[i].textContent || '').replace(/\\s+/g, ' ').trim());
     var chars = String(parsed.clean || '').replace(/\\s+/g, '').length;
@@ -425,11 +434,12 @@ ${BESPOKE_LIB}
     var n = notes[i] || {};
     var t0 = performance.now();
     var hasText = String(n.text || '').trim();
-    var wantVoice = voiceOn && siteHasVoice && !!(n.audio || hasText);
+    var rec = recordings[i] || '';
+    var wantVoice = voiceOn && siteHasVoice && !!(rec || hasText);
     var spoke = false, blocked = false;
     if (wantVoice) {
-      if (n.audio) {
-        var ar = await playAudio(n.audio, tk);
+      if (rec) {
+        var ar = await playAudio(rec, tk);
         if (tk !== token) return;
         if (ar.ok) spoke = true;
         else if (hasText) {
@@ -586,7 +596,7 @@ ${BESPOKE_LIB}
     var t = e.changedTouches[0], dx = t.clientX - tx, dy = t.clientY - ty;
     if (Math.abs(dx) > 46 && Math.abs(dx) > Math.abs(dy)) { if (dx < 0) next(); else prev(); }
   }, { passive: true });
-  if (siteHasVoice && notes.length && cfg.autoplay) setAuto(true);
+  if (siteHasVoice && cfg.autoplay) setAuto(true);
   showChrome();
   window.__aitiPlayer = { engine: 'bespoke', deck: deck, go: go, next: next, prev: prev };
 })();

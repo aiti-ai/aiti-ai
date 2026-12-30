@@ -66,7 +66,8 @@
   ],
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.62",
-    "@aiti-ai/ppt-deck": "^0.1.8"
+    "@aiti-ai/ppt-deck": "^0.1.8",
+    "trash": "^10.1.1"
   },
   "devDependencies": {
     "vite": "^6.4.3",

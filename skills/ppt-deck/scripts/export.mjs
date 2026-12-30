@@ -23,7 +23,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import JSZip from "jszip";
 import PptxGenJS from "pptxgenjs";
-import { openDeck, launchBrowser, deckFileUrl, parseArgs, num, fmtBytes, withExt, patchDomToPptxBundleSource } from "./lib.mjs";
+import { openDeck, launchBrowser, deckFileUrl, parseArgs, num, fmtBytes, withExt, patchDomToPptxBundleSource, prepareSyncedDeck } from "./lib.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -40,6 +40,10 @@ if (!existsSync(html)) {
   console.error(`input not found: ${html}`);
   process.exit(2);
 }
+// Sync ppt-* custom elements on a temp copy so exports never carry stale page numbers/styles.
+const syncedDeck = prepareSyncedDeck(html);
+const renderHtml = syncedDeck.path;
+process.on("exit", () => syncedDeck.cleanup());
 
 const out = withExt(path.resolve(args.output || html.replace(/\.[^.]+$/, "") + ".pptx"), ".pptx");
 const selector = args.selector || ".slide";
@@ -47,7 +51,7 @@ const started = Date.now();
 
 /** Measure the first slide (imported decks keep their native size) and read hidden flags. */
 async function detectSlideInfo() {
-  const { browser, page } = await openDeck(html, { width: 1920, height: 1080 });
+  const { browser, page } = await openDeck(renderHtml, { width: 1920, height: 1080 });
   try {
     return await page.evaluate((sel) => {
       const els = [...document.querySelectorAll(sel)];
@@ -102,7 +106,7 @@ async function runEditable() {
     const context = await browser.newContext({ viewport: { width: browserWidth, height: browserHeight }, deviceScaleFactor: 1 });
     context.setDefaultTimeout(900000);
     const page = await context.newPage();
-    await page.goto(deckFileUrl(html), { waitUntil: "networkidle", timeout: 300000 });
+    await page.goto(deckFileUrl(renderHtml), { waitUntil: "networkidle", timeout: 300000 });
     await page.evaluate(async () => { if (document.fonts?.ready) await document.fonts.ready; return true; });
     await page.addScriptTag({ path: bundleFile });
     const hasLib = await page.evaluate(() => typeof window.domToPptx !== "undefined");
@@ -159,7 +163,7 @@ async function runImage() {
   const layoutName = "PPT_DECK_CUSTOM";
   pptx.defineLayout({ name: layoutName, width: widthIn, height: heightIn });
   pptx.layout = layoutName;
-  const { browser, page } = await openDeck(html, { width: browserWidth, height: browserHeight });
+  const { browser, page } = await openDeck(renderHtml, { width: browserWidth, height: browserHeight });
   try {
     const slides = await page.$$(selector);
     if (!slides.length) throw new Error(`no elements matched ${selector}`);

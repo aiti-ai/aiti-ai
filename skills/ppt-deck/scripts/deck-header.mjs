@@ -9,7 +9,7 @@
 export const DECK_MARKER_PREFIX = "<!-- aiti-ppt-deck:";
 export const DECK_MARKER_VERSION = 1;
 export const DECK_AI_HINT_PREFIX = "<!-- aiti-ppt-deck-ai:";
-export const DECK_AI_HINT_VERSION = 1;
+export const DECK_AI_HINT_VERSION = 2;
 export const DECK_AI_HINT_SPEC_URL = "https://aiti.pw/guide/ppt-html-spec.html";
 
 export function deckMarkerLine(version = DECK_MARKER_VERSION) {
@@ -21,7 +21,10 @@ export function deckAiHintBlock(version = DECK_AI_HINT_VERSION) {
   AI authoring note: this is a .ppt.html slide deck (aiti-ppt v1). Each slide is one .slide
   block, fixed 1920x1080 px (or the imported native size), position:relative; overflow:hidden.
   Use fixed-px layout, real text elements and data-pptx-notes="..." for speaker notes.
-  Images: https (CORS) or data: URI. Narration: aiti-ppt-narration JSON block.
+  Images: https (CORS), relative asset paths or data: URI. Narration: per-slide <ppt-narration>
+  custom elements (script text + timing/subtitle + audio source).
+  Elements (optional): ppt-background / ppt-header / ppt-footer / ppt-page-number / ppt-narration
+  in slides (attributes are the config); run scripts/ppt-elements.mjs sync after manual edits.
   Keep this note and the byte-0 deck marker; leave the data-aiti-player block untouched.
   Full spec: ${DECK_AI_HINT_SPEC_URL}
 -->`;

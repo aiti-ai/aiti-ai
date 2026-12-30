@@ -20,8 +20,9 @@ This extension is part of the **aiti** ecosystem — a personal AI development w
 - Export PDF in two modes: **formatted** (selectable text, vectors and links via
   Chromium print-to-PDF) or **image** (one full-slide PNG per page, highest
   fidelity); hidden slides are skipped in both modes.
-- Per-slide narration: text with break points (`[[pause 1.5]]`), total duration,
-  recorded audio (ASR can turn it into subtitles).
+- Per-slide narration in `<ppt-narration>` elements: text with break points (`[[pause 1.5]]`),
+  slide duration/subtitle, TTS source (pre-generate & audition) or user recording/attached audio
+  (recorded audio wins over TTS; ASR can turn recordings into subtitles; restore to TTS anytime).
 - Optional AI repair after import/export: both files are handed to the chat agent
   together with the toolkit docs.
 - Deck library per workspace, video export through Video Studio, and static
@@ -103,6 +104,19 @@ This extension is part of the **aiti** ecosystem — a personal AI development w
   `baseMtimeMs` for full-html mode. `node tools/patch-slide.mjs --deck <path>
   --index <n> --html <file>` replaces one slide atomically (used by the AI
   conflict merge flow).
+
+- **Page setup (header / footer / background / page number)**: per-slide custom elements
+  `<ppt-background>`, `<ppt-header>`, `<ppt-footer>`, `<ppt-page-number>` configured by attributes
+  (PPTX placeholder/field model, no central config block). The panel's 页面设置 tab applies header/
+  footer text, standard-CSS typography, page numbers (`{n}`, `{total}`, `{subtotal}`, zero-pad
+  `{n:2}`, `mode=normal|hold|skip`, `start`) and background presets (solid/gradient/paper/dots/
+  grid/blueprint/glow/image) to all / missing / current slides. Sync runs at edit time so page
+  numbers stay current across page add/duplicate/delete/hide; backgrounds are pure derived CSS and
+  work in preview, present, PDF/PPTX/video exports, published sites and direct browser opening.
+  Uploaded background images ≤ 64 KB are inlined as data URLs; larger images live in
+  `<stem>-<hash8>.ppt.assets/` (hash-named, `meta.json` records the source filename; rename moves
+  the dir and rewrites references; copying creates its own copy). The publish/generate-site dialog
+  has an **inline everything as data URL** option for a single-file site (`--inline-assets`).
 
 ## Requirements
 

@@ -31,8 +31,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { JSDOM } from "jsdom";
-import { readNarration } from "./narration.mjs";
-import { parseArgs } from "./lib.mjs";
+import { parseArgs, syncDeckHtml } from "./lib.mjs";
 import { listPlayers, normalizePlayerSpec, renderPlayer, resolvePlayer } from "./players/index.mjs";
 
 function escapeHtml(s) {
@@ -45,8 +44,8 @@ function fill(template, values) {
   return out;
 }
 
-/** Local files referenced by the deck (img src, css url(), narration audio), relative to its dir. */
-function collectRefs(html, narration, deckDir) {
+/** Local files referenced by the deck (img src, css url(), <ppt-narration src>), relative to its dir. */
+function collectRefs(html, deckDir) {
   const refs = new Set();
   const add = (u) => {
     const s = String(u || "").trim().replace(/^['"]|['"]$/g, "");
@@ -55,12 +54,13 @@ function collectRefs(html, narration, deckDir) {
     refs.add(s.split(/[?#]/)[0]);
   };
   for (const m of html.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/gi)) add(m[1]);
+  for (const m of html.matchAll(/<ppt-background\b[^>]*\bimage=["']([^"']+)["']/gi)) add(m[1]);
+  for (const m of html.matchAll(/<ppt-narration\b[^>]*\bsrc=["']([^"']+)["']/gi)) add(m[1]);
   for (const m of html.matchAll(/url\(([^)]+)\)/gi)) add(m[1]);
-  for (const s of narration?.slides || []) if (s.audio) add(s.audio);
   return [...refs].filter((r) => existsSync(path.resolve(deckDir, r)));
 }
 
-const args = parseArgs(process.argv.slice(2), { booleans: ["keep-scripts", "push", "deploy", "no-voice"], aliases: { o: "out" } });
+const args = parseArgs(process.argv.slice(2), { booleans: ["keep-scripts", "push", "deploy", "no-voice", "inline-assets"], aliases: { o: "out" } });
 const deck = args._[0];
 if (!deck || !existsSync(deck)) {
   console.error("usage: node scripts/publish.mjs <deck.ppt.html> [--out DIR] [--target local|github-pages|edgeone]");
@@ -109,17 +109,19 @@ if (!playerSpec) {
 }
 
 const raw = readFileSync(deckAbs, "utf8");
-const narration = readNarration(raw) || { version: 1, slides: [] };
 const includeVoice = !args["no-voice"];
-const dom = new JSDOM(raw);
+// Sync ppt-* custom elements in memory so the published site never carries stale page numbers/styles.
+const syncedElements = syncDeckHtml(raw, deckAbs);
+const dom = new JSDOM(syncedElements.html);
 const doc = dom.window.document;
 const title = String(args.title || doc.title || doc.querySelector("h1")?.textContent || stem).trim();
-const styles = [...doc.querySelectorAll("style:not([data-aiti-player-style])")].map((s) => s.textContent || "").join("\n");
+let styles = [...doc.querySelectorAll("style:not([data-aiti-player-style])")].map((s) => s.textContent || "").join("\n");
 const allSlides = [...doc.querySelectorAll(".slide")];
 if (!allSlides.length) {
   console.error("no .slide elements found in " + deck);
   process.exit(1);
 }
+// Narration text/timing/audio source live in each slide's <ppt-narration> element.
 // Hidden slides (data-pptx-hidden="1") are skipped like in the PPTX/PDF exports.
 const visibleIdx = allSlides.map((s, i) => (s.getAttribute("data-pptx-hidden") === "1" ? -1 : i)).filter((i) => i >= 0);
 const hiddenSkipped = allSlides.length - visibleIdx.length;
@@ -128,30 +130,45 @@ if (!slides.length) {
   console.error("all .slide elements are hidden (data-pptx-hidden=\"1\"); nothing to publish");
   process.exit(1);
 }
-const origNarrationSlides = Array.isArray(narration.slides) ? narration.slides : [];
-const siteNarration = {
-  ...narration,
-  ...(includeVoice ? {} : { siteVoice: false }),
-  slides: visibleIdx.map((orig) => {
-    const out = { ...(origNarrationSlides[orig] || {}) };
-    if (!includeVoice) delete out.audio;
-    return out;
-  }),
-};
-for (const s of slides) if (!args["keep-scripts"]) for (const sc of s.querySelectorAll("script")) sc.remove();
-const slidesHtml = slides.map((s) => s.outerHTML).join("\n");
+for (const s of slides) {
+  if (!includeVoice) for (const n of [...s.querySelectorAll("ppt-narration")]) n.remove();
+  if (!args["keep-scripts"]) for (const sc of [...s.querySelectorAll("script")]) sc.remove();
+}
+let slidesHtml = slides.map((s) => s.outerHTML).join("\n");
 
 mkdirSync(outDir, { recursive: true });
-for (const ref of collectRefs(slidesHtml + styles, siteNarration, deckDir)) {
-  const src = path.resolve(deckDir, ref);
-  const dst = path.resolve(outDir, ref);
-  if (!dst.startsWith(outDir + path.sep) || !statSync(src).isFile()) continue;
-  mkdirSync(path.dirname(dst), { recursive: true });
-  copyFileSync(src, dst);
+const inlineAssets = args["inline-assets"] === true;
+let inlinedAssets = 0;
+if (inlineAssets) {
+  // Single-file site: inline every referenced local asset as a data URL inside index.html.
+  const MIME_BY_EXT = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml",
+    ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".webm": "audio/webm",
+    ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf",
+  };
+  for (const ref of collectRefs(slidesHtml + styles, deckDir)) {
+    const src = path.resolve(deckDir, ref);
+    if (!src.startsWith(deckDir + path.sep) || !existsSync(src) || !statSync(src).isFile()) continue;
+    const buf = readFileSync(src);
+    const mime = MIME_BY_EXT[path.extname(ref).toLowerCase()] || "application/octet-stream";
+    const dataUrl = `data:${mime};base64,${buf.toString("base64")}`;
+    slidesHtml = slidesHtml.split(ref).join(dataUrl);
+    styles = styles.split(ref).join(dataUrl);
+    inlinedAssets++;
+  }
+} else {
+  for (const ref of collectRefs(slidesHtml + styles, deckDir)) {
+    const src = path.resolve(deckDir, ref);
+    const dst = path.resolve(outDir, ref);
+    if (!dst.startsWith(outDir + path.sep) || !statSync(src).isFile()) continue;
+    mkdirSync(path.dirname(dst), { recursive: true });
+    copyFileSync(src, dst);
+  }
 }
 
-const totalMs = (siteNarration.slides || []).reduce((n, s) => n + (Number(s.durationMs) || 0), 0);
-const hasVoice = includeVoice && (siteNarration.slides || []).some((s) => s && (s.audio || String(s.text || "").trim()));
+const slideNarrEls = slides.map((s) => s.querySelector("ppt-narration"));
+const totalMs = slideNarrEls.reduce((n, el) => n + (Number(el?.getAttribute("duration")) || 0), 0);
+const hasVoice = includeVoice && slideNarrEls.some((el) => !!el && (!!String(el.textContent || "").trim() || !!String(el.getAttribute("src") || "").trim()));
 try {
   player = renderPlayer({
     player: args.player || "classic",
@@ -180,7 +197,6 @@ ${String(player.css).replace(/<\/style/gi, "<\\/style")}
 </head>
 <body>
 ${player.markup}
-<script type="application/json" id="aiti-ppt-narration">${JSON.stringify(siteNarration).replace(/<\/script/gi, "<\\/script")}</script>
 <script type="application/json" id="aiti-player-config">${JSON.stringify(player.config).replace(/</g, "\\u003c")}</script>
 <script>${String(player.js).replace(/<\/script/gi, "<\\/script")}</script>
 ${player.customJs ? `<script>${String(player.customJs).replace(/<\/script/gi, "<\\/script")}</script>` : ""}
@@ -189,13 +205,13 @@ ${player.customJs ? `<script>${String(player.customJs).replace(/<\/script/gi, "<
 `;
 writeFileSync(path.join(outDir, "index.html"), page);
 writeFileSync(path.join(outDir, "manifest.json"), JSON.stringify({
-  title, source: deckAbs, slides: slides.length, narrationSlides: (siteNarration.slides || []).length,
-  hiddenSkipped, voiceIncluded: includeVoice, totalDurationMs: totalMs, generatedAt: new Date().toISOString(),
+  title, source: deckAbs, slides: slides.length, narrationSlides: slideNarrEls.filter((el) => !!el).length,
+  hiddenSkipped, voiceIncluded: includeVoice, elementsSynced: !!syncedElements.stale, inlineAssets, inlinedAssets, totalDurationMs: totalMs, generatedAt: new Date().toISOString(),
   player: { id: player.id, engine: player.engine, theme: player.theme, accent: player.accent, ...(player.custom ? { custom: true, name: player.name || "" } : {}) },
 }, null, 2));
 
 console.log(`published bundle: ${outDir}`);
-console.log(`  index.html + ${slides.length} slide(s)${hiddenSkipped ? ` (${hiddenSkipped} hidden skipped)` : ""} + narration ${(siteNarration.slides || []).length} page(s) · player ${player.id}`);
+console.log(`  index.html + ${slides.length} slide(s)${hiddenSkipped ? ` (${hiddenSkipped} hidden skipped)` : ""} + narration ${slideNarrEls.filter((el) => !!el).length} page(s) · player ${player.id}${inlineAssets ? ` · inlined ${inlinedAssets} asset(s)` : ""}`);
 if (totalMs) console.log(`  planned duration: ${(totalMs / 1000).toFixed(1)}s`);
 
 if (target === "github-pages") {

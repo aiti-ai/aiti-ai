@@ -27,9 +27,10 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, write
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "./lib.mjs";
+import { parseArgs, syncDeckHtml } from "./lib.mjs";
 import { JSDOM } from "jsdom";
-import { readNarration, autoNarration, normalizeNarration, pauseMs, stripPauses } from "./narration.mjs";
+import { autoNarrationSlides, pauseMs, stripPauses } from "./narration.mjs";
+import { parseNarrationElement } from "./ppt-elements.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -106,7 +107,8 @@ if (!shotFiles.length) {
 }
 // Hidden slides are skipped; align narration entries with the visible shots.
 const raw = readFileSync(deckAbs, "utf8");
-const dom = new JSDOM(raw);
+const synced = syncDeckHtml(raw, deckAbs).html;
+const dom = new JSDOM(synced);
 const allSlideEls = [...dom.window.document.querySelectorAll(".slide")];
 const visibleIdx = allSlideEls.map((el, i) => (el.getAttribute("data-pptx-hidden") === "1" ? -1 : i)).filter((i) => i >= 0);
 const hiddenSkipped = allSlideEls.length - visibleIdx.length;
@@ -141,30 +143,30 @@ const assetsDir = path.join(projectDir, "assets");
 
 // slide images + optional recorded narration audio
 shotFiles.forEach((f, i) => copyFileSync(path.join(shotDir, f), path.join(assetsDir, `slide-${i + 1}.png`)));
-const rawNarration = readNarration(raw);
-const origNarrationSlides = rawNarration && Array.isArray(rawNarration.slides) ? rawNarration.slides : [];
-// Hidden slides are skipped: reuse the narration entries of the visible slides only.
-let narration = { ...(rawNarration || {}), slides: visibleIdx.map((orig) => origNarrationSlides[orig] || {}) };
-const hasSpeech = narration.slides.some((s) => s && (String(s.text || "").trim() || s.audio));
-if (!hasSpeech) {
-  // No narration block (or only silent timing data): draft one from each slide's
-  // visible text so the video still gets TTS voice + burned subtitles.
-  const auto = autoNarration(raw);
-  const autoSlides = Array.isArray(auto.slides) ? auto.slides : [];
-  const merged = visibleIdx.map((orig) => ({
-    ...(origNarrationSlides[orig] || {}),
-    text: autoSlides[orig]?.text ?? autoSlides[visibleIdx.indexOf(orig)]?.text ?? "",
-  }));
-  narration = normalizeNarration({ ...(narration || {}), slides: merged }, merged.length);
-} else {
-  narration = normalizeNarration(narration, narration.slides.length);
-}
+// Per-slide narration lives in <ppt-narration>: recording src wins, otherwise TTS from text.
+const recordings = visibleIdx.map((orig) => {
+  const el = allSlideEls[orig]?.querySelector("ppt-narration");
+  return el ? parseNarrationElement(el.outerHTML) : null;
+});
+const autoSlides = autoNarrationSlides(synced);
+const narrations = visibleIdx.map((orig, i) => {
+  const rec = recordings[i];
+  const text = String((rec ? rec.text : autoSlides[orig]?.text) || "").trim();
+  return {
+    text,
+    source: rec?.source || "tts",
+    src: rec?.src || "",
+    durationMs: Number(rec?.duration) || 0,
+    audioDuration: Number(rec?.audioDuration) || 0,
+    subtitle: rec?.subtitle || "",
+  };
+});
 const audioFiles = new Map();
-for (let i = 0; i < narration.slides.length; i++) {
-  const a = narration.slides[i]?.audio;
+for (let i = 0; i < narrations.length; i++) {
+  const a = narrations[i].src;
   if (!a) continue;
   const src = path.resolve(deckDir, a);
-  if (!existsSync(src)) continue;
+  if (!src.startsWith(deckDir + path.sep) || !existsSync(src)) continue;
   const ext = path.extname(src) || ".mp3";
   const name = `slide-${i + 1}${ext}`;
   copyFileSync(src, path.join(assetsDir, name));
@@ -182,7 +184,7 @@ scene.name = projectName;
 //   - media image + narration lets VS synthesize the voice; subtitle.mode "tts" splits cues
 //   - no explicit duration -> omit durationMs and let VS fit the narration
 const mapping = shotFiles.map((_f, i) => {
-  const n = narration.slides[i] || {};
+  const n = narrations[i] || {};
   const text = stripPauses(n.text || "");
   const subtitle = String(n.subtitle || text || "").trim();
   const explicit = Number(n.durationMs) || 0;
@@ -191,7 +193,7 @@ const mapping = shotFiles.map((_f, i) => {
   // plus pauses and a tail, and let the user pin an exact duration when needed.
   const estimate = Math.max(3500, Math.round(text.length * 250 + pauseMs(n.text || "") + 1000));
   if (audioFiles.has(i)) {
-    const audioMs = probeAudioMs(path.join(assetsDir, String(audioFiles.get(i))));
+    const audioMs = probeAudioMs(path.join(assetsDir, String(audioFiles.get(i)))) || Number(n.audioDuration) || 0;
     const durationMs = explicit || (audioMs ? audioMs + 600 : estimate);
     return {
       action: "media", kind: "audio", src: `assets/${audioFiles.get(i)}`, poster: `assets/slide-${i + 1}.png`,
@@ -221,10 +223,11 @@ if (rec.code !== 0 || !videoPath || !existsSync(videoPath)) {
   process.exit(1);
 }
 copyFileSync(videoPath, out);
-const summary = { ok: true, deck: deckAbs, project: projectKey, projectDir, video: out, source: videoPath, slides: shotFiles.length, hiddenSkipped, narrationSlides: narration.slides.length, mapping: mapping.map((s, i) => ({ slide: i + 1, mode: s.mode, durationMs: s.durationMs || null, subtitle: !!s.subtitle })) };
+const narrationCount = narrations.filter((n) => n.text || n.src).length;
+const summary = { ok: true, deck: deckAbs, project: projectKey, projectDir, video: out, source: videoPath, slides: shotFiles.length, hiddenSkipped, narrationSlides: narrationCount, mapping: mapping.map((s, i) => ({ slide: i + 1, mode: s.mode, durationMs: s.durationMs || null, subtitle: !!s.subtitle })) };
 if (args.json) console.log(JSON.stringify(summary));
 else {
   console.log(`video exported: ${out}`);
   console.log(`  project ${projectKey} (${projectDir})`);
-  console.log(`  ${shotFiles.length} slide(s)${hiddenSkipped ? ` (${hiddenSkipped} hidden skipped)` : ""}, narration ${narration.slides.length} page(s)`);
+  console.log(`  ${shotFiles.length} slide(s)${hiddenSkipped ? ` (${hiddenSkipped} hidden skipped)` : ""}, narration ${narrationCount} page(s)`);
 }

@@ -220,6 +220,7 @@
     }
     editor.setComponents(payload.html || "");
     protectRoot();
+    protectChrome();
     if (opts.reset) {
       try { editor.UndoManager.clear(); } catch (e) { /* ignore */ }
     }
@@ -324,6 +325,26 @@
       var root = getRoot();
       if (root) root.set({ draggable: false, removable: false, copyable: false, highlightable: false });
     } catch (e) { /* root protection is best-effort */ }
+  }
+
+  /** ppt-* custom elements (background/header/footer/page-number/narration) are read-only in the visual editor. */
+  function lockChromeTree(comp, insideChrome) {
+    if (!comp) return;
+    var tag = "";
+    try { tag = String(comp.get("tagName") || (comp.attributes && comp.attributes.tagName) || "").toLowerCase(); } catch (e) { tag = ""; }
+    var isChrome = insideChrome || /^ppt-(background|header|footer|page-number|narration)$/.test(tag);
+    if (isChrome) {
+      try { comp.set({ draggable: false, removable: false, copyable: false, selectable: false, editable: false, highlightable: false, layerable: false }); } catch (e) { /* ignore */ }
+      try { comp.setLocked && comp.setLocked(true); } catch (e) { /* ignore */ }
+    }
+    try {
+      var kids = comp.components && comp.components();
+      if (kids && kids.length) kids.forEach(function (child) { lockChromeTree(child, isChrome); });
+    } catch (e) { /* ignore */ }
+  }
+
+  function protectChrome() {
+    try { lockChromeTree(getRoot(), false); } catch (e) { /* best effort */ }
   }
 
   function getRoot() {

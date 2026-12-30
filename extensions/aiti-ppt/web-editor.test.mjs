@@ -34,10 +34,9 @@ const deckHtml = `<!DOCTYPE html>
 <style>.slide{width:1920px;height:1080px;position:relative;overflow:hidden}h2{color:#123456;font-size:64px}</style>
 <style id="ppt-deck-image-vars-1">:root{--ppt-img-1:url("data:image/png;base64,AAAA");--ppt-img-2:url("data:image/png;base64,BBBB");}</style>
 </head><body>
-<section class="slide" data-pptx-notes="第一页备注"><h2>第一页</h2><div class="ph" style="background-image:var(--ppt-img-1)"></div></section>
-<section class="slide" data-pptx-hidden="1" data-pptx-notes="隐藏页"><h2>隐藏页</h2></section>
-<section class="slide"><h2>第三页</h2></section>
-<script type="application/json" id="aiti-ppt-narration">{"version":1,"voice":"","rate":1,"slides":[{"text":"a","durationMs":1000},{"text":"b","durationMs":1000},{"text":"c","durationMs":1000}]}</script>
+<section class="slide" data-pptx-notes="第一页备注"><h2>第一页</h2><div class="ph" style="background-image:var(--ppt-img-1)"></div><ppt-narration source="tts" duration="1000">a</ppt-narration></section>
+<section class="slide" data-pptx-hidden="1" data-pptx-notes="隐藏页"><h2>隐藏页</h2><ppt-narration source="tts" duration="1000">b</ppt-narration></section>
+<section class="slide"><h2>第三页</h2><ppt-narration source="tts" duration="1000">c</ppt-narration></section>
 </body></html>`;
 writeFileSync(DECK, deckHtml, "utf8");
 
@@ -132,8 +131,8 @@ test("page operations: duplicate/new insert after index, visibility toggles data
   assert.match(raw1.body.html, /第一页 - 已编辑/);
   let md = await manifest();
   assert.deepEqual(md.hidden, [false, false, true, false]);
-  assert.equal(md.narration.slides.length, 4);
-  assert.equal(md.narration.slides[1].text, "a");
+  assert.equal(md.narrations.length, 4);
+  assert.equal(md.narrations[1].text, "a");
 
   // new blank slide after index 0
   const newRes = await api(["deck", "page", "new"], "deck/page/new", "POST", { path: DECK, index: 0 });
@@ -145,8 +144,8 @@ test("page operations: duplicate/new insert after index, visibility toggles data
   assert.match(newRaw.body.html, /class="slide"/);
   assert.match(newRaw.body.html, /新的一页/);
   md = await manifest();
-  assert.equal(md.narration.slides.length, 5);
-  assert.equal(md.narration.slides[1].text, "");
+  assert.equal(md.narrations.length, 5);
+  assert.equal(md.narrations[1], null);
 
   // visibility toggle on slide 0
   const hideRes = await api(["deck", "page", "visibility"], "deck/page/visibility", "POST", { path: DECK, index: 0, hidden: true });
@@ -172,7 +171,7 @@ test("page operations: duplicate/new insert after index, visibility toggles data
   }
   md = await manifest();
   assert.equal(md.slideCount, 1);
-  assert.equal(md.narration.slides.length, 1);
+  assert.equal(md.narrations.length, 1);
   const lastDel = await api(["deck", "page", "delete"], "deck/page/delete", "POST", { path: DECK, index: 0 });
   assert.equal(lastDel.status, 400);
 });
@@ -252,7 +251,7 @@ test("history list includes previews and restore replays a revision with optimis
 test("publish skips hidden slides and keeps narration aligned", async () => {
   const deck = path.join(WORK, "publish-hidden.ppt.html");
   const out = path.join(WORK, "pub-out");
-  writeFileSync(deck, `<!DOCTYPE html><html><head><style>.slide{width:1920px;height:1080px}</style></head><body>\n<section class="slide"><h1>第一页</h1></section>\n<section class="slide" data-pptx-hidden="1"><h1>隐藏页</h1></section>\n<section class="slide"><h1>第三页</h1></section>\n<script type="application/json" id="aiti-ppt-narration">{"version":1,"voice":"","rate":1,"slides":[{"text":"一","durationMs":1000},{"text":"二","durationMs":2000},{"text":"三","durationMs":3000}]}</script>\n</body></html>`, "utf8");
+  writeFileSync(deck, `<!DOCTYPE html><html><head><style>.slide{width:1920px;height:1080px}</style></head><body>\n<section class="slide"><h1>第一页</h1><ppt-narration source="tts" duration="1000">一</ppt-narration></section>\n<section class="slide" data-pptx-hidden="1"><h1>隐藏页</h1><ppt-narration source="tts" duration="2000">二</ppt-narration></section>\n<section class="slide"><h1>第三页</h1><ppt-narration source="tts" duration="3000">三</ppt-narration></section>\n</body></html>`, "utf8");
   const pub = path.resolve(HERE, "../../skills/ppt-deck/scripts/publish.mjs");
   const stdout = execFileSync(process.execPath, [pub, deck, "--out", out], { encoding: "utf8" });
   assert.match(stdout, /2 slide\(s\) \(1 hidden skipped\)/);

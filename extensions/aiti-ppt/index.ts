@@ -14,15 +14,16 @@
  */
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync, copyFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync, copyFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import trash from "trash";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
 import { browserEnvForChoice, detectSystemBrowsers, effectiveBrowserChoice, readBrowserSettings } from "@aiti-ai/ext-shared/browser-env";
-import { indexDeckFile, readDeckRange, readDeckRegion, resolveSlideVars, patchDeckNarration, patchDeckSlide, withDeckMarker, withDeckHeader, hasDeckMarker, slideHtmlHash, collectSlideVarsCss } from "./deck-index.ts";
-import { BLANK_SLIDE_HTML, insertDeckSlide, deleteDeckSlide, setDeckSlideHidden, readSlideRaw, narrationAfterInsert, narrationAfterDelete } from "./deck-pages.ts";
+import { indexDeckFile, readDeckRange, readDeckRegion, resolveSlideVars, patchDeckSlide, withDeckMarker, withDeckHeader, hasDeckMarker, slideHtmlHash, collectSlideVarsCss } from "./deck-index.ts";
+import { BLANK_SLIDE_HTML, insertDeckSlide, deleteDeckSlide, setDeckSlideHidden, readSlideRaw } from "./deck-pages.ts";
 import { recordRevision, findBaseHtml, hasRevisionWithHash, listHistory, getRevision, shiftHistoryForPageOp } from "./edit-history.ts";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -308,6 +309,196 @@ function slideHiddenFlags(manifest: { slides?: Array<{ hidden?: boolean }> }): b
   return (manifest.slides || []).map((s) => !!s.hidden);
 }
 
+// ---- deck element sync (toolkit scripts/ppt-elements.mjs) ----
+
+const elementsModules = new Map<string, Promise<any>>();
+
+/** Load the toolkit chrome-elements module (rmtime aware cache). */
+function loadElementsModule(skillDir: string): Promise<any> {
+  const file = path.join(skillDir, "scripts", "ppt-elements.mjs");
+  if (!existsSync(file)) return Promise.reject(new Error("ppt-elements.mjs not found (need a newer @aiti-ai/ppt-deck)"));
+  const key = skillDir + ":" + Math.round(statSync(file).mtimeMs);
+  let mod = elementsModules.get(key);
+  if (!mod) {
+    for (const k of elementsModules.keys()) if (k.startsWith(skillDir + ":") && k !== key) elementsModules.delete(k);
+    mod = import(pathToFileURL(file).href);
+    elementsModules.set(key, mod);
+  }
+  return mod;
+}
+
+function atomicWriteText(file: string, text: string): void {
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  writeFileSync(tmp, text, "utf8");
+  renameSync(tmp, file);
+}
+
+/** Sync ppt-* custom elements in a deck file (no-op when the deck has none). */
+async function syncDeckFileElements(file: string, ctx: any): Promise<boolean> {
+  const skill = resolveSkillDir();
+  if (!skill) return false;
+  let mod: any;
+  try { mod = await loadElementsModule(skill.dir); } catch { return false; }
+  const raw = readFileSync(file, "utf8");
+  if (!/<ppt-(?:background|header|footer|page-number|narration)\b|data-ppt-elements/i.test(raw)) return false;
+  try {
+    const res = mod.syncDeckElements(raw, { filePath: file });
+    if (!res?.changed) return false;
+    atomicWriteText(file, String(res.html));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Sync ppt-* elements in an in-memory deck HTML string (used by PUT /deck). */
+async function syncDeckHtmlElements(html: string, filePath: string): Promise<string> {
+  if (!/<ppt-(?:background|header|footer|page-number|narration)\b|data-ppt-elements/i.test(html)) return html;
+  const skill = resolveSkillDir();
+  if (!skill) return html;
+  try {
+    const mod = await loadElementsModule(skill.dir);
+    const res = mod.syncDeckElements(html, { filePath });
+    return res?.changed ? String(res.html) : html;
+  } catch { return html; }
+}
+
+// ---- deck asset directory: <stem>-<sha1(stem)[0..8]>.ppt.assets with meta.json ----
+
+function deckStemOf(file: string): string {
+  return path.basename(file).replace(/\.ppt\.html$/i, "").replace(/\.[^.]+$/, "");
+}
+
+export function deckAssetsDirname(file: string): string {
+  const stem = deckStemOf(file);
+  const hash = createHash("sha1").update(stem, "utf8").digest("hex").slice(0, 8);
+  return `${stem}-${hash}.ppt.assets`;
+}
+
+function readAssetsMeta(dir: string): { source?: string } | null {
+  try { return JSON.parse(readFileSync(path.join(dir, "meta.json"), "utf8")); } catch { return null; }
+}
+
+function writeAssetsMeta(dir: string, sourceBasename: string): void {
+  mkdirSync(dir, { recursive: true });
+  const cur = readAssetsMeta(dir);
+  if (cur && cur.source === sourceBasename) return;
+  writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ version: 1, source: sourceBasename }, null, 2) + "\n", "utf8");
+}
+
+/** Asset directories referenced from deck HTML (e.g. demo-9f2c1a3b.ppt.assets/...). */
+function referencedAssetDirs(html: string): string[] {
+  const out = new Set<string>();
+  const re = /([A-Za-z0-9._-]+)\.ppt\.assets(?=\/)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) {
+    const name = String(m[0] || "");
+    if (!name.includes("..")) out.add(name);
+  }
+  return [...out];
+}
+
+function rewriteAssetDirRefs(html: string, fromDir: string, toDir: string): string {
+  return html.split(`${fromDir}/`).join(`${toDir}/`);
+}
+
+function copyFileInto(src: string, dst: string): void {
+  mkdirSync(path.dirname(dst), { recursive: true });
+  copyFileSync(src, dst);
+}
+
+/** Copy only files this deck actually references from oldDir into newDir. */
+function copyReferencedAssets(html: string, oldName: string, oldDir: string, newDir: string): void {
+  mkdirSync(newDir, { recursive: true });
+  const re = new RegExp(`${oldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/([^"'\\)\\s<>?#]+)`, "g");
+  const done = new Set<string>();
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) {
+    const rel = String(m[1] || "").replace(/&amp;/g, "&");
+    if (!rel || rel.includes("..") || done.has(rel)) continue;
+    done.add(rel);
+    const src = path.resolve(oldDir, rel);
+    if (!src.startsWith(oldDir + path.sep)) continue;
+    if (!existsSync(src) || !statSync(src).isFile()) continue;
+    copyFileInto(src, path.resolve(newDir, rel));
+  }
+}
+
+function mergeMoveDir(oldDir: string, newDir: string): void {
+  mkdirSync(newDir, { recursive: true });
+  const walk = (relBase: string) => {
+    for (const e of readdirSync(path.join(oldDir, relBase), { withFileTypes: true })) {
+      const rel = path.join(relBase, e.name);
+      const src = path.join(oldDir, rel);
+      const dst = path.join(newDir, rel);
+      if (e.isDirectory()) { mkdirSync(dst, { recursive: true }); walk(rel); }
+      else if (e.isFile() && !existsSync(dst)) copyFileInto(src, dst);
+    }
+  };
+  walk("");
+}
+
+/**
+ * Reconcile the deck's asset directory with the deck filename:
+ *  - own old dir (renamed deck / legacy <stem>.ppt.assets) -> move to the new hash dir;
+ *  - another live deck's dir (copy) -> copy only referenced files into our own dir;
+ *  - rewrite internal relative references + keep meta.json source in sync.
+ */
+function ensureDeckAssets(file: string, ctx: any): { changed: boolean; dir: string; action?: string } {
+  void ctx;
+  const deckDir = path.dirname(file);
+  const base = path.basename(file);
+  const desiredName = deckAssetsDirname(file);
+  const desiredDir = path.join(deckDir, desiredName);
+  let html = readFileSync(file, "utf8");
+  let changed = false;
+  let action: string | undefined;
+  const refs = referencedAssetDirs(html).filter((n) => n !== desiredName);
+  for (const name of refs) {
+    const oldDir = path.join(deckDir, name);
+    let oldIsDir = false;
+    try { oldIsDir = existsSync(oldDir) && statSync(oldDir).isDirectory(); } catch { oldIsDir = false; }
+    if (!oldIsDir) continue;
+    const meta = readAssetsMeta(oldDir);
+    const sourceBase = meta?.source ? path.basename(String(meta.source)) : "";
+    const sourceFile = sourceBase ? path.join(deckDir, sourceBase) : "";
+    const liveOther = !!(sourceFile && path.resolve(sourceFile) !== path.resolve(file) && existsSync(sourceFile));
+    if (liveOther) {
+      // Copy: source deck still exists and is a different file -> copy referenced files into our own dir.
+      copyReferencedAssets(html, name, oldDir, desiredDir);
+      writeAssetsMeta(desiredDir, base);
+      html = rewriteAssetDirRefs(html, name, desiredName);
+      changed = true; action = "copied";
+    } else {
+      // Own legacy/renamed dir: move into the new hash dir (merge if destination exists).
+      if (!existsSync(desiredDir)) {
+        renameSync(oldDir, desiredDir);
+      } else {
+        mergeMoveDir(oldDir, desiredDir);
+        rmSync(oldDir, { recursive: true, force: true });
+      }
+      writeAssetsMeta(desiredDir, base);
+      html = rewriteAssetDirRefs(html, name, desiredName);
+      changed = true; action = "moved";
+    }
+  }
+  if (existsSync(desiredDir)) writeAssetsMeta(desiredDir, base);
+  if (changed) atomicWriteText(file, html);
+  return { changed, dir: desiredDir, action };
+}
+
+/** Background uploads up to this size are inlined as data URLs instead of storing a file. */
+const BACKGROUND_INLINE_MAX_BYTES = 64 * 1024;
+
+/** Ensure the deck's own asset dir exists (with meta.json) and return its absolute path. */
+function ensureDeckAssetsDir(deckPath: string): string {
+  ensureDeckAssets(deckPath, null);
+  const dir = path.join(path.dirname(deckPath), deckAssetsDirname(deckPath));
+  mkdirSync(dir, { recursive: true });
+  writeAssetsMeta(dir, path.basename(deckPath));
+  return dir;
+}
+
 /** Path to the deployed patch-slide CLI (handed to the AI conflict-resolution prompt). */
 function patchToolPath(): string {
   return path.join(path.dirname(fileURLToPath(import.meta.url)), "tools", "patch-slide.mjs");
@@ -339,7 +530,7 @@ async function listDecks(dir: string, cacheDir: string): Promise<Array<Record<st
           size: st.size,
           mtime: st.mtimeMs,
           slides: manifest.slideCount,
-          narration: !!manifest.narration,
+          narration: (manifest.narrations || []).some((n) => !!n && (!!String(n.text || "").trim() || !!n.src || !!n.subtitle)),
           audio: manifest.hasAudio,
         });
       } catch { /* unreadable file: skip */ }
@@ -427,6 +618,7 @@ function splitLargeAssets(html: string, slideIndex: number, assets: DeckAsset[])
 const AUDIO_MIME: Record<string, string> = {
   ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".webm": "audio/webm",
 };
+const MAX_RECORDING_BYTES = 50 * 1024 * 1024;
 
 /** Absolute audio file referenced by a deck (confined to the deck dir, audio extension only). */
 function audioFileOf(deckPath: string, rel: string): string | null {
@@ -436,6 +628,61 @@ function audioFileOf(deckPath: string, rel: string): string | null {
   if (!abs.startsWith(dir + path.sep)) return null;
   if (!AUDIO_MIME[path.extname(abs).toLowerCase()]) return null;
   return abs;
+}
+
+/** Normalize incoming narration payload: text/durationMs/subtitle only (audio lives in <ppt-narration>). */
+function sanitizeNarrationInput(input: unknown): any {
+  const src = input && typeof input === "object" ? input as Record<string, unknown> : {};
+  const slides = Array.isArray(src.slides) ? src.slides as any[] : [];
+  const out: Record<string, unknown> = { ...src };
+  out.slides = slides.map((s: any) => {
+    const o: Record<string, unknown> = {
+      text: typeof s?.text === "string" ? s.text : "",
+      durationMs: Number(s?.durationMs) > 0 ? Math.round(Number(s.durationMs)) : 0,
+    };
+    if (s?.subtitle) o.subtitle = String(s.subtitle);
+    return o;
+  });
+  return out;
+}
+
+/** Move an unreferenced narration clip in the deck asset dir to the OS trash (shared refs are kept). */
+async function trashDeckAudio(deckPath: string, rel: string, currentHtml: string): Promise<boolean> {
+  if (!rel || currentHtml.includes(rel)) return false;
+  const deckDir = path.dirname(deckPath);
+  const abs = path.resolve(deckDir, rel);
+  const assetsDir = path.join(deckDir, deckAssetsDirname(deckPath));
+  if (!abs.startsWith(assetsDir + path.sep)) return false;
+  if (!/^narration-[0-9a-f]{16}\.[a-z0-9]+$/i.test(path.basename(abs))) return false;
+  if (!existsSync(abs)) return false;
+  try { await trash([abs], { glob: false }); return true; } catch { return false; }
+}
+
+/** Deterministic TTS cache key from voice settings + spoken text. */
+function ttsSettingsKey(opts: Record<string, unknown>): string {
+  return JSON.stringify([opts.engine || "", opts.voice || "", opts.localVoice || "", opts.provider || "", opts.rate || ""]);
+}
+
+/** Synthesize/reuse a cached TTS clip in the deck asset dir: <assets>/tts-<hash16>.<ext>. */
+async function writeTtsCache(ctx: any, deckPath: string, text: string, opts: Record<string, unknown>): Promise<{
+  ok: boolean; rel?: string; abs?: string; ext?: string; mime?: string; buffer?: Buffer; engine?: string; reused?: boolean; error?: string; status?: number;
+}> {
+  const spoken = String(text || "").trim();
+  if (!spoken) return { ok: false, error: "text is required", status: 400 };
+  const dir = ensureDeckAssetsDir(deckPath);
+  const hash = createHash("sha1").update(ttsSettingsKey(opts) + "\n" + spoken).digest("hex").slice(0, 16);
+  const exts = Object.keys(AUDIO_MIME);
+  const hitExt = exts.find((ext) => existsSync(path.join(dir, `tts-${hash}${ext}`)));
+  if (hitExt) {
+    const abs = path.join(dir, `tts-${hash}${hitExt}`);
+    return { ok: true, rel: `${path.basename(dir)}/tts-${hash}${hitExt}`, abs, ext: hitExt, mime: AUDIO_MIME[hitExt], buffer: readFileSync(abs), reused: true };
+  }
+  const r = await synthesizeSpeech(ctx, { text: spoken, ...opts });
+  if (!r.ok || !r.buffer) return { ok: false, error: r.error, status: r.status };
+  const ext = r.ext && AUDIO_MIME[r.ext.toLowerCase()] ? r.ext.toLowerCase() : ".mp3";
+  const abs = path.join(dir, `tts-${hash}${ext}`);
+  writeFileSync(abs, r.buffer);
+  return { ok: true, rel: `${path.basename(dir)}/tts-${hash}${ext}`, abs, ext, mime: AUDIO_MIME[ext], buffer: r.buffer, engine: r.engine, reused: false };
 }
 
 /** Validate an optional absolute export directory from the client (empty -> default location). */
@@ -576,13 +823,121 @@ export default {
       // GET /status -> toolkit location + dependency versions
       if (p[0] === "status" && p.length === 1) {
         const skill = resolveSkillDir();
+        let recording = false;
+        if (skill) {
+          try { recording = readFileSync(path.join(skill.dir, "scripts", "ppt-elements.mjs"), "utf8").includes("ppt-narration"); } catch { recording = false; }
+        }
         return json({
           ok: true,
           skill,
+          elements: !!(skill && existsSync(path.join(skill.dir, "scripts", "ppt-elements.mjs"))),
+          recording,
           versions: skill ? { domToPptx: vendoredDomToPptxVersion(skill.dir), pptxgenjs: depVersion(skill.dir, "pptxgenjs"), playwright: depVersion(skill.dir, "playwright") } : null,
           node: process.version,
           cwd: process.cwd(),
         });
+      }
+
+      // ---- deck chrome custom elements: panel operations (header/footer/page-number/background) ----
+
+      // POST /deck/elements { path, op, ... } -> edit elements on current/all/missing slides + sync
+      if (p[0] === "deck" && p[1] === "elements" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as any;
+        const file = typeof body?.path === "string" ? body.path : "";
+        if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
+        if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        let mod: any;
+        try { mod = await loadElementsModule(skill.dir); } catch (e) { return json({ ok: false, error: (e as Error)?.message || String(e) }, 503); }
+        const idxDir = deckIndexDir(ctx);
+        let m = await indexDeckFile(file, idxDir);
+        if (body?.op === "rename") {
+          // rename handled by dedicated endpoint below; keep here for convenience
+        }
+        if (body?.op === "pageMode" || body?.op === "clear" || body?.op === "background" || body?.op === "header" || body?.op === "footer" || body?.op === "pageNumber" || body?.op === "sync") {
+          if ((body?.op === "pageMode" || body?.op === "clear") && !Number.isInteger(Number(body?.index))) return json({ ok: false, error: "index is required" }, 400);
+          const idxNum = Number(body?.index);
+          if ((body?.op === "pageMode" || body?.op === "clear") && (idxNum < 0 || idxNum >= m.slideCount)) return json({ ok: false, error: "slide index out of range" }, 400);
+          const raw = readFileSync(file, "utf8");
+          const op: any = { ...body };
+          delete op.path;
+          if (op.index !== undefined) op.index = idxNum;
+          const res = mod.applyElementsOp(raw, op, { filePath: file });
+          if (res?.changed) atomicWriteText(file, String(res.html));
+          const m2 = await indexDeckFile(file, idxDir);
+          return json({
+            ok: true, path: file, mtimeMs: m2.mtimeMs, bytes: m2.bytes, slideCount: m2.slideCount,
+            hiddenFlags: slideHiddenFlags(m2), elements: Number(res?.elements || 0), changed: !!res?.changed,
+            narrations: m2.narrations || [],
+          });
+        }
+        return json({ ok: false, error: "unsupported op" }, 400);
+      }
+
+      // POST /deck/background { deckPath, name, mime, base64 } -> save an uploaded image into the deck asset dir (hash filename)
+      if (p[0] === "deck" && p[1] === "background" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; name?: unknown; mime?: unknown; base64?: unknown };
+        const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
+        if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
+        const buf = typeof body?.base64 === "string" ? Buffer.from(body.base64, "base64") : Buffer.alloc(0);
+        if (!buf.length) return json({ ok: false, error: "base64 image is required" }, 400);
+        if (buf.length > 20 * 1024 * 1024) return json({ ok: false, error: "image must be under 20MB" }, 400);
+        const IMG_MIME: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
+        const mime = String(body?.mime || "").toLowerCase();
+        let ext = (path.extname(String(body?.name || "")) || "").toLowerCase();
+        if (!IMG_MIME[ext]) { const byMime = Object.entries(IMG_MIME).find(([, m]) => m === mime)?.[0]; if (byMime) ext = byMime; }
+        if (!IMG_MIME[ext]) return json({ ok: false, error: `unsupported image type ${ext || mime}` }, 400);
+        // Small images are inlined as data URLs; larger ones are stored hash-named in the deck asset dir.
+        if (buf.length <= BACKGROUND_INLINE_MAX_BYTES) {
+          const dataUrl = `data:${IMG_MIME[ext]};base64,${buf.toString("base64")}`;
+          return json({ ok: true, inline: true, dataUrl, rel: dataUrl, bytes: buf.length });
+        }
+        const dir = ensureDeckAssetsDir(deckPath);
+        const hash = createHash("sha1").update(buf).digest("hex").slice(0, 16);
+        const fname = `bg-${hash}${ext}`;
+        const abs = path.join(dir, fname);
+        const existed = existsSync(abs);
+        if (!existed) writeFileSync(abs, buf);
+        const rel = `${path.basename(dir)}/${fname}`;
+        return json({ ok: true, inline: false, rel, bytes: buf.length, deduped: existed });
+      }
+
+      // GET /deck/file?deckPath=...&rel=... -> serve a relative file inside the deck asset dir (preview background images)
+      if (p[0] === "deck" && p[1] === "file" && p.length === 2 && req.method === "GET") {
+        const url = new URL(req.url);
+        const deckPath = url.searchParams.get("deckPath") || "";
+        const rel = url.searchParams.get("rel") || "";
+        if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
+        const firstSeg = rel.replace(/^[./]+/, "").split("/")[0] || "";
+        if (!/\.ppt\.assets$/i.test(firstSeg) || rel.includes("..")) return json({ ok: false, error: "rel must point inside the deck assets dir" }, 400);
+        const deckDir = path.dirname(deckPath);
+        const abs = path.resolve(deckDir, rel);
+        if (!abs.startsWith(deckDir + path.sep) || !existsSync(abs) || !statSync(abs).isFile()) return json({ ok: false, error: "file not found" }, 404);
+        const IMG_MIME: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml" };
+        const ext = path.extname(abs).toLowerCase();
+        const ct = IMG_MIME[ext] || AUDIO_MIME[ext] || "application/octet-stream";
+        return new Response(new Uint8Array(readFileSync(abs)), { headers: { "content-type": ct, "cache-control": "no-store" } });
+      }
+
+      // POST /deck/rename { path, name } -> rename deck file + move asset dir + rewrite internal asset references
+      if (p[0] === "deck" && p[1] === "rename" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { path?: unknown; name?: unknown };
+        const file = typeof body?.path === "string" ? body.path : "";
+        if (!isPptHtml(file) || !existsSync(file)) return json({ ok: false, error: "valid deck path is required" }, 400);
+        let name = typeof body?.name === "string" ? body.name.trim() : "";
+        if (!name || /[\\/\u0000]/.test(name) || name.startsWith(".")) return json({ ok: false, error: "invalid file name" }, 400);
+        if (!/\.ppt\.html$/i.test(name)) name = name.replace(/\.html?$/i, "") + ".ppt.html";
+        const dir = path.dirname(file);
+        const dst = path.join(dir, name);
+        if (path.resolve(dst) === path.resolve(file)) return json({ ok: false, error: "same name" }, 400);
+        if (existsSync(dst)) return json({ ok: false, error: "target already exists" }, 409);
+        renameSync(file, dst);
+        try { ensureDeckAssets(dst, ctx); } catch { /* asset migration best-effort */ }
+        // sync elements after rename (title/paths don't change but keep consistent)
+        await syncDeckFileElements(dst, ctx);
+        const m2 = await indexDeckFile(dst, deckIndexDir(ctx));
+        return json({ ok: true, path: dst, name, mtimeMs: m2.mtimeMs, slideCount: m2.slideCount });
       }
 
       // ---- player library: preset players + user-defined custom players (CRUD / clone) ----
@@ -959,7 +1314,7 @@ export default {
           manifest: {
             path: manifest.path, bytes: manifest.bytes, mtimeMs: manifest.mtimeMs, slideCount: manifest.slideCount,
             notes: manifest.slides.map((s) => s.notes || ""), textBriefs: manifest.slides.map((s) => s.text || ""),
-            narration: manifest.narration || null,
+            narrations: manifest.narrations || [],
           },
         };
         if (body?.returnHtml === true) out.html = readFileSync(target, "utf8");
@@ -1007,6 +1362,7 @@ export default {
         const file = typeof body?.path === "string" ? body.path : "";
         if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
         if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
+        try { ensureDeckAssets(file, ctx); } catch { /* best effort */ }
         return json({ ok: true, path: file, html: readFileSync(file, "utf8"), mtime: statSync(file).mtimeMs });
       }
 
@@ -1016,6 +1372,7 @@ export default {
         const file = typeof body?.path === "string" ? body.path : "";
         if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
         if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
+        try { ensureDeckAssets(file, ctx); } catch { /* best effort */ }
         const m = await indexDeckFile(file, deckIndexDir(ctx));
         return json({
           ok: true,
@@ -1026,7 +1383,7 @@ export default {
           notes: m.slides.map((s) => s.notes || ""),
           textBriefs: m.slides.map((s) => s.text || ""),
           hidden: slideHiddenFlags(m),
-          narration: m.narration || null,
+          narrations: m.narrations || m.slides.map((s) => s.narration || null),
           hasVars: m.hasVars,
           indexMs: m.indexMs,
         });
@@ -1131,7 +1488,7 @@ export default {
         if (!Number.isInteger(idx) || idx < 0 || idx >= m.slideCount) return json({ ok: false, error: "slide index out of range" }, 400);
         const currentHtml = readSlideRaw(file, m, idx);
         const currentHash = slideHtmlHash(currentHtml);
-        const newHash = slideHtmlHash(html);
+        let newHash = slideHtmlHash(html);
         if (baseHash && baseHash !== currentHash) {
           const baseHtml = findBaseHtml(ctx, file, idx, baseHash);
           const rec = recordRevision(ctx, {
@@ -1146,17 +1503,24 @@ export default {
           }, 409);
         }
         patchDeckSlide(file, m, idx, html);
+        await syncDeckFileElements(file, ctx);
         const m2 = await indexDeckFile(file, idxDir);
+        let finalHtml = html;
+        let finalHash = newHash;
+        try {
+          finalHtml = readSlideRaw(file, m2, idx);
+          finalHash = slideHtmlHash(finalHtml);
+        } catch { /* keep pre-sync values */ }
         recordRevision(ctx, {
           deckPath: file, index: idx, kind: "save",
           baseHash: baseHash || currentHash,
           baseHtml: currentHtml,
-          localHash: newHash, hash: newHash, localHtml: html,
+          localHash: finalHash, hash: finalHash, localHtml: finalHtml,
         });
-        return json({ ok: true, path: file, index: idx, hash: newHash, mtimeMs: m2.mtimeMs, bytes: m2.bytes, slideCount: m2.slideCount });
+        return json({ ok: true, path: file, index: idx, hash: finalHash, mtimeMs: m2.mtimeMs, bytes: m2.bytes, slideCount: m2.slideCount });
       }
 
-      // ---- page-level operations (byte-splice + atomic rename; narration block kept in sync) ----
+      // ---- page-level operations (byte-splice + atomic rename; custom elements re-synced) ----
 
       if (p[0] === "deck" && p[1] === "page" && p.length === 3 && req.method === "POST" && (p[2] === "new" || p[2] === "duplicate" || p[2] === "delete" || p[2] === "visibility")) {
         const op = String(p[2]);
@@ -1171,6 +1535,7 @@ export default {
           if (!Number.isInteger(idx) || idx < 0 || idx >= m.slideCount) return json({ ok: false, error: "slide index out of range" }, 400);
           const hidden = body?.hidden === true;
           setDeckSlideHidden(file, m, idx, hidden);
+          await syncDeckFileElements(file, ctx);
           const m2 = await indexDeckFile(file, idxDir);
           return json({ ok: true, path: file, index: idx, hidden: !!m2.slides[idx]?.hidden, slideCount: m2.slideCount, mtimeMs: m2.mtimeMs, hiddenFlags: slideHiddenFlags(m2) });
         }
@@ -1180,35 +1545,38 @@ export default {
           if (m.slideCount <= 1) return json({ ok: false, error: "at least one slide must remain" }, 400);
           deleteDeckSlide(file, m, idx);
           shiftHistoryForPageOp(ctx, file, "delete", idx);
-          let m2 = await indexDeckFile(file, idxDir);
-          if (m.narration && Array.isArray(m.narration.slides)) {
-            const nextNarration = narrationAfterDelete(m.narration, idx);
-            patchDeckNarration(file, m2, nextNarration);
-            m2 = await indexDeckFile(file, idxDir);
-          }
+          await syncDeckFileElements(file, ctx);
+          const m2 = await indexDeckFile(file, idxDir);
           const nextIndex = Math.min(idx, m2.slideCount - 1);
           return json({
             ok: true, path: file, index: nextIndex, slideCount: m2.slideCount, mtimeMs: m2.mtimeMs,
             bytes: m2.bytes, hiddenFlags: slideHiddenFlags(m2),
-            narration: m2.narration || null,
+            narrations: m2.narrations || [],
           });
         }
         // new / duplicate: insert after `idx`
-        const slideHtml = op === "duplicate" ? readSlideRaw(file, m, idx) : BLANK_SLIDE_HTML;
+        let slideHtml = op === "duplicate" ? readSlideRaw(file, m, idx) : BLANK_SLIDE_HTML;
+        if (op === "new") {
+          // New slides inherit the chrome elements (background/header/footer/page-number) of the source slide.
+          try {
+            const skill = resolveSkillDir();
+            if (skill) {
+              const mod = await loadElementsModule(skill.dir);
+              const chrome = mod.extractChromeElements(readSlideRaw(file, m, idx));
+              if (chrome) slideHtml = mod.insertChromeIntoSkeleton(slideHtml, chrome);
+            }
+          } catch { /* toolkit without elements support */ }
+        }
         insertDeckSlide(file, m, idx, slideHtml);
         shiftHistoryForPageOp(ctx, file, "insert", idx);
-        let m2 = await indexDeckFile(file, idxDir);
-        if (m.narration && Array.isArray(m.narration.slides)) {
-          const nextNarration = narrationAfterInsert(m.narration, idx, op === "duplicate");
-          patchDeckNarration(file, m2, nextNarration);
-          m2 = await indexDeckFile(file, idxDir);
-        }
+        await syncDeckFileElements(file, ctx);
+        const m2 = await indexDeckFile(file, idxDir);
         const newIndex = idx + 1;
         const newHtml = readSlideRaw(file, m2, newIndex);
         return json({
           ok: true, path: file, index: newIndex, slideCount: m2.slideCount, mtimeMs: m2.mtimeMs,
           bytes: m2.bytes, hash: slideHtmlHash(newHtml), hiddenFlags: slideHiddenFlags(m2),
-          narration: m2.narration || null,
+          narrations: m2.narrations || [],
         });
       }
 
@@ -1256,12 +1624,15 @@ export default {
           return json({ ok: false, error: "conflict", currentHash, baseHash }, 409);
         }
         patchDeckSlide(file, m, idx, html);
+        await syncDeckFileElements(file, ctx);
         const m2 = await indexDeckFile(file, idxDir);
-        const newHash = slideHtmlHash(html);
+        let restoredHtml = html;
+        let newHash = slideHtmlHash(html);
+        try { restoredHtml = readSlideRaw(file, m2, idx); newHash = slideHtmlHash(restoredHtml); } catch { /* keep */ }
         recordRevision(ctx, {
           deckPath: file, index: idx, kind: "restore",
           baseHash: baseHash || currentHash, baseHtml: currentHtml,
-          localHash: newHash, hash: newHash, localHtml: html,
+          localHash: newHash, hash: newHash, localHtml: restoredHtml,
         });
         return json({ ok: true, path: file, index: idx, hash: newHash, restoredFrom: id, mtimeMs: m2.mtimeMs, bytes: m2.bytes, slideCount: m2.slideCount });
       }
@@ -1300,18 +1671,108 @@ export default {
         return json({ ok: true, hash, dataUrl: found });
       }
 
-      // POST /deck/narration { path, narration } -> patch only the narration JSON block
+      // POST /deck/narration { path, narration } -> write per-slide text/duration/subtitle into <ppt-narration>
       if (p[0] === "deck" && p[1] === "narration" && p.length === 2 && req.method === "POST") {
         const body = (await req.json().catch(() => null)) as null | { path?: unknown; narration?: unknown };
         const file = typeof body?.path === "string" ? body.path : "";
         if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
         if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
         if (!body?.narration || typeof body.narration !== "object") return json({ ok: false, error: "narration object is required" }, 400);
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        let mod: any;
+        try { mod = await loadElementsModule(skill.dir); } catch (e) { return json({ ok: false, error: (e as Error)?.message || String(e) }, 503); }
         const idxDir = deckIndexDir(ctx);
         const m = await indexDeckFile(file, idxDir);
-        patchDeckNarration(file, m, body.narration);
+        const clean = sanitizeNarrationInput(body.narration);
+        const raw = readFileSync(file, "utf8");
+        const updates: any[] = (clean.slides || []).map((s: any, i: number) => ({
+          index: i,
+          text: s.text || "",
+          duration: s.durationMs > 0 ? s.durationMs : null,
+          subtitle: s.subtitle ? s.subtitle : null,
+        }));
+        const res = mod.applyNarrationUpdates(raw, updates, { filePath: file });
+        if (res?.changed) atomicWriteText(file, String(res.html));
         const m2 = await indexDeckFile(file, idxDir);
-        return json({ ok: true, path: file, mtimeMs: m2.mtimeMs, narration: m2.narration || null });
+        return json({ ok: true, path: file, mtimeMs: m2.mtimeMs, narrations: m2.narrations || [] });
+      }
+
+      // POST /deck/recording { path, op: "attach"|"clear"|"use-tts", index, ... }
+      // Per-slide narration source element <ppt-narration source=... src=...>: attach saved clip,
+      // clear/use-tts restore TTS; replaced audio files go to the OS trash (shared refs kept).
+      if (p[0] === "deck" && p[1] === "recording" && p.length === 2 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as any;
+        const file = typeof body?.path === "string" ? body.path : "";
+        if (!isPptHtml(file)) return json({ ok: false, error: "path must be an absolute *.ppt.html file" }, 400);
+        if (!existsSync(file)) return json({ ok: false, error: "not found" }, 404);
+        const skill = resolveSkillDir();
+        if (!skill) return json({ ok: false, error: "ppt-deck toolkit not found" }, 503);
+        let mod: any;
+        try { mod = await loadElementsModule(skill.dir); } catch (e) { return json({ ok: false, error: (e as Error)?.message || String(e) }, 503); }
+        const idxDir = deckIndexDir(ctx);
+        const m = await indexDeckFile(file, idxDir);
+        const index = Number(body?.index);
+        if (!Number.isInteger(index) || index < 0 || index >= m.slideCount) return json({ ok: false, error: "slide index out of range" }, 400);
+        const op = String(body?.op || "");
+        try { ensureDeckAssets(file, ctx); } catch { /* best effort */ }
+        const raw = readFileSync(file, "utf8");
+        const prevRecs: any[] = typeof mod.readNarrationElements === "function" ? mod.readNarrationElements(raw) : (m.narrations || []);
+        const prev = prevRecs[index] || null;
+        const applyOp = (elemsOp: any): string => {
+          const res = mod.applyElementsOp(raw, elemsOp, { filePath: file });
+          return String(res?.html || raw);
+        };
+        let nextHtml = raw;
+        let extra: Record<string, unknown> = {};
+        if (op === "attach") {
+          const buf = typeof body?.base64 === "string" ? Buffer.from(body.base64, "base64") : Buffer.alloc(0);
+          if (!buf.length) return json({ ok: false, error: "base64 audio is required" }, 400);
+          if (buf.length > MAX_RECORDING_BYTES) return json({ ok: false, error: `audio must be under ${Math.round(MAX_RECORDING_BYTES / 1024 / 1024)}MB` }, 400);
+          const source = body?.source === "record" ? "record" : "upload";
+          let ext = path.extname(String(body?.name || "")).toLowerCase();
+          const mime = String(body?.mime || "").split(";")[0].trim().toLowerCase();
+          if (!AUDIO_MIME[ext]) {
+            const byMime = Object.entries(AUDIO_MIME).find(([, v]) => v === mime)?.[0];
+            if (byMime) ext = byMime;
+          }
+          if (!AUDIO_MIME[ext]) return json({ ok: false, error: `unsupported audio type ${ext || mime}` }, 400);
+          const dir = ensureDeckAssetsDir(file);
+          const hash = createHash("sha1").update(buf).digest("hex").slice(0, 16);
+          const fname = `narration-${hash}${ext}`;
+          const abs = path.join(dir, fname);
+          const existed = existsSync(abs);
+          if (!existed) writeFileSync(abs, buf);
+          const durationMs = Number(body?.durationMs);
+          const rel = `${path.basename(dir)}/${fname}`;
+          nextHtml = applyOp({
+            op: "narration", index, source, src: rel,
+            ...(Number.isFinite(durationMs) && durationMs > 0 ? { "audio-duration": Math.round(durationMs) } : {}),
+            mime: AUDIO_MIME[ext],
+            recorded: new Date().toISOString(),
+          });
+          extra = { rel, deduped: existed };
+        } else if (op === "clear" || op === "use-tts") {
+          // Keep the slide's narration text/timing/subtitle; only restore the TTS source.
+          nextHtml = applyOp({
+            op: "narration", index, source: "tts",
+            src: null, "audio-duration": null, mime: null, recorded: null,
+          });
+        } else {
+          return json({ ok: false, error: "unsupported op" }, 400);
+        }
+        if (nextHtml !== raw) atomicWriteText(file, nextHtml);
+        const newRel = typeof extra.rel === "string" ? extra.rel : "";
+        if (prev?.src && prev.src !== newRel && !nextHtml.includes(String(prev.src))) {
+          await trashDeckAudio(file, String(prev.src), nextHtml);
+        }
+        const m2 = await indexDeckFile(file, idxDir);
+        return json({
+          ok: true, path: file, index,
+          ...extra,
+          narrations: m2.narrations || [],
+          mtimeMs: m2.mtimeMs, bytes: m2.bytes, slideCount: m2.slideCount,
+        });
       }
 
       // PUT /deck { path, html, baseMtimeMs? } -> save a project file (optimistic mtime lock for auto-save)
@@ -1329,7 +1790,9 @@ export default {
             return json({ ok: false, error: "conflict", mtimeMs: curMtime }, 409);
           }
         }
-        writeFileSync(file, withDeckHeader(html));
+        const nextHtml = await syncDeckHtmlElements(withDeckHeader(html), file);
+        writeFileSync(file, nextHtml);
+        try { ensureDeckAssets(file, ctx); } catch { /* best effort */ }
         const next = statSync(file);
         return json({ ok: true, path: file, mtime: next.mtimeMs, mtimeMs: next.mtimeMs, bytes: next.size });
       }
@@ -1384,8 +1847,24 @@ export default {
       // -> audio bytes; x-tts-engine reports which backend actually produced it.
       if (p[0] === "tts" && p.length === 1 && req.method === "POST") {
         const body = (await req.json().catch(() => null)) as null | {
-          text?: unknown; engine?: unknown; voice?: unknown; localVoice?: unknown; provider?: unknown; rate?: unknown;
+          text?: unknown; engine?: unknown; voice?: unknown; localVoice?: unknown; provider?: unknown; rate?: unknown; deckPath?: unknown;
         };
+        const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
+        const text = typeof body?.text === "string" ? body.text.trim() : "";
+        if (deckPath && text && isPptHtml(deckPath) && existsSync(deckPath)) {
+          const opts = { engine: body?.engine, voice: body?.voice, localVoice: body?.localVoice, provider: body?.provider, rate: body?.rate };
+          const cached = await writeTtsCache(ctx, deckPath, text, opts);
+          if (!cached.ok) return json({ ok: false, error: cached.error }, cached.status || 502);
+          return new Response(new Uint8Array(cached.buffer), {
+            headers: {
+              "content-type": cached.mime || "audio/mpeg",
+              "cache-control": "no-store",
+              "x-tts-engine": cached.engine || "",
+              "x-tts-rel": cached.rel || "",
+              "x-tts-reused": cached.reused ? "1" : "0",
+            },
+          });
+        }
         const r = await synthesizeSpeech(ctx, body || {});
         if (!r.ok) return json({ ok: false, error: r.error }, r.status);
         return new Response(new Uint8Array(r.buffer), {
@@ -1496,35 +1975,6 @@ export default {
         return json({ ok: true, slides: chosen.out, provider: chosen.r?.provider || null, model: chosen.r?.model || null });
       }
 
-      // POST /assets { deckPath, name, mime, base64 } -> save narration audio next to the deck
-      if (p[0] === "audio" && p.length === 1 && req.method === "POST") {
-        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; name?: unknown; mime?: unknown; base64?: unknown };
-        const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
-        if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
-        const buf = typeof body?.base64 === "string" ? Buffer.from(body.base64, "base64") : Buffer.alloc(0);
-        if (!buf.length) return json({ ok: false, error: "base64 audio is required" }, 400);
-        if (buf.length > 25 * 1024 * 1024) return json({ ok: false, error: "audio must be under 25MB" }, 400);
-        const mime = typeof body?.mime === "string" ? body.mime : "";
-        const byMime = Object.entries(AUDIO_MIME).find(([, m]) => m === mime)?.[0];
-        const ext = (path.extname(String(body?.name || "")) || byMime || ".mp3").toLowerCase();
-        if (!AUDIO_MIME[ext]) return json({ ok: false, error: `unsupported audio type ${ext}` }, 400);
-        const stem = path.basename(deckPath).replace(/\.ppt\.html$/i, "");
-        const dir = path.join(path.dirname(deckPath), stem + ".ppt.assets");
-        mkdirSync(dir, { recursive: true });
-        const file = path.join(dir, `narration-${Date.now()}${ext}`);
-        writeFileSync(file, buf);
-        return json({ ok: true, rel: path.relative(path.dirname(deckPath), file) });
-      }
-
-      // POST /assets/read { deckPath, rel } -> audio bytes for playback
-      if (p[0] === "audio" && p[1] === "read" && p.length === 2 && req.method === "POST") {
-        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; rel?: unknown };
-        const file = audioFileOf(String(body?.deckPath || ""), String(body?.rel || ""));
-        if (!file || !existsSync(file)) return json({ ok: false, error: "audio not found" }, 404);
-        const ext = path.extname(file).toLowerCase();
-        return new Response(new Uint8Array(readFileSync(file)), { headers: { "content-type": AUDIO_MIME[ext] || "application/octet-stream", "cache-control": "no-store" } });
-      }
-
       // POST /asr { deckPath, rel, language? } -> { text } (aiti-ai-input.asr)
       if (p[0] === "asr" && p.length === 1 && req.method === "POST") {
         const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; rel?: unknown; language?: unknown };
@@ -1550,44 +2000,19 @@ export default {
         const stem = path.basename(deckPath).replace(/\.ppt\.html$/i, "");
         const videoPath = outDirPick.dir ? path.join(outDirPick.dir, stem + ".mp4") : deckPath.replace(/\.ppt\.html$/i, ".mp4");
         const vsApi = apiBase(req) + "/api/extensions/aiti-video-studio";
-        // No narration block in the deck -> draft narration from the visible slide text
-        // and hand video.mjs a temporary copy (same dir so relative assets resolve).
-        let runDeck = deckPath;
-        let tempDeck = "";
-        try {
-          const narMod = await import(pathToFileURL(path.join(skill.dir, "scripts", "narration.mjs")).href) as any;
-          const rawHtml = readFileSync(deckPath, "utf8");
-          const existing = typeof narMod.readNarration === "function" ? narMod.readNarration(rawHtml) : null;
-          const prevSlides = existing && Array.isArray(existing.slides) ? existing.slides : [];
-          const hasSpeech = prevSlides.some((s: any) => s && (String(s.text || "").trim() || s.audio));
-          if (!hasSpeech && typeof narMod.autoNarration === "function" && typeof narMod.writeNarration === "function") {
-            const auto = narMod.autoNarration(rawHtml);
-            const merged = (auto.slides || []).map((a: any, i: number) => ({ ...(prevSlides[i] || {}), text: a.text }));
-            const narration = typeof narMod.normalizeNarration === "function"
-              ? narMod.normalizeNarration({ ...(existing || {}), slides: merged }, merged.length)
-              : { ...(existing || {}), slides: merged };
-            tempDeck = path.join(path.dirname(deckPath), `.${path.basename(deckPath)}.${randomUUID().slice(0, 8)}.auto.ppt.html`);
-            writeFileSync(tempDeck, narMod.writeNarration(rawHtml, narration));
-            runDeck = tempDeck;
-          }
-        } catch { /* narration helper unavailable: run video.mjs on the original deck */ }
-        try {
-          // edge-tts occasionally returns an empty stream; per-segment results are cached,
-          // so retrying the same run only synthesizes the missing pieces.
-          let run: ExportRun = { code: -1, stdout: "", stderr: "" };
-          let summary: any = null;
-          for (let attempt = 0; attempt < 3; attempt++) {
-            run = await runScript(skill.dir, "video.mjs", [runDeck, "--out", videoPath, "--vs-api", vsApi, "--json"], 1_200_000);
-            summary = parseSummary(run.stdout);
-            if (run.code === 0) break;
-            if (!/tts produced no audio/i.test(run.stderr || run.stdout)) break;
-          }
-          if (run.code !== 0) return json({ ok: false, error: (run.stderr || run.stdout).slice(-4000), summary }, 500);
-          if (summary && typeof summary === "object" && "deck" in summary) summary.deck = deckPath;
-          return json({ ok: true, video: videoPath, summary });
-        } finally {
-          if (tempDeck) { try { rmSync(tempDeck, { force: true }); } catch { /* ignore */ } }
+        // video.mjs syncs elements and reads per-slide <ppt-narration> (recorded audio wins;
+        // missing narration text is auto-drafted from slide content for TTS).
+        let run: ExportRun = { code: -1, stdout: "", stderr: "" };
+        let summary: any = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          run = await runScript(skill.dir, "video.mjs", [deckPath, "--out", videoPath, "--vs-api", vsApi, "--json"], 1_200_000);
+          summary = parseSummary(run.stdout);
+          if (run.code === 0) break;
+          if (!/tts produced no audio/i.test(run.stderr || run.stdout)) break;
         }
+        if (run.code !== 0) return json({ ok: false, error: (run.stderr || run.stdout).slice(-4000), summary }, 500);
+        if (summary && typeof summary === "object" && "deck" in summary) summary.deck = deckPath;
+        return json({ ok: true, video: videoPath, summary });
       }
 
       // POST /export-pdf { deckPath, mode? ("formatted"|"image"), outDir? } -> write <stem>.pdf next to the deck or into outDir
@@ -1622,6 +2047,7 @@ export default {
         const body = (await req.json().catch(() => null)) as null | {
           deckPath?: unknown; target?: unknown; deploy?: unknown; repo?: unknown; voice?: unknown; tts?: unknown; outDir?: unknown;
           player?: unknown; playerAccent?: unknown; playerTheme?: unknown; playerConfig?: unknown;
+          inlineAssets?: unknown;
         };
         const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
         if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
@@ -1653,63 +2079,64 @@ export default {
         } else {
           try {
             const narMod = await import(pathToFileURL(path.join(skill.dir, "scripts", "narration.mjs")).href) as any;
+            const elemsMod = await loadElementsModule(skill.dir);
             const rawHtml = readFileSync(deckPath, "utf8");
-            const existing = typeof narMod.readNarration === "function" ? narMod.readNarration(rawHtml) : null;
-            const auto = typeof narMod.autoNarration === "function" ? narMod.autoNarration(rawHtml) : null;
-            const prevSlides = existing && Array.isArray(existing.slides) ? existing.slides : [];
-            const autoSlides = auto && Array.isArray(auto.slides) ? auto.slides : [];
-            const slideCount = Math.max(autoSlides.length, prevSlides.length);
-            const mergedSlides = Array.from({ length: slideCount }, (_, i) => {
-              const p = prevSlides[i] || {};
-              const a = autoSlides[i] || {};
-              return { ...p, text: String(p.text || a.text || "").trim() };
-            });
-            const normalized = typeof narMod.normalizeNarration === "function"
-              ? narMod.normalizeNarration({ ...(existing || {}), slides: mergedSlides }, slideCount)
-              : { ...(existing || {}), slides: mergedSlides };
-            // Keep unknown top-level fields from the deck narration (e.g. autoplay).
-            const siteNarr = { ...(existing || {}), ...normalized };
-            const assetsDir = path.join(deckDir, stem + ".ppt.assets");
-            const audioExts = Object.keys(AUDIO_MIME);
+            const syncedHtml = typeof elemsMod.syncDeckElements === "function"
+              ? String(elemsMod.syncDeckElements(rawHtml, { filePath: deckPath }).html)
+              : rawHtml;
+            const m0 = await indexDeckFile(deckPath, deckIndexDir(ctx));
+            const slideCount = m0.slideCount;
+            const hiddenFlags = m0.slides.map((s) => !!s.hidden);
+            const narrations: any[] = typeof elemsMod.readNarrationElements === "function" ? elemsMod.readNarrationElements(syncedHtml) : [];
+            const autoSlides: any[] = typeof narMod.autoNarrationSlides === "function" ? narMod.autoNarrationSlides(syncedHtml) : [];
             const stripPauses = (v: unknown): string => typeof narMod.stripPauses === "function"
               ? String(narMod.stripPauses(String(v || "")))
               : String(v || "").replace(/\[\[\s*pause[^\]]*\]\]/gi, "");
-            const settingsKey = JSON.stringify([ttsOpts.engine || "", ttsOpts.voice || "", ttsOpts.localVoice || "", ttsOpts.provider || "", ttsOpts.rate || ""]);
-            let changed = false;
-            for (let i = 0; i < (siteNarr.slides || []).length; i++) {
-              const s = siteNarr.slides[i];
-              if (!s) continue;
-              const prevAudio = typeof s.audio === "string" && s.audio ? audioFileOf(deckPath, s.audio) : null;
-              if (prevAudio && existsSync(prevAudio)) { reused++; continue; }
-              if (s.audio) { delete s.audio; changed = true; }
-              const spoken = stripPauses(s.text).trim();
+            const updates: any[] = [];
+            let ttsUnavailable = false;
+            for (let i = 0; i < slideCount; i++) {
+              if (hiddenFlags[i]) continue;
+              const rec = narrations[i];
+              let missingRecording = false;
+              if (rec && rec.src && (rec.source === "record" || rec.source === "upload")) {
+                const audioAbs = audioFileOf(deckPath, String(rec.src));
+                if (audioAbs && existsSync(audioAbs)) { reused++; continue; }
+                missingRecording = true;
+                warnings.push(`第 ${i + 1} 页录音文件不存在，已回退 TTS`);
+              }
+              const text = String((missingRecording ? (rec?.text || autoSlides[i]?.text) : (rec ? rec.text : autoSlides[i]?.text)) || "").trim();
+              if (!text) continue;
+              const base: Record<string, unknown> = {
+                index: i, source: "tts", text,
+                ...(rec?.duration ? { duration: rec.duration } : {}),
+                ...(rec?.subtitle ? { subtitle: rec.subtitle } : {}),
+              };
+              const spoken = stripPauses(text);
               if (!spoken) continue;
-              const hash = createHash("sha1").update(settingsKey + "\n" + spoken).digest("hex").slice(0, 12);
-              const base = `site-narration-${hash}`;
-              const hitExt = audioExts.find((ext) => existsSync(path.join(assetsDir, base + ext)));
-              if (hitExt) {
-                s.audio = `${stem}.ppt.assets/${base}${hitExt}`;
-                reused++; changed = true; continue;
-              }
-              const r = await synthesizeSpeech(ctx, { text: spoken, ...ttsOpts });
-              if (!r.ok) {
-                failed.push(i + 1);
-                if (r.status === 503 || /not available/i.test(r.error)) {
-                  warnings.push("TTS 服务不可用，站点语音未生成（播放时回退浏览器朗读）");
-                  break;
+              if (!ttsUnavailable) {
+                const cache = await writeTtsCache(ctx, deckPath, spoken, ttsOpts);
+                if (cache.ok) {
+                  if (cache.reused) reused++; else generated++;
+                  updates.push({ ...base, src: cache.rel, ...(cache.mime ? { mime: cache.mime } : {}), recorded: null, "audio-duration": null });
+                  continue;
                 }
-                continue;
+                failed.push(i + 1);
+                if (cache.status === 503 || /not available/i.test(String(cache.error || ""))) {
+                  warnings.push("TTS 服务不可用，站点语音未生成（播放时回退浏览器朗读）");
+                  ttsUnavailable = true;
+                }
               }
-              const ext = r.ext && AUDIO_MIME[r.ext.toLowerCase()] ? r.ext.toLowerCase() : ".mp3";
-              mkdirSync(assetsDir, { recursive: true });
-              writeFileSync(path.join(assetsDir, base + ext), r.buffer);
-              s.audio = `${stem}.ppt.assets/${base}${ext}`;
-              generated++; changed = true;
+              // TTS unavailable/failed: keep the text element so players can fall back to browser speech.
+              updates.push({ ...base, src: null, mime: null, recorded: null, "audio-duration": null });
             }
-            if (changed && typeof narMod.writeNarration === "function") {
-              tempDeck = path.join(deckDir, `.${stem}.${randomUUID().slice(0, 8)}.site.ppt.html`);
-              writeFileSync(tempDeck, narMod.writeNarration(rawHtml, siteNarr));
-              runDeck = tempDeck;
+            if (updates.length && typeof elemsMod.applyNarrationUpdates === "function") {
+              const res = elemsMod.applyNarrationUpdates(syncedHtml, updates, { filePath: deckPath });
+              const nextHtml = String(res?.html || syncedHtml);
+              if (nextHtml !== rawHtml) {
+                tempDeck = path.join(deckDir, `.${stem}.${randomUUID().slice(0, 8)}.site.ppt.html`);
+                writeFileSync(tempDeck, nextHtml);
+                runDeck = tempDeck;
+              }
             }
           } catch (e) {
             warnings.push("语音生成失败：" + String((e as Error)?.message || e));
@@ -1731,6 +2158,7 @@ export default {
         if (typeof body?.playerTheme === "string" && body.playerTheme.trim()) runArgs.push("--player-theme", body.playerTheme.trim());
         if (body?.playerConfig && typeof body.playerConfig === "object" && !Array.isArray(body.playerConfig)) runArgs.push("--player-config", JSON.stringify(body.playerConfig));
         if (!withVoice) runArgs.push("--no-voice");
+        if (body?.inlineAssets === true) runArgs.push("--inline-assets");
         if (body?.deploy) {
           if (target === "github-pages") {
             let repo = typeof body?.repo === "string" ? body.repo : "";

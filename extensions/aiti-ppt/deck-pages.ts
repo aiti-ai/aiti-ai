@@ -3,7 +3,7 @@
  *
  * All writes stream the untouched byte ranges and splice only the affected
  * slide span(s), then atomically replace the file via rename. Callers re-index
- * the deck afterwards; narration blocks are synced by the API layer.
+ * the deck afterwards; custom elements are synced by the API layer.
  */
 import { closeSync, openSync, readFileSync, readSync, renameSync, statSync, writeSync } from "node:fs";
 import { readDeckRange } from "./deck-index.ts";
@@ -129,30 +129,6 @@ export function readSlideRaw(file: string, manifest: DeckManifest, index: number
   const sp = manifest.slides[index];
   if (!sp) throw new Error("slide index out of range");
   return readDeckRange(file, sp.start, sp.end).toString("utf8");
-}
-
-/** Pure narration update after inserting a new page after `index`. */
-export function narrationAfterInsert(narration: any, index: number, copy: boolean): any {
-  if (!narration || !Array.isArray(narration.slides)) return narration;
-  const slides = narration.slides.slice();
-  const src = slides[index];
-  const at = Math.max(0, Math.min(slides.length, index + 1));
-  if (copy) {
-    const clone = src && typeof src === "object" ? JSON.parse(JSON.stringify(src)) : { text: "", durationMs: 0 };
-    slides.splice(at, 0, clone);
-  } else {
-    slides.splice(at, 0, { text: "", durationMs: 0 });
-  }
-  return { ...narration, slides };
-}
-
-/** Pure narration update after deleting page `index`. */
-export function narrationAfterDelete(narration: any, index: number): any {
-  if (!narration || !Array.isArray(narration.slides)) return narration;
-  if (index < 0 || index >= narration.slides.length) return narration;
-  const slides = narration.slides.slice();
-  slides.splice(index, 1);
-  return { ...narration, slides };
 }
 
 void readFileSync;
