@@ -68,6 +68,7 @@ import {
   ConfigTrustNotice,
 } from "./SettingsUi.tsx";
 import {
+  MCP_ADAPTER_SETTINGS_SELECTION,
   MCP_CODEMODE_MODE_DESCRIPTION_KEYS,
   MCP_CODEMODE_MODE_KEYS,
   MCP_CODEMODE_SELECTION,
@@ -155,6 +156,7 @@ import {
 } from "./mcp-config-helpers.ts";
 import { McpAddServer, type McpAddActionRequest } from "./McpAddServer.tsx";
 import { McpRecommendedDetail } from "./McpRecommended.tsx";
+import { McpAdapterServerFieldsForm, McpAdapterSettingsPanel, type McpAdapterSettingScope } from "./McpAdapterEditor.tsx";
 import { EMPTY_MCP_ADD_DRAFT, type McpAddDraft } from "./mcp-add-helpers.ts";
 import {
   mcpRecommendedNeedsFields,
@@ -379,6 +381,7 @@ export function McpConfig({
   addDraftRef.current = addDraft;
   const [addFailure, setAddFailure] = useState<McpActionFailure | null>(null);
   const [added, setAdded] = useState<McpAddedNotice | null>(null);
+  const [recommendedAddItem, setRecommendedAddItem] = useState<McpRecommendedItem | null>(null);
   const [recommended, setRecommended] = useState<McpRecommendedState>({ state: "loading" });
   const recommendedKeysRef = useRef<string[]>([]);
   recommendedKeysRef.current = recommended.state === "loaded"
@@ -441,6 +444,7 @@ export function McpConfig({
     setAdding(false);
     setAddFailure(null);
     setAdded(null);
+    setRecommendedAddItem(null);
     setActionError(null);
     setGroupStatus(null);
     setUndo(null);
@@ -661,6 +665,7 @@ export function McpConfig({
     request: McpActionRequest,
     busyKey: string,
     select?: (data: McpActionResponse) => string | undefined,
+    backendOverride?: McpBackend,
   ): Promise<McpActionResult | undefined> => {
     actionControllerRef.current?.abort();
     const controller = new AbortController();
@@ -669,7 +674,7 @@ export function McpConfig({
     const current = loadRef.current;
     // The project only when the listing covers it: a folder the route refused would refuse the change too.
     const writeCwd = current.state === "loaded" && current.data.project ? cwd : null;
-    const result = await postMcpAction(request, writeCwd, undefined, controller.signal, undefined, backendRef.current);
+    const result = await postMcpAction(request, writeCwd, undefined, controller.signal, undefined, backendOverride ?? backendRef.current);
     // Closed meanwhile: nothing is left to update.
     if (actionControllerRef.current !== controller) return undefined;
     actionControllerRef.current = null;
@@ -788,7 +793,12 @@ export function McpConfig({
     setActionError(null);
     setGroupStatus(null);
     setAddFailure(null);
-    const result = await runAction(request, "add", (data) => (data.added ? mcpServerKey(data.added) : undefined));
+    const current = loadRef.current;
+    const adapterActive = current.state === "loaded" && current.data.adapter?.active === true;
+    const recommended = adapterActive ? recommendedAddItem : null;
+    const targetBackend = adapterActive ? "pi-mcp-adapter" as const : undefined;
+    const payload: McpAddActionRequest = recommended?.adapter ? { ...request, adapter: recommended.adapter } : request;
+    const result = await runAction(payload, "add", (data) => (data.added ? mcpServerKey(data.added) : undefined), targetBackend);
     if (!result) return;
     // Edited while the request was out: the answer is about the draft as it was sent.
     const edited = addDraftRef.current !== sent;
@@ -803,6 +813,7 @@ export function McpConfig({
     }
     const { added: written, trust: writtenTrust, trustedFolder } = result.data;
     setAdding(false);
+    setRecommendedAddItem(null);
     // What was typed since is kept for the next Add rather than thrown away.
     if (!edited) setAddDraft(EMPTY_MCP_ADD_DRAFT);
     // The pane goes with its button and its box: focus moves to the new server's row, which the answer selected.
@@ -812,7 +823,7 @@ export function McpConfig({
     if (writtenTrust && cwd) onProjectTrustChanged?.(cwd, writtenTrust);
     const listed = result.data.servers.find((item) => mcpServerKey(item) === mcpServerKey(written));
     if (listed && !mcpTestBlock(listed, result.data)) void testServer(listed);
-  }, [cwd, onProjectTrustChanged, runAction, testServer]);
+  }, [cwd, onProjectTrustChanged, recommendedAddItem, runAction, testServer]);
 
   // Recommended items without fields add straight to the global file; entries
   // with placeholders open the add pane prefilled so the user fills them first.
@@ -822,6 +833,7 @@ export function McpConfig({
     setAddDraft(draft);
     setAddFailure(null);
     setRecommendedFailure(null);
+    setRecommendedAddItem(item);
     setActionError(null);
     setAdding(true);
     setAdded(null);
@@ -833,6 +845,8 @@ export function McpConfig({
     setGroupStatus(null);
     setAddFailure(null);
     setRecommendedFailure(null);
+    const current = loadRef.current;
+    const adapterActive = current.state === "loaded" && current.data.adapter?.active === true;
     const request: McpAddActionRequest = {
       action: "add",
       text: mcpRecommendedServerText(item),
@@ -842,8 +856,14 @@ export function McpConfig({
       scope: "global",
       rawPi: false,
       confirmHostEnv: [],
+      ...(item.adapter ? { adapter: item.adapter } : {}),
     };
-    const result = await runAction(request, `recommended-add:${item.id}`, (data) => (data.added ? mcpServerKey(data.added) : undefined));
+    const result = await runAction(
+      request,
+      `recommended-add:${item.id}`,
+      (data) => (data.added ? mcpServerKey(data.added) : undefined),
+      adapterActive ? "pi-mcp-adapter" : undefined,
+    );
     if (!result) return;
     if (!result.ok) {
       setRecommendedFailure({ id: item.id, failure: result.error });
@@ -859,6 +879,50 @@ export function McpConfig({
     const listed = result.data.servers.find((server) => mcpServerKey(server) === mcpServerKey(written));
     if (listed && !mcpTestBlock(listed, result.data)) void testServer(listed);
   }, [cwd, onProjectTrustChanged, runAction, testServer]);
+
+  // Adapter server field editor and settings panel.
+  const saveAdapterFields = useCallback(async (server: McpServerInfo, fields: Record<string, unknown>) => {
+    const key = mcpServerKey(server);
+    setActionError(null);
+    setGroupStatus(null);
+    const result = await runAction(
+      { action: "update-adapter-server", scope: server.scope, name: server.name, fields },
+      `adapter-fields:${key}`,
+      (data) => (data.servers.some((item) => mcpServerKey(item) === key) ? key : undefined),
+    );
+    if (result && !result.ok) setActionError({ key: mcpServerKey(server), failure: result.error });
+  }, [runAction]);
+
+  const saveAdapterSettings = useCallback(async (scope: McpAdapterSettingScope, patch: Record<string, unknown>) => {
+    setActionError(null);
+    setGroupStatus(null);
+    const result = await runAction({ action: "set-adapter-settings", scope, patch }, "adapter-settings");
+    if (result && !result.ok) setActionError({ key: MCP_ADAPTER_SETTINGS_SELECTION, failure: result.error });
+  }, [runAction]);
+
+  const runAdapterDoctor = useCallback(async () => {
+    setActionError(null);
+    setGroupStatus(null);
+    const result = await runAction({ action: "adapter-doctor", confirm: true }, "adapter-doctor");
+    if (result && !result.ok) setActionError({ key: MCP_ADAPTER_SETTINGS_SELECTION, failure: result.error });
+  }, [runAction]);
+
+  // Recommended enable/disable always writes the adapter's own config file when the adapter is active.
+  const setRecommendedEnabled = useCallback(async (item: McpRecommendedItem, enabled: boolean, scope: McpScope) => {
+    const pressed = pressedButton();
+    setActionError(null);
+    setGroupStatus(null);
+    setRecommendedFailure(null);
+    const result = await runAction(
+      { action: "set-adapter-enabled", scope, name: item.name, enabled },
+      `recommended-state:${item.id}:${scope}`,
+      undefined,
+      "pi-mcp-adapter",
+    );
+    if (!result) return;
+    if (!result.ok) setRecommendedFailure({ id: item.id, failure: result.error });
+    setFocusBack({ control: pressed });
+  }, [runAction]);
 
   // The notice goes when the route lets the removal go.
   const undoToken = undo?.token;
@@ -923,7 +987,12 @@ export function McpConfig({
       recommendedFailure={recommendedFailure}
       onRecommendedAdd={(item) => void addRecommended(item)}
       onRecommendedOpenInAdd={openRecommendedInAdd}
+      onRecommendedEnable={(item, enabled, scope) => void setRecommendedEnabled(item, enabled, scope)}
+      onSaveAdapterFields={(server, fields) => void saveAdapterFields(server, fields)}
+      onSaveAdapterSettings={(scope, patch) => void saveAdapterSettings(scope, patch)}
+      onAdapterDoctor={() => void runAdapterDoctor()}
       onAddOpen={() => {
+        setRecommendedAddItem(null);
         setAdding(true);
         setAdded(null);
         setActionError(null);
@@ -944,6 +1013,7 @@ export function McpConfig({
         setSelected(key);
         setActionError(null);
         setAdding(false);
+        setRecommendedAddItem(null);
         setAdded((current) => (current?.key === key ? current : null));
       }}
       onRefresh={() => void refresh()}
@@ -993,6 +1063,10 @@ export function McpConfigView({
   recommendedFailure = null,
   onRecommendedAdd = () => {},
   onRecommendedOpenInAdd = () => {},
+  onRecommendedEnable = () => {},
+  onSaveAdapterFields = () => {},
+  onSaveAdapterSettings = () => {},
+  onAdapterDoctor = () => {},
   onAddOpen = () => {},
   onAddDraftChange = () => {},
   onAddSubmit = () => {},
@@ -1050,6 +1124,11 @@ export function McpConfigView({
   onRecommendedAdd?: (item: McpRecommendedItem) => void;
   /** Opens the add pane prefilled with a recommendation's config. */
   onRecommendedOpenInAdd?: (item: McpRecommendedItem) => void;
+  /** Enables or disables a recommendation in pi-mcp-adapter's own config. */
+  onRecommendedEnable?: (item: McpRecommendedItem, enabled: boolean, scope: McpScope) => void;
+  onSaveAdapterFields?: (server: McpServerInfo, fields: Record<string, unknown>) => void;
+  onSaveAdapterSettings?: (scope: McpAdapterSettingScope, patch: Record<string, unknown>) => void;
+  onAdapterDoctor?: () => void;
   onAddOpen?: () => void;
   onAddDraftChange?: (draft: McpAddDraft) => void;
   onAddSubmit?: (request: McpAddActionRequest) => void;
@@ -1095,6 +1174,20 @@ export function McpConfigView({
   const activeBackend: McpBackend = backend ?? data?.backend ?? "pi";
   const backends: McpBackend[] = data?.backends && data.backends.length > 0 ? data.backends : ["pi"];
   const adapterBackend = activeBackend !== "pi";
+  const adapterActive = data?.adapter?.active === true;
+  const adapterEffective = data?.adapter?.effectiveServers;
+  const recommendedStateFor = (item: McpRecommendedItem): { installed: boolean; disabled: boolean } => {
+    if (adapterActive && adapterEffective && Object.hasOwn(adapterEffective, item.name)) {
+      return { installed: true, disabled: adapterEffective[item.name]?.disabled === true };
+    }
+    return { installed: mcpRecommendedInstalledServer(item, servers) !== undefined, disabled: false };
+  };
+  const adapterBlockedFor = (name: string): boolean => Boolean(
+    adapterActive
+    && data?.project
+    && data.adapter?.projectServers?.includes(name)
+    && data.project.trust?.decision !== true,
+  );
   const hostInactive = unavailable || externalAdapter || adapterBackend ? undefined : data?.hostInactive;
   const projectFile = data?.files.find((file) => file.scope === "project");
   const trustNotice = data ? mcpTrustNotice(data.project, projectFile) : undefined;
@@ -1202,6 +1295,9 @@ export function McpConfigView({
           <ConfigTrustNotice id={trustNoticeId} message={trustMessage} trustLabel={t("mcp.trust.trustButton")} onTrust={onTrust} />
         )}
         {trustNotice?.kind === "inherited" && <ConfigNotice>{noticeText(trustNotice, t)}</ConfigNotice>}
+        {adapterActive && data?.project && (data.adapter?.projectServers?.length ?? 0) > 0 && data.project.trust?.decision !== true && (
+          <ConfigNotice>{t("mcp.adapter.projectTrustNotice")}</ConfigNotice>
+        )}
         {undo && (
           <ConfigNotice
             action={undo.error?.reason === "undo-unavailable" ? undefined : (
@@ -1268,6 +1364,20 @@ export function McpConfigView({
                     })}
                   </div>
                 )}
+                {adapterBackend && (
+                  <div className="config-sidebar-group">
+                    <ConfigSidebarGroupLabel>{t("mcp.adapter.settingsTitle")}</ConfigSidebarGroupLabel>
+                    <ConfigSidebarItem
+                      active={!adding && selected === MCP_ADAPTER_SETTINGS_SELECTION}
+                      aria-label={t("mcp.adapter.settingsTitle")}
+                      onClick={() => onSelect(MCP_ADAPTER_SETTINGS_SELECTION)}
+                    >
+                      <ConfigSidebarText className={`is-grow${selected === MCP_ADAPTER_SETTINGS_SELECTION ? "" : " is-muted"}`}>
+                        {t("mcp.adapter.settingsTitle")}
+                      </ConfigSidebarText>
+                    </ConfigSidebarItem>
+                  </div>
+                )}
                 {groups.map((group) => {
                   const block = writeBlock(group.scope);
                   return (
@@ -1300,7 +1410,8 @@ export function McpConfigView({
                     {recommended.items.map((item) => {
                       const key = mcpRecommendedSelectionKey(item.id);
                       const itemName = revealHiddenCharacters(mcpRecommendedText(item.title, locale));
-                      const installed = mcpRecommendedInstalledServer(item, servers) !== undefined;
+                      const recommendation = recommendedStateFor(item);
+                      const installed = recommendation.installed;
                       const needsSetup = !installed && mcpRecommendedNeedsFields(item);
                       return (
                         <ConfigSidebarItem
@@ -1312,7 +1423,9 @@ export function McpConfigView({
                         >
                           <ConfigSidebarText className={`is-grow${installed ? "" : " is-muted"}`}>{itemName}</ConfigSidebarText>
                           {installed
-                            ? <span className="mcp-sidebar-badge is-on">{t("mcp.recommended.installed")}</span>
+                            ? recommendation.disabled
+                              ? <span className="mcp-sidebar-badge is-warning">{t("mcp.recommended.disabled")}</span>
+                              : <span className="mcp-sidebar-badge is-on">{t("mcp.recommended.installed")}</span>
                             : needsSetup
                               ? <span className="mcp-sidebar-badge">{t("mcp.recommended.needsSetup")}</span>
                               : null}
@@ -1345,6 +1458,17 @@ export function McpConfigView({
                 onSubmit={onAddSubmit}
                 onTrustProject={onTrust}
               />
+            ) : selected === MCP_ADAPTER_SETTINGS_SELECTION && adapterBackend ? (
+              <McpAdapterSettingsPanel
+                data={data}
+                cwd={cwd}
+                busy={busy === "adapter-settings"}
+                controlsBusy={controlsBusy}
+                doctorBusy={busy === "adapter-doctor"}
+                failure={actionError?.key === MCP_ADAPTER_SETTINGS_SELECTION ? actionFailureText(actionError.failure, t) : null}
+                onDoctor={onAdapterDoctor}
+                onSave={onSaveAdapterSettings}
+              />
             ) : selected === MCP_CODEMODE_SELECTION ? (
               <McpCodemodeDetail
                 codemode={data.codemode}
@@ -1364,6 +1488,20 @@ export function McpConfigView({
                 busy={busy === `recommended-add:${selectedRecommended.id}`}
                 controlsBusy={controlsBusy}
                 failure={recommendedFailure?.id === selectedRecommended.id ? actionFailureText(recommendedFailure.failure, t) : null}
+                adapterState={adapterActive ? (() => {
+                  const state = recommendedStateFor(selectedRecommended);
+                  return {
+                    installed: state.installed,
+                    disabled: state.disabled,
+                    blocked: adapterBlockedFor(selectedRecommended.name),
+                    targetPath: data.adapter?.globalConfigPath,
+                    canEnableProject: Boolean(cwd && data.project),
+                    busy: busy?.startsWith(`recommended-state:${selectedRecommended.id}:`) === true,
+                    onEnable: () => onRecommendedEnable(selectedRecommended, true, "global"),
+                    onDisable: () => onRecommendedEnable(selectedRecommended, false, "global"),
+                    onEnableProject: () => onRecommendedEnable(selectedRecommended, true, "project"),
+                  };
+                })() : undefined}
                 onAdd={onRecommendedAdd}
                 onConfigure={onRecommendedOpenInAdd}
                 onOpenInAdd={onRecommendedOpenInAdd}
@@ -1387,6 +1525,7 @@ export function McpConfigView({
                 inProjectBlock={writeBlock("project")}
                 savedWhileOff={!data.mcp.available && !writesOff}
                 backend={activeBackend}
+                onSaveAdapterFields={onSaveAdapterFields}
                 busy={busy}
                 controlsBusy={controlsBusy}
                 actionError={actionError?.key === mcpServerKey(selectedServer) ? actionError.failure : null}
@@ -1669,6 +1808,7 @@ function McpServerDetail({
   inProjectBlock,
   savedWhileOff,
   backend = "pi",
+  onSaveAdapterFields = () => {},
   busy,
   controlsBusy,
   actionError,
@@ -1707,6 +1847,7 @@ function McpServerDetail({
   savedWhileOff: boolean;
   /** Which backend's files the panel is editing. */
   backend?: McpBackend;
+  onSaveAdapterFields?: (server: McpServerInfo, fields: Record<string, unknown>) => void;
   busy: string | null;
   controlsBusy: boolean;
   /** The last change to this server that failed. */
@@ -1890,10 +2031,10 @@ function McpServerDetail({
             onCancel={onSignInCancel}
           />
         )}
-        {(server.exposure || listed) && (
+        {(backend === "pi" ? server.exposure : undefined) || listed ? (
           <ConfigDetailGridRow label={t("mcp.detail.exposure")} tone="plain">
             <span className="mcp-config-lines">
-              {server.exposure && (
+              {backend === "pi" && server.exposure && (
                 <>
                   <span className="mcp-exposure-choice">
                     <select
@@ -1927,7 +2068,7 @@ function McpServerDetail({
               {listed && <McpTestToolList status={listed} serverExposure={server.exposure} />}
             </span>
           </ConfigDetailGridRow>
-        )}
+        ) : null}
         {inProject && (
           <ConfigDetailGridRow label={t("mcp.detail.inProject")} tone="plain">
             <span className="mcp-config-lines">
@@ -1964,6 +2105,24 @@ function McpServerDetail({
           {displayMcpPath(server.sourcePath)}
         </ConfigDetailGridRow>
       </ConfigDetailGrid>
+
+      {backend !== "pi" && (
+        <>
+          <McpAdapterServerFieldsForm
+            key={`${server.configKey}:${server.scope}:${server.name}`}
+            server={server}
+            busy={busy === `adapter-fields:${key}`}
+            controlsBusy={controlsBusy}
+            onSave={(fields) => onSaveAdapterFields(server, fields)}
+          />
+          <div className="mcp-config-lines">
+            {server.usesOAuth && (
+              <p className="mcp-config-line is-dim">{t("mcp.adapter.oauthHint", { name })}</p>
+            )}
+            <p className="mcp-config-line is-dim">{t("mcp.adapter.testApproxHint")}</p>
+          </div>
+        </>
+      )}
 
       <div className="mcp-config-lines">
         {mcpServerHasHiddenCharacters(server) && (

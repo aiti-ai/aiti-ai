@@ -17,6 +17,7 @@ import {
 import { isAdapterBackend, mcpBackendGlobalPath } from "./mcp-backend.ts";
 import { errorCode, errorMessage } from "./errors.ts";
 import { isRecord } from "./is-record.ts";
+import { parseMcpJsonc, stripMcpJsoncComments } from "./mcp-jsonc.ts";
 
 // Pi Web's `mcp.json` writer (ADR 0006, "Writes"). The SDK's editors
 // (`dist/extensions/mcp/config.js` add/update/removeMcpServerConfig, which the
@@ -129,8 +130,10 @@ export function patchMcpServerEntry(
     let changed = false;
     if (patch.enabled !== undefined) {
       if (patch.enabled) {
-        if (Object.hasOwn(entry, "disabled")) {
-          delete entry.disabled;
+        // Explicit false overrides a lower layer's disabled: true (adapter
+        // merges fields across sources; deleting the key would inherit it).
+        if (entry.disabled !== false) {
+          defineEntry(entry, "disabled", false);
           changed = true;
         }
       } else if (entry.disabled !== true) {
@@ -229,10 +232,11 @@ export function insertMcpServerEntry(
   name: string,
   entry: unknown,
   index?: number,
+  serversKey: "mcpServers" | "mcp-servers" = "mcpServers",
 ): void {
-  const servers = isRecord(document.mcpServers) ? document.mcpServers : undefined;
+  const servers = isRecord(document[serversKey]) ? document[serversKey] as Record<string, unknown> : undefined;
   if (!servers) {
-    defineEntry(document, "mcpServers", Object.defineProperty({}, name, { value: entry, enumerable: true, writable: true, configurable: true }));
+    defineEntry(document, serversKey, Object.defineProperty({}, name, { value: entry, enumerable: true, writable: true, configurable: true }));
     return;
   }
   const entries = Object.entries(servers);
@@ -257,8 +261,23 @@ export function serializeMcpConfig(document: Record<string, unknown>, originalTe
  * present. A syntax error never quotes the file (`jsonErrorMessage()`), which
  * may hold secrets.
  */
-export function parseMcpConfigDocument(text: string | undefined, path: string): Record<string, unknown> {
+export function parseMcpConfigDocument(text: string | undefined, path: string, backend: McpBackend = "pi"): Record<string, unknown> {
   let parsed: unknown;
+  if (isAdapterBackend(backend)) {
+    try {
+      parsed = text === undefined ? {} : parseMcpJsonc(text);
+    } catch (error) {
+      throw new McpConfigWriteError("unparsable", path, `${path}: ${jsonErrorMessage(error, stripMcpJsoncComments(text ?? ""))}`);
+    }
+    if (!isRecord(parsed)) {
+      throw new McpConfigWriteError("invalid-shape", path, `${path}: expected an object with an "mcpServers" object`);
+    }
+    const serverValue = parsed.mcpServers !== undefined ? parsed.mcpServers : parsed["mcp-servers"];
+    if (serverValue !== undefined && !isRecord(serverValue)) {
+      throw new McpConfigWriteError("invalid-shape", path, `${path}: expected an object with an "mcpServers" object`);
+    }
+    return parsed;
+  }
   try {
     parsed = text === undefined ? {} : JSON.parse(text);
   } catch (error) {
@@ -386,6 +405,8 @@ export interface McpConfigDocument {
   document: Record<string, unknown>;
   /** Undefined when the file has no `mcpServers` (or does not exist). */
   servers: Record<string, unknown> | undefined;
+  /** The servers key the file uses (`mcp-servers` is an adapter legacy alias). */
+  serversKey: "mcpServers" | "mcp-servers";
   exists: boolean;
   /** The configured path, for an edit's own refusal. */
   path: string;
@@ -438,9 +459,15 @@ export function editMcpConfigFile<T>(
       } else if (read.code !== "ENOENT") {
         throw new McpConfigWriteError(read.reason, resolved.path, `${resolved.path}: ${read.error}`);
       }
-      const document = parseMcpConfigDocument(text, resolved.path);
-      const servers = isRecord(document.mcpServers) ? document.mcpServers : undefined;
-      const { changed, value } = edit({ document, servers, exists: text !== undefined, path: resolved.path });
+      const backend = target.backend ?? "pi";
+      const document = parseMcpConfigDocument(text, resolved.path, backend);
+      const serversKey: "mcpServers" | "mcp-servers" = isAdapterBackend(backend)
+        && !isRecord(document.mcpServers)
+        && isRecord(document["mcp-servers"])
+        ? "mcp-servers"
+        : "mcpServers";
+      const servers = isRecord(document[serversKey]) ? document[serversKey] as Record<string, unknown> : undefined;
+      const { changed, value } = edit({ document, servers, serversKey, exists: text !== undefined, path: resolved.path });
       if (changed) writeFileExactModeAtomicSync(resolved.realPath, serializeMcpConfig(document, text), resolved.mode(existingMode));
       return { value, written: changed, path: resolved.path, realPath: resolved.realPath };
     } finally {
@@ -547,13 +574,13 @@ export async function setMcpServerEnabledInProject(
   enabled: boolean,
 ): Promise<McpConfigEditOutcome<McpEnabledOutcome<never>>> {
   const backend = target.backend ?? "pi";
-  return editMcpConfigFile<McpEnabledOutcome<never>>(target, ({ document, servers, path }) => {
+  return editMcpConfigFile<McpEnabledOutcome<never>>(target, ({ document, servers, serversKey, path }) => {
     const existing = ownServerEntry(servers, name);
     if (isAdapterBackend(backend)) {
       if (existing === undefined) {
         const entry: Record<string, unknown> = {};
         patchMcpServerEntry(entry, { enabled }, backend);
-        insertMcpServerEntry(document, name, entry);
+        insertMcpServerEntry(document, name, entry, undefined, serversKey);
         return { changed: true, value: { name, outcome: "changed" } };
       }
       if (!isRecord(existing)) return { changed: false, value: { name, outcome: "not-an-object" } };
@@ -563,7 +590,7 @@ export async function setMcpServerEnabledInProject(
     if (existing === undefined) {
       const entry: Record<string, unknown> = {};
       patchMcpServerEntry(entry, { enabled });
-      insertMcpServerEntry(document, name, entry);
+      insertMcpServerEntry(document, name, entry, undefined, serversKey);
       return { changed: true, value: { name, outcome: "changed" } };
     }
     if (!isRecord(existing)) return { changed: false, value: { name, outcome: "not-an-object" } };
@@ -608,11 +635,127 @@ export async function insertMcpServer(
   entry: unknown,
   index?: number,
 ): Promise<McpConfigEditOutcome<void>> {
-  return editMcpConfigFile(target, ({ document, servers, path }) => {
+  return editMcpConfigFile(target, ({ document, servers, serversKey, path }) => {
     if (ownServerEntry(servers, name) !== undefined) {
       throw new McpConfigWriteError("name-taken", path, `${path} already defines MCP server "${name}"`, name);
     }
-    insertMcpServerEntry(document, name, entry, index);
+    insertMcpServerEntry(document, name, entry, index, serversKey);
     return { changed: true, value: undefined };
+  });
+}
+
+
+/** Applies a fields patch to one adapter server entry (`null` removes a field). */
+export async function updateAdapterServerFields(
+  target: McpConfigFileTarget,
+  name: string,
+  patch: Record<string, unknown>,
+  options: { allowCreate?: boolean } = {},
+): Promise<McpConfigEditOutcome<McpEnabledOutcome<never>>> {
+  return editMcpConfigFile<McpEnabledOutcome<never>>(target, ({ document, servers, serversKey, path }) => {
+    let entry = ownServerEntry(servers, name);
+    let created = false;
+    if (entry === undefined) {
+      if (options.allowCreate !== true) {
+        throw new McpConfigWriteError("server-missing", path, `${path} does not define MCP server "${name}"`, name);
+      }
+      entry = {};
+      created = true;
+    } else if (!isRecord(entry)) {
+      throw new McpConfigWriteError("invalid-shape", path, `${path} defines MCP server "${name}" as something other than an object`, name);
+    }
+    const record = entry as Record<string, unknown>;
+    let changed = created;
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) {
+        if (Object.hasOwn(record, key)) {
+          delete record[key];
+          changed = true;
+        }
+      } else if (JSON.stringify(record[key]) !== JSON.stringify(value)) {
+        defineEntry(record, key, value);
+        changed = true;
+      }
+    }
+    if (created) {
+      insertMcpServerEntry(document, name, record, undefined, serversKey);
+    }
+    let removed = false;
+    if (Object.keys(record).length === 0 && servers) {
+      delete servers[name];
+      removed = true;
+      changed = true;
+    }
+    void removed;
+    return { changed, value: { name, outcome: changed ? "changed" : "unchanged" } };
+  });
+}
+
+/** Applies a settings patch to an adapter config file (`null` removes a setting). */
+export async function updateAdapterSettings(
+  target: McpConfigFileTarget,
+  patch: Record<string, unknown>,
+): Promise<McpConfigEditOutcome<McpEnabledOutcome<never>>> {
+  return editMcpConfigFile<McpEnabledOutcome<never>>(target, ({ document, path }) => {
+    if (document.settings !== undefined && !isRecord(document.settings)) {
+      throw new McpConfigWriteError("invalid-shape", path, `${path}: settings must be an object`);
+    }
+    let settings = isRecord(document.settings) ? document.settings : undefined;
+    let changed = false;
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) {
+        if (settings && Object.hasOwn(settings, key)) {
+          delete settings[key];
+          changed = true;
+        }
+      } else {
+        if (!settings) {
+          settings = {};
+          defineEntry(document, "settings", settings);
+          changed = true;
+        }
+        if (JSON.stringify(settings[key]) !== JSON.stringify(value)) {
+          defineEntry(settings, key, value);
+          changed = true;
+        }
+      }
+    }
+    if (settings && Object.keys(settings).length === 0 && Object.hasOwn(document, "settings")) {
+      delete document.settings;
+      changed = true;
+    }
+    const name = "settings";
+    return { changed, value: { name, outcome: changed ? "changed" : "unchanged" } };
+  });
+}
+
+/**
+ * Sets one adapter server's enabled state in the target adapter file,
+ * creating a minimal `{ disabled: ... }` override when the server comes from a
+ * lower layer and `allowCreate` is true. Explicit `false` overrides a lower
+ * layer's `disabled: true` under the adapter's field-wise merge.
+ */
+export async function setAdapterServerEnabled(
+  target: McpConfigFileTarget,
+  name: string,
+  enabled: boolean,
+  options: { allowCreate?: boolean } = {},
+): Promise<McpConfigEditOutcome<McpEnabledOutcome<never>>> {
+  return editMcpConfigFile<McpEnabledOutcome<never>>(target, ({ document, servers, serversKey, path }) => {
+    const existing = ownServerEntry(servers, name);
+    if (existing === undefined) {
+      if (options.allowCreate !== true) {
+        return { changed: false, value: { name, outcome: "missing" } };
+      }
+      const entry = { disabled: !enabled };
+      insertMcpServerEntry(document, name, entry, undefined, serversKey);
+      return { changed: true, value: { name, outcome: "changed" } };
+    }
+    if (!isRecord(existing)) {
+      return { changed: false, value: { name, outcome: "not-an-object" } };
+    }
+    const changed = patchMcpServerEntry(existing, { enabled }, "pi-mcp-adapter");
+    void path;
+    return { changed, value: { name, outcome: changed ? "changed" : "unchanged" } };
   });
 }

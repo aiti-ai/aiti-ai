@@ -421,7 +421,7 @@ test("Settings › MCP opens the add pane from the sidebar, keeps the draft, and
 
   // The container: Add is a change like any other, and only an Add that worked starts the test.
   const submit = configSource.slice(configSource.indexOf("const submitAdd = useCallback"), configSource.indexOf("// The notice goes when the route lets the removal go."));
-  assert.match(submit, /const result = await runAction\(request, "add", \(data\) => \(data\.added \? mcpServerKey\(data\.added\) : undefined\)\);/);
+  assert.match(submit, /const result = await runAction\(payload, "add",/);
   assert.match(submit, /if \(listed && !mcpTestBlock\(listed, result\.data\)\) void testServer\(listed\);/);
   assert.ok(submit.indexOf("if (!result.ok)") < submit.indexOf("void testServer("), "a refused Add tests nothing");
   assert.match(submit, /if \(writtenTrust && cwd\) onProjectTrustChanged\?\.\(cwd, writtenTrust\);/);
@@ -435,7 +435,7 @@ test("Settings › MCP opens the add pane from the sidebar, keeps the draft, and
   assert.match(configSource, /if \(focusBack\.toSelectedRow\) focusIfLost\(document, focusFallback\(\)\);/);
   // An answer about a draft edited while the request was out is not shown under the new draft, nor
   // acted on (the host-variable confirmation, Use <name>), and what was typed since is kept.
-  assert.match(submit, /const sent = addDraftRef\.current;[\s\S]*?await runAction\(request, "add"/);
+  assert.match(submit, /const sent = addDraftRef\.current;[\s\S]*?await runAction\(payload, "add"/);
   assert.match(submit, /const edited = addDraftRef\.current !== sent;/);
   assert.match(submit, /if \(!edited\) setAddFailure\(result\.error\);/);
   assert.match(success, /if \(!edited\) setAddDraft\(EMPTY_MCP_ADD_DRAFT\);/);

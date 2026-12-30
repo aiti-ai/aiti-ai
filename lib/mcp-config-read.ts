@@ -1,8 +1,15 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { CONFIG_DIR_NAME, type McpServerConfig } from "@earendil-works/pi-coding-agent";
 import type {
   CodemodeSandboxStatus,
+  McpAdapterConflictInfo,
+  McpAdapterEffectiveServerInfo,
+  McpAdapterInfo,
+  McpAdapterProvenanceInfo,
+  McpAdapterServerInfo,
+  McpAdapterSourceInfo,
   McpAvailability,
   McpBackend,
   McpCodemodeInfo,
@@ -47,6 +54,8 @@ import { realPathOrResolved, samePath } from "./paths.ts";
 import { hasParentDirectorySegment, isPathWithinRoots, resolveRealRoots } from "./path-security.ts";
 import { loadPiSdkInternals, type PiSdkInternals } from "./pi-sdk-internals.ts";
 import { detectExternalMcpAdapter } from "./mcp-external-adapter.ts";
+import { probeMcpAdapter } from "./mcp-adapter-probe.ts";
+import { parseMcpJsonc, stripMcpJsoncComments } from "./mcp-jsonc.ts";
 import { freshFolderTrustBreadth, getProjectTrustStatus, hasTrustRelevantEntries } from "./project-trust.ts";
 import { errorCode, errorMessage } from "./errors.ts";
 import { isRecord } from "./is-record.ts";
@@ -347,11 +356,38 @@ function readProjectFile(
   return { info, text: readResolvedFile(location.realPath, info, PROJECT_MCP_CONFIG_MAX_BYTES) };
 }
 
-/** The file's `mcpServers` entries, parsed as the SDK's `loadMcpConfig()` parses them. */
-function parseConfigText(info: McpConfigFileInfo, text: string): [name: string, value: unknown][] {
+/**
+ * The file's `mcpServers` entries. Pi files are strict JSON as the SDK reads
+ * them; adapter files also allow JSONC (comments, trailing commas, blank) and
+ * the legacy `mcp-servers` key the adapter reads.
+ */
+function parseConfigText(info: McpConfigFileInfo, text: string, backend: McpBackend = "pi"): [name: string, value: unknown][] {
   // A leading byte-order mark is dropped, as the SDK's `loadMcpConfig()` drops it.
   const source = text.replace(/^\uFEFF/, "");
   let parsed: unknown;
+  if (isAdapterBackend(backend)) {
+    try {
+      parsed = parseMcpJsonc(source);
+    } catch (error) {
+      problem(info, "unparsable", jsonErrorMessage(error, stripMcpJsoncComments(source)));
+      return [];
+    }
+    if (!isRecord(parsed)) {
+      problem(info, "invalid-shape", 'expected an object with an "mcpServers" object');
+      return [];
+    }
+    const serverValue = parsed.mcpServers !== undefined ? parsed.mcpServers : parsed["mcp-servers"];
+    if (serverValue !== undefined && !isRecord(serverValue)) {
+      problem(info, "invalid-shape", 'expected an object with an "mcpServers" object');
+      return [];
+    }
+    const entries = Object.entries(isRecord(serverValue) ? serverValue : {});
+    if (info.scope === "project" && entries.length > MCP_PROJECT_MAX_SERVERS) {
+      problem(info, "too-many-servers", `declares ${entries.length} servers, more than ${MCP_PROJECT_MAX_SERVERS}`);
+      return [];
+    }
+    return entries;
+  }
   try {
     parsed = JSON.parse(source);
   } catch (error) {
@@ -372,6 +408,87 @@ function parseConfigText(info: McpConfigFileInfo, text: string): [name: string, 
     return [];
   }
   return entries;
+}
+
+function adapterServerFields(raw: Record<string, unknown>): McpAdapterServerInfo {
+  const out: McpAdapterServerInfo = {};
+  if (typeof raw.description === "string" && raw.description.trim()) out.description = raw.description;
+  if (typeof raw.lifecycle === "string" && ["lazy", "eager", "keep-alive", "lazy-keep-alive"].includes(raw.lifecycle)) {
+    out.lifecycle = raw.lifecycle as NonNullable<McpAdapterServerInfo["lifecycle"]>;
+  }
+  if (typeof raw.idleTimeout === "number" && Number.isFinite(raw.idleTimeout)) out.idleTimeout = raw.idleTimeout;
+  if (typeof raw.requestTimeoutMs === "number" && Number.isFinite(raw.requestTimeoutMs)) out.requestTimeoutMs = raw.requestTimeoutMs;
+  if (typeof raw.directTools === "boolean" || raw.directTools === "search") out.directTools = raw.directTools;
+  else if (Array.isArray(raw.directTools)) out.directTools = raw.directTools.filter((item): item is string => typeof item === "string");
+  if (typeof raw.toolPrefix === "string" && ["server", "short", "none", "mcp"].includes(raw.toolPrefix)) {
+    out.toolPrefix = raw.toolPrefix as NonNullable<McpAdapterServerInfo["toolPrefix"]>;
+  }
+  for (const key of ["includeTools", "excludeTools"] as const) {
+    if (Array.isArray(raw[key])) out[key] = raw[key].filter((item): item is string => typeof item === "string");
+  }
+  if (isRecord(raw.searchKeywords)) {
+    const entries = Object.entries(raw.searchKeywords)
+      .filter(([, value]) => Array.isArray(value))
+      .map(([key, value]) => [key, (value as unknown[]).filter((item): item is string => typeof item === "string")]);
+    if (entries.length > 0) out.searchKeywords = Object.fromEntries(entries);
+  }
+  if (typeof raw.approveTools === "boolean" || raw.approveTools === "destructive") out.approveTools = raw.approveTools;
+  else if (Array.isArray(raw.approveTools)) out.approveTools = raw.approveTools.filter((item): item is string => typeof item === "string");
+  for (const key of ["exposeResources", "openUi", "appendStructuredContent", "roots", "inheritEnv", "literalEnv", "debug", "trace", "tasks"] as const) {
+    if (typeof raw[key] === "boolean") out[key] = raw[key];
+  }
+  if (raw.httpTransport === "streamable-http" || raw.httpTransport === "sse") out.httpTransport = raw.httpTransport;
+  if (raw.protocolVersion === "legacy" || raw.protocolVersion === "auto" || raw.protocolVersion === "2026-07-28") {
+    out.protocolVersion = raw.protocolVersion;
+  }
+  if (typeof raw.socket === "string") out.socket = raw.socket;
+  if (typeof raw.caFile === "string") out.caFile = raw.caFile;
+  if (isRecord(raw.requestHeadersCommand) && typeof raw.requestHeadersCommand.command === "string") {
+    out.requestHeadersCommand = {
+      command: raw.requestHeadersCommand.command,
+      ...(Array.isArray(raw.requestHeadersCommand.args)
+        ? { args: raw.requestHeadersCommand.args.filter((item): item is string => typeof item === "string") }
+        : {}),
+      ...(typeof raw.requestHeadersCommand.timeoutMs === "number" ? { timeoutMs: raw.requestHeadersCommand.timeoutMs } : {}),
+      ...(isRecord(raw.requestHeadersCommand.env) ? { envNames: Object.keys(raw.requestHeadersCommand.env) } : {}),
+    };
+  }
+  if (raw.auth === "oauth") out.authMode = "oauth";
+  else if (raw.auth === "bearer") out.authMode = "bearer";
+  else if (raw.auth === false) out.authMode = "none";
+  else if (isRecord(raw.auth) && typeof raw.auth.provider === "string") {
+    out.authMode = "provider";
+    out.authProvider = raw.auth.provider;
+  } else if (raw.auth === undefined) out.authMode = "auto";
+  if (typeof raw.bearerToken === "string" && raw.bearerToken.length > 0) out.bearerTokenSet = true;
+  if (typeof raw.bearerTokenEnv === "string") out.bearerTokenEnv = raw.bearerTokenEnv;
+  if (typeof raw.bearerTokenStore === "boolean") out.bearerTokenStore = raw.bearerTokenStore;
+  if (raw.oauth === false) out.oauthDisabled = true;
+  if (isRecord(raw.oauth)) {
+    const oauth = raw.oauth;
+    out.oauth = {
+      ...(oauth.grantType === "authorization_code" || oauth.grantType === "client_credentials" ? { grantType: oauth.grantType } : {}),
+      ...(typeof oauth.clientId === "string" ? { clientId: oauth.clientId } : {}),
+      ...(typeof oauth.clientSecret === "string" && oauth.clientSecret.length > 0 ? { clientSecretSet: true } : {}),
+      ...(typeof oauth.clientMetadataUrl === "string" ? { clientMetadataUrl: oauth.clientMetadataUrl } : {}),
+      ...(typeof oauth.scope === "string" ? { scope: oauth.scope } : {}),
+      ...(isRecord(oauth.authorizationParams) ? {
+        authorizationParams: Object.fromEntries(Object.entries(oauth.authorizationParams).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
+      } : {}),
+      ...(typeof oauth.redirectUri === "string" ? { redirectUri: oauth.redirectUri } : {}),
+      ...(typeof oauth.clientName === "string" ? { clientName: oauth.clientName } : {}),
+      ...(typeof oauth.clientUri === "string" ? { clientUri: oauth.clientUri } : {}),
+      ...(typeof oauth.logoUri === "string" ? { logoUri: oauth.logoUri } : {}),
+      ...(typeof oauth.authServerMetadataUrl === "string" ? { authServerMetadataUrl: oauth.authServerMetadataUrl } : {}),
+      ...(typeof oauth.skipIssuerMetadataValidation === "boolean" ? { skipIssuerMetadataValidation: oauth.skipIssuerMetadataValidation } : {}),
+    };
+  }
+  if (typeof raw.command === "string") out.hasCommand = true;
+  if (Array.isArray(raw.args)) out.hasArgs = true;
+  if (typeof raw.url === "string") out.hasUrl = true;
+  if (isRecord(raw.env) && Object.keys(raw.env).length > 0) out.hasEnv = true;
+  if (isRecord(raw.headers) && Object.keys(raw.headers).length > 0) out.hasHeaders = true;
+  return out;
 }
 
 /** What `mcp-auth.json` holds, by the SDK's keys: whether a record is there at all, and whether it has an access token. */
@@ -494,7 +611,11 @@ function describeServer(
   const adapter = isAdapterBackend(backend);
   const input = adapter ? adapterEntryToPiEntry(value) : value;
   const raw = isRecord(value) ? value : {};
-  const validation = internals?.validateMcpServerConfig(name, input);
+  const socketOnly = adapter && typeof raw.socket === "string" && typeof raw.command !== "string" && typeof raw.url !== "string";
+  const piValidation = internals?.validateMcpServerConfig(name, input);
+  const validation = socketOnly && typeof piValidation === "string"
+    ? input as McpServerConfig
+    : piValidation;
   const config: Record<string, unknown> = isRecord(input) ? input : {};
   // `mcpConfigKey()` is total; should it ever throw, the entry is listed as one pi refuses,
   // rather than the whole file (and the global one with it) failing to list.
@@ -510,6 +631,7 @@ function describeServer(
     scope,
     sourcePath,
     configKey,
+    ...(adapter && isRecord(value) ? { adapter: adapterServerFields(raw) } : {}),
     enabled: isAdapterBackend(backend) ? raw.disabled !== true : config.enabled !== false,
     excludedTools: Array.isArray(config.excludeTools) ? config.excludeTools.map(String) : [],
     validated: internals !== undefined,
@@ -708,12 +830,30 @@ function describeConfigs(options: McpConfigReadOptions): { files: McpConfigFileI
   const files: McpConfigFileInfo[] = [];
   const described: DescribedServer[] = [];
   const globalRaw = new Map<string, unknown>();
+  const adapterLowerBase = new Map<string, unknown>();
+  if (isAdapterBackend(backend)) {
+    const lowerLayers = backend === "pi-mcp-adapter"
+      ? ["pi-mcp-adapter-shared", "pi"] as const
+      : [];
+    for (const layer of lowerLayers) {
+      const lowerFile = readGlobalFile(options.agentDir, layer, options.homeDir);
+      if (lowerFile.text === undefined) continue;
+      for (const [entryName, entryValue] of parseConfigText({ ...lowerFile.info, problems: [] }, lowerFile.text, layer)) {
+        adapterLowerBase.set(
+          entryName,
+          adapterLowerBase.has(entryName) ? mergeAdapterEntry(adapterLowerBase.get(entryName), entryValue) : entryValue,
+        );
+      }
+    }
+  }
   const global = readGlobalFile(options.agentDir, backend, options.homeDir);
   files.push(global.info);
   if (global.text !== undefined) {
-    for (const [name, value] of parseConfigText(global.info, global.text)) {
+    for (const [name, value] of parseConfigText(global.info, global.text, backend)) {
       globalRaw.set(name, value);
-      described.push(describeServer(name, value, "global", global.info.path, context));
+      const base = isAdapterBackend(backend) && adapterLowerBase.has(name) ? adapterLowerBase.get(name) : undefined;
+      const displayValue = base !== undefined ? mergeAdapterEntry(base, value) : value;
+      described.push(describeServer(name, displayValue, "global", global.info.path, context));
     }
   }
   if (options.internals) refuseAsLoaderDoes(described);
@@ -722,11 +862,26 @@ function describeConfigs(options: McpConfigReadOptions): { files: McpConfigFileI
     const loadedGlobals = new Map(described.filter((server) => server.loads).map((server) => [server.info.name, server]));
     const project = readProjectFile(options.project.cwd, options.project.allowedRoots, backend);
     files.push(project.info);
+    let adapterGlobalBase: Map<string, unknown> | undefined;
+    if (isAdapterBackend(backend)) {
+      adapterGlobalBase = new Map();
+      for (const layer of ["pi-mcp-adapter-shared", "pi", "pi-mcp-adapter"] as const) {
+        const file = readGlobalFile(options.agentDir, layer, options.homeDir);
+        if (file.text === undefined) continue;
+        for (const [entryName, entryValue] of parseConfigText({ ...file.info, problems: [] }, file.text, layer)) {
+          adapterGlobalBase.set(
+            entryName,
+            adapterGlobalBase.has(entryName) ? mergeAdapterEntry(adapterGlobalBase.get(entryName), entryValue) : entryValue,
+          );
+        }
+      }
+    }
     if (project.text !== undefined) {
-      for (const [name, value] of parseConfigText(project.info, project.text)) {
+      for (const [name, value] of parseConfigText(project.info, project.text, backend)) {
         if (isAdapterBackend(backend)) {
-          const override = isAdapterOverrideEntry(value) && globalRaw.has(name);
-          const merged = override ? mergeAdapterEntry(globalRaw.get(name), value) : value;
+          const base = adapterGlobalBase?.has(name) ? adapterGlobalBase.get(name) : globalRaw.get(name);
+          const override = isAdapterOverrideEntry(value) && base !== undefined;
+          const merged = override ? mergeAdapterEntry(base, value) : value;
           const server = describeServer(name, merged, "project", project.info.path, context);
           if (override && isRecord(value)) {
             const keys: McpOverrideKey[] = [];
@@ -798,6 +953,42 @@ export function readMcpServerDefinition(options: McpConfigReadOptions & { scope:
   return found.info.invalidError === undefined && found.config ? { info: found.info, config: found.config } : { info: found.info };
 }
 
+/** A server's entry from the layers below the adapter's own global config (shared, then Pi). */
+function readAdapterLowerGlobalEntry(agentDir: string, homeDir: string | undefined, name: string): unknown {
+  let merged: unknown;
+  for (const layer of ["pi-mcp-adapter-shared", "pi"] as const) {
+    const file = readGlobalFile(agentDir, layer, homeDir);
+    if (file.text === undefined) continue;
+    const entry = parseConfigText({ ...file.info, problems: [] }, file.text, layer).find(([entryName]) => entryName === name)?.[1];
+    if (entry !== undefined) merged = merged === undefined ? entry : mergeAdapterEntry(merged, entry);
+  }
+  return merged;
+}
+
+/** A server's entry merged across the adapter's global layers, for project overrides with no local copy. */
+function readAdapterGlobalEntry(agentDir: string, backend: McpBackend, homeDir: string | undefined, name: string): unknown {
+  const layers: McpBackend[] = backend === "pi-mcp-adapter-shared"
+    ? ["pi-mcp-adapter-shared", "pi-mcp-adapter"]
+    : ["pi-mcp-adapter-shared", "pi", "pi-mcp-adapter"];
+  let merged: unknown;
+  for (const layer of layers) {
+    if (layer === "pi-mcp-adapter-shared") {
+      const path = mcpBackendGlobalPath(layer, agentDir, homeDir);
+      if (!existsSync(path)) continue;
+      try {
+        if (!isRecord(parseMcpJsonc(readFileSync(path, "utf8")))) continue;
+      } catch {
+        continue;
+      }
+    }
+    const file = readGlobalFile(agentDir, layer, homeDir);
+    if (file.text === undefined) continue;
+    const entry = parseConfigText({ ...file.info, problems: [] }, file.text, layer).find(([entryName]) => entryName === name)?.[1];
+    if (entry !== undefined) merged = merged === undefined ? entry : mergeAdapterEntry(merged, entry);
+  }
+  return merged;
+}
+
 /** One entry as its file holds it, for a route that connects it; never sent to the browser. */
 export type McpServerEntryRead =
   | {
@@ -835,7 +1026,7 @@ export function readMcpServerEntry(options: {
   const { info, text } = scope === "global" || !project
     ? readGlobalFile(options.agentDir, backend, options.homeDir)
     : readProjectFile(project.cwd, project.allowedRoots, backend);
-  const entries = text === undefined ? [] : parseConfigText(info, text);
+  const entries = text === undefined ? [] : parseConfigText(info, text, backend);
   for (const problem of info.problems) {
     if (problem.reason !== "auto-enable-codemode-invalid") {
       return { ok: false, reason: problem.reason, error: problem.error, path: info.path };
@@ -845,11 +1036,11 @@ export function readMcpServerEntry(options: {
   if (!found) return { ok: false, reason: "server-missing", error: `${info.path} does not define MCP server "${name}"`, path: info.path };
   let value = found[1];
   if (isAdapterBackend(backend) && scope === "project" && isAdapterOverrideEntry(value)) {
-    const globalFile = readGlobalFile(options.agentDir, backend, options.homeDir);
-    const globalEntry = globalFile.text === undefined
-      ? undefined
-      : parseConfigText(globalFile.info, globalFile.text).find(([entryName]) => entryName === name)?.[1];
+    const globalEntry = readAdapterGlobalEntry(options.agentDir, backend, options.homeDir, name);
     if (globalEntry !== undefined) value = mergeAdapterEntry(globalEntry, value);
+  } else if (isAdapterBackend(backend) && scope === "global" && backend === "pi-mcp-adapter" && isAdapterOverrideEntry(value)) {
+    const lowerEntry = readAdapterLowerGlobalEntry(options.agentDir, options.homeDir, name);
+    if (lowerEntry !== undefined) value = mergeAdapterEntry(lowerEntry, value);
   }
   return { ok: true, value, sourcePath: info.path };
 }
@@ -1065,6 +1256,42 @@ export async function readMcpOverview(options: McpOverviewOptions): Promise<McpR
   const backend: McpBackend = options.backend !== undefined && backends.includes(options.backend)
     ? options.backend
     : externalAdapter ? "pi-mcp-adapter" : "pi";
+  let adapterInfo: McpAdapterInfo | undefined;
+  if (externalAdapter) {
+    const probe = externalAdapter.packageRoot
+      ? await probeMcpAdapter({
+        packageRoot: externalAdapter.packageRoot,
+        agentDir,
+        homeDir: options.homeDir ?? homedir(),
+        cwd: project?.cwd,
+      })
+      : { ok: false as const, reason: "unavailable" as const };
+    const homeDir = options.homeDir ?? homedir();
+    adapterInfo = {
+      active: true,
+      ...(externalAdapter.version ? { version: externalAdapter.version } : {}),
+      ...(externalAdapter.packageRoot ? { packageRoot: externalAdapter.packageRoot } : {}),
+      exclusive: process.env.PI_MCP_CONFIG_MODE?.trim().toLowerCase() === "exclusive",
+      globalConfigPath: mcpBackendGlobalPath("pi-mcp-adapter", agentDir, homeDir),
+      ...(project ? { projectConfigPath: mcpBackendProjectPath("pi-mcp-adapter", project.cwd) } : {}),
+      ...(probe.ok ? {
+        sources: probe.sources,
+        conflicts: probe.conflicts,
+        imports: probe.imports,
+        agentPlugins: probe.agentPlugins,
+        ...(probe.hostConfigDiscovery !== undefined ? { hostConfigDiscovery: probe.hostConfigDiscovery } : {}),
+        projectServers: probe.projectServers,
+        provenance: probe.provenance,
+        effectiveServers: probe.effectiveServers,
+        settings: probe.settings,
+        configuredImports: probe.configuredImports,
+        claudePlugins: probe.claudePlugins,
+        scriptTools: probe.scriptTools,
+        projectServerPolicy: probe.projectServerPolicy,
+        scriptToolIssues: probe.scriptToolIssues,
+      } : { probeError: true }),
+    };
+  }
   const { files, servers } = readMcpServerConfigs({
     agentDir,
     backend,
@@ -1076,10 +1303,35 @@ export async function readMcpOverview(options: McpOverviewOptions): Promise<McpR
   });
   // A file whose servers are all listed: statuses of names it no longer defines can go.
   const listedFiles = files.filter((file) => !file.problems.some((item) => item.reason !== "auto-enable-codemode-invalid"));
+  if (adapterInfo?.probeError) {
+    const globalFile = readGlobalFile(agentDir, backend, options.homeDir);
+    if (globalFile.text !== undefined) {
+      try {
+        const parsed = parseMcpJsonc(globalFile.text);
+        if (isRecord(parsed) && isRecord(parsed.settings)) adapterInfo.settings = parsed.settings;
+      } catch {
+        // The file's problem is already reported; fallback stays partial.
+      }
+    }
+    const effective: Record<string, McpAdapterEffectiveServerInfo> = {};
+    for (const server of servers) {
+      effective[server.name] = {
+        disabled: !server.enabled,
+        ...(server.adapter?.directTools !== undefined ? { directTools: server.adapter.directTools } : {}),
+        ...(server.adapter?.lifecycle !== undefined ? { lifecycle: server.adapter.lifecycle } : {}),
+        ...(server.adapter?.toolPrefix !== undefined ? { toolPrefix: server.adapter.toolPrefix } : {}),
+        hasCommand: server.adapter?.hasCommand === true,
+        hasUrl: server.adapter?.hasUrl === true,
+        hasSocket: typeof server.adapter?.socket === "string",
+      };
+    }
+    adapterInfo.effectiveServers = effective;
+  }
   return {
     mcp: mcpAvailability(environment, internals, mcpSwitch, externalAdapter?.packageName, backend),
     backend,
     backends,
+    ...(adapterInfo ? { adapter: adapterInfo } : {}),
     codemode: await codemodeInfo(agentDir, switches?.codemode, project && projectSettingsLoad ? project.cwd : undefined),
     files,
     servers: withMcpStatuses(servers, listedFiles),

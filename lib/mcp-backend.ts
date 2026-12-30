@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 import type { McpBackend } from "./api-types.ts";
 import { isRecord } from "./is-record.ts";
 
@@ -16,8 +17,8 @@ export function isAdapterBackend(backend: McpBackend): boolean {
 }
 
 export function mcpBackendProjectLabel(backend: McpBackend): string {
-  if (backend === "pi") return ".pi/mcp.json";
-  return backend === "pi-mcp-adapter" ? ".pi/mcp-adapter.json" : ".mcp.json";
+  if (backend === "pi") return `${CONFIG_DIR_NAME}/mcp.json`;
+  return backend === "pi-mcp-adapter" ? `${CONFIG_DIR_NAME}/mcp-adapter.json` : ".mcp.json";
 }
 
 /** The global file of a backend. */
@@ -29,8 +30,8 @@ export function mcpBackendGlobalPath(backend: McpBackend, agentDir: string, home
 
 /** The project file of a backend. */
 export function mcpBackendProjectPath(backend: McpBackend, cwd: string): string {
-  if (backend === "pi") return join(cwd, ".pi", "mcp.json");
-  if (backend === "pi-mcp-adapter") return join(cwd, ".pi", "mcp-adapter.json");
+  if (backend === "pi") return join(cwd, CONFIG_DIR_NAME, "mcp.json");
+  if (backend === "pi-mcp-adapter") return join(cwd, CONFIG_DIR_NAME, "mcp-adapter.json");
   return join(cwd, ".mcp.json");
 }
 
@@ -51,11 +52,33 @@ const URL_BOUND_AUTH_FIELDS = [
 
 export function mergeAdapterEntry(globalEntry: unknown, projectEntry: unknown): unknown {
   if (!isRecord(globalEntry) || !isRecord(projectEntry)) return projectEntry;
-  const base: Record<string, unknown> = { ...globalEntry };
-  if (typeof projectEntry.url === "string" && typeof globalEntry.url === "string" && projectEntry.url !== globalEntry.url) {
-    for (const field of URL_BOUND_AUTH_FIELDS) delete base[field];
+  const existing = globalEntry;
+  const definition = projectEntry;
+  let base: Record<string, unknown> = { ...existing };
+  if (typeof definition.command === "string") {
+    for (const field of [
+      "url", "headers", "requestHeadersCommand", "caFile", "auth", "bearerToken",
+      "bearerTokenEnv", "bearerTokenStore", "oauth", "httpTransport", "socket",
+    ]) delete base[field];
+  } else if (typeof definition.url === "string") {
+    for (const field of [
+      "command", "args", "env", "cwd", "pluginDataDir", "literalEnv", "inheritEnv", "socket",
+    ]) delete base[field];
+  } else if (typeof definition.socket === "string") {
+    for (const field of [
+      "command", "args", "env", "cwd", "pluginDataDir", "literalEnv", "inheritEnv", "url",
+      "headers", "requestHeadersCommand", "caFile", "auth", "bearerToken", "bearerTokenEnv",
+      "bearerTokenStore", "oauth", "httpTransport",
+    ]) delete base[field];
   }
-  return { ...base, ...projectEntry };
+  if (typeof definition.url === "string" && definition.url !== existing.url) {
+    base = { ...base };
+    for (const field of [...URL_BOUND_AUTH_FIELDS, "auth", "oauth"]) {
+      if (Object.hasOwn(definition, field)) continue;
+      delete base[field];
+    }
+  }
+  return { ...base, ...definition };
 }
 
 /**

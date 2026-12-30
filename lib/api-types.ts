@@ -341,6 +341,124 @@ export interface McpServerInfo {
    * file holds it now (same `configKey`).
    */
   status?: McpServerStatus;
+  /** pi-mcp-adapter fields (non-secret values; secret fields only say whether they are set). */
+  adapter?: McpAdapterServerInfo;
+}
+
+/** Non-secret pi-mcp-adapter server fields for the editor and summary. */
+export interface McpAdapterServerInfo {
+  description?: string;
+  lifecycle?: "keep-alive" | "lazy" | "lazy-keep-alive" | "eager";
+  idleTimeout?: number;
+  requestTimeoutMs?: number;
+  directTools?: boolean | string[] | "search";
+  toolPrefix?: "server" | "none" | "short" | "mcp";
+  includeTools?: string[];
+  excludeTools?: string[];
+  searchKeywords?: Record<string, string[]>;
+  approveTools?: boolean | "destructive" | string[];
+  exposeResources?: boolean;
+  openUi?: boolean;
+  appendStructuredContent?: boolean;
+  roots?: boolean;
+  inheritEnv?: boolean;
+  literalEnv?: boolean;
+  debug?: boolean;
+  trace?: boolean;
+  httpTransport?: "streamable-http" | "sse";
+  protocolVersion?: "legacy" | "auto" | "2026-07-28";
+  tasks?: boolean;
+  socket?: string;
+  caFile?: string;
+  requestHeadersCommand?: { command: string; args?: string[]; timeoutMs?: number; envNames?: string[] };
+  /** Authentication mode chosen in the entry: explicit mode, provider, or omitted (auto). */
+  authMode?: "oauth" | "bearer" | "none" | "provider" | "auto";
+  authProvider?: string;
+  bearerTokenEnv?: string;
+  bearerTokenSet?: boolean;
+  bearerTokenStore?: boolean;
+  oauthDisabled?: boolean;
+  oauth?: {
+    grantType?: "authorization_code" | "client_credentials";
+    clientId?: string;
+    clientSecretSet?: boolean;
+    clientMetadataUrl?: string;
+    scope?: string;
+    authorizationParams?: Record<string, string>;
+    redirectUri?: string;
+    clientName?: string;
+    clientUri?: string;
+    logoUri?: string;
+    authServerMetadataUrl?: string;
+    skipIssuerMetadataValidation?: boolean;
+  };
+  hasCommand?: boolean;
+  hasArgs?: boolean;
+  hasUrl?: boolean;
+  hasEnv?: boolean;
+  hasHeaders?: boolean;
+}
+
+/** One pi-mcp-adapter config source (from its own discovery). */
+export interface McpAdapterSourceInfo {
+  id: string;
+  label: string;
+  path: string;
+  exists: boolean;
+  scope: "global" | "project";
+  kind: "shared" | "pi";
+  serverCount: number;
+}
+
+export interface McpAdapterConflictInfo {
+  serverName: string;
+  sources: { kind: "shared" | "pi" | "host"; path: string }[];
+  winner: { kind: "shared" | "pi" | "host"; path: string };
+}
+
+export interface McpAdapterProvenanceInfo {
+  /** Where the adapter writes changes for this server (write path, not the read source). */
+  path: string;
+  kind: "user" | "project" | "import";
+  importKind?: string;
+  ignoredSettings?: string[];
+}
+
+export interface McpAdapterEffectiveServerInfo {
+  disabled: boolean;
+  directTools?: boolean | string[] | "search";
+  lifecycle?: string;
+  toolPrefix?: string;
+  hasCommand?: boolean;
+  hasUrl?: boolean;
+  hasSocket?: boolean;
+}
+
+export interface McpAdapterInfo {
+  active: true;
+  version?: string;
+  packageRoot?: string;
+  exclusive?: boolean;
+  /** Default write targets the recommended actions use. */
+  globalConfigPath?: string;
+  projectConfigPath?: string;
+  sources?: McpAdapterSourceInfo[];
+  conflicts?: McpAdapterConflictInfo[];
+  imports?: { kind: string; path: string; serverCount: number }[];
+  agentPlugins?: { path: string; name: string; serverCount: number }[];
+  hostConfigDiscovery?: string;
+  projectServers?: string[];
+  provenance?: Record<string, McpAdapterProvenanceInfo>;
+  effectiveServers?: Record<string, McpAdapterEffectiveServerInfo>;
+  settings?: Record<string, unknown>;
+  /** Top-level adapter config extras (sanitized/read-only in the panel). */
+  configuredImports?: string[];
+  claudePlugins?: { path: string; mcp?: boolean; skills?: boolean }[];
+  scriptTools?: { name: string; description: string; file: string; declare?: boolean }[];
+  projectServerPolicy?: "ask" | "allow";
+  scriptToolIssues?: string[];
+  /** True when the read-only adapter probe could not run; the overview falls back to selected files. */
+  probeError?: boolean;
 }
 
 /** How a connection test ended (`POST /api/mcp/test`). */
@@ -579,6 +697,10 @@ export interface McpResponse {
   backend?: McpBackend;
   /** Which backends the panel may edit: pi, plus pi-mcp-adapter when it is enabled. */
   backends?: McpBackend[];
+  /** pi-mcp-adapter discovery/effective view, when the adapter is active. */
+  adapter?: McpAdapterInfo;
+  /** Result of the explicit `pi-mcp-adapter doctor --json` action, when one just ran. */
+  adapterDoctor?: { results: { name: string; state: string; tools: number | null; message?: string; ignoredSettings?: string }[] };
   codemode: McpCodemodeInfo;
   /**
    * Present when `-builtin:tool-search` (or a pattern matching it), in the

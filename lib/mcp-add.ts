@@ -37,6 +37,8 @@ export interface McpAddRequest {
   rawPi: boolean;
   /** The host variables the user agreed to send (`host-env-confirm`). */
   confirmHostEnv: string[];
+  /** Adapter-specific fields merged into the entry when adding to a pi-mcp-adapter config. */
+  adapter?: Record<string, unknown>;
 }
 
 export interface McpAddRefusal {

@@ -1506,3 +1506,105 @@ test("the config file selector switches between Pi and pi-mcp-adapter files, wit
   }));
   assert.match(piSignIn, /Sign in/);
 });
+
+test("adapter backend shows the adapter field editor, native tool controls, settings and sources panels", () => {
+  const adapterData = overview({
+    backend: "pi-mcp-adapter",
+    backends: ["pi", "pi-mcp-adapter", "pi-mcp-adapter-shared"],
+    adapter: {
+      active: true,
+      version: "7.0.1",
+      globalConfigPath: "/Users/me/.pi/agent/mcp-adapter.json",
+      sources: [
+        { id: "pi-global", label: "MCP adapter global override", path: "/Users/me/.pi/agent/mcp-adapter.json", exists: true, scope: "global", kind: "pi", serverCount: 1 },
+        { id: "shared-global", label: "user-global standard MCP", path: "/Users/me/.config/mcp/mcp.json", exists: false, scope: "global", kind: "shared", serverCount: 0 },
+      ],
+      settings: { toolPrefix: "short", idleTimeout: 15 },
+      effectiveServers: { chrome: { disabled: false, directTools: "search", hasCommand: true } },
+      provenance: { chrome: { path: "/Users/me/.pi/agent/mcp-adapter.json", kind: "user" } },
+    },
+  });
+  const chrome = server({
+    name: "chrome",
+    scope: "global",
+    sourcePath: "/Users/me/.pi/agent/mcp-adapter.json",
+    transport: "stdio",
+    exposure: "codemode",
+    command: "npx",
+    args: ["-y", "chrome-devtools-mcp"],
+    adapter: {
+      description: "Chrome",
+      lifecycle: "lazy",
+      directTools: "search",
+      bearerTokenSet: true,
+      authMode: "bearer",
+    },
+  });
+  const html = view({
+    backend: "pi-mcp-adapter",
+    selected: "global\0chrome",
+    load: { state: "loaded", data: { ...adapterData, servers: [chrome] } },
+  });
+  const shown = text(html);
+  assert.match(shown, /Adapter fields/);
+  assert.match(shown, /Lifecycle/);
+  assert.match(shown, /Direct tools/);
+  assert.match(shown, /Bearer token \(write-only\)/);
+  assert.match(shown, /pi-mcp-adapter settings/);
+  assert.doesNotMatch(decode(html), /mcp-exposure-select/);
+
+  const settings = view({
+    backend: "pi-mcp-adapter",
+    selected: "adapter-settings",
+    load: { state: "loaded", data: { ...adapterData, servers: [chrome] } },
+  });
+  const settingsText = text(settings);
+  assert.match(settingsText, /pi-mcp-adapter settings/);
+  assert.match(settingsText, /toolPrefix/);
+  assert.match(settingsText, /Sources and effective config/);
+  assert.match(settingsText, /pi-global/);
+  assert.match(settingsText, /shared-global/);
+});
+
+test("recommended detail reflects adapter effective enable state and offers adapter enable/disable actions", () => {
+  const item = {
+    id: "playwright",
+    name: "playwright",
+    title: { en: "Playwright" },
+    description: { en: "Drive a browser." },
+    auth: "none",
+    install: { kind: "npm", playwright: true },
+    server: { command: "npx", args: ["-y", "@playwright/mcp@0.0.88"] },
+    adapter: { directTools: "search" },
+  };
+  const data = overview({
+    backend: "pi-mcp-adapter",
+    backends: ["pi", "pi-mcp-adapter", "pi-mcp-adapter-shared"],
+    adapter: {
+      active: true,
+      globalConfigPath: "/Users/me/.pi/agent/mcp-adapter.json",
+      effectiveServers: { playwright: { disabled: true, directTools: "search", hasCommand: true } },
+      projectServers: ["playwright"],
+    },
+    project: { cwd: "/Users/me/repo", trust: untrusted },
+  });
+  const shown = view({
+    cwd: "/Users/me/repo",
+    backend: "pi-mcp-adapter",
+    selected: "recommended:playwright",
+    load: { state: "loaded", data },
+    recommended: {
+      state: "loaded",
+      items: [item],
+      stale: false,
+      installSource: { mode: "official", npmRegistry: "https://registry.npmjs.org/", source: "probe:npmjs" },
+      fetchedAt: "2026-12-30T00:00:00.000Z",
+    },
+  });
+  const shownText = text(shown);
+  assert.match(shownText, /Enable/);
+  assert.match(shownText, /Enable in this project/);
+  assert.match(shownText, /Writes to adapter config: ~?.*\.pi\/agent\/mcp-adapter\.json/);
+  assert.match(shownText, /This project is untrusted or the server awaits adapter approval/);
+  assert.match(shownText, /Disabled/);
+});

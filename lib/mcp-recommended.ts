@@ -8,6 +8,7 @@
 import { isValidServerName, parseMcpImport } from "./mcp-import.ts";
 import type { McpInstallSourceProfile } from "./ext/mcp-install-source.ts";
 import { isRecord } from "./is-record.ts";
+import { validateAdapterServerField } from "./mcp-adapter-schema.ts";
 
 export type McpRecommendedAuth = "none" | "token" | "oauth" | "config";
 
@@ -26,6 +27,29 @@ export interface McpRecommendedItem {
   auth: McpRecommendedAuth;
   install: McpRecommendedInstall;
   server: Record<string, unknown>;
+  /** Optional pi-mcp-adapter-specific defaults, applied when adding to adapter configs. */
+  adapter?: Record<string, unknown>;
+}
+
+const RECOMMENDED_ADAPTER_KEYS = new Set([
+  "lifecycle", "idleTimeout", "requestTimeoutMs", "directTools", "toolPrefix", "includeTools",
+  "excludeTools", "searchKeywords", "approveTools", "exposeResources", "openUi",
+  "appendStructuredContent", "roots", "inheritEnv", "literalEnv", "debug", "trace",
+  "httpTransport", "protocolVersion", "tasks",
+]);
+
+function parseAdapterDefaults(value: unknown, field: string): { ok: true; value?: Record<string, unknown> } | { ok: false; error: string } {
+  if (value === undefined || value === null) return { ok: true };
+  if (!isRecord(value)) return { ok: false, error: `${field} must be an object` };
+  const out: Record<string, unknown> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    if (!RECOMMENDED_ADAPTER_KEYS.has(key)) return { ok: false, error: `${field}.${key} is not allowed` };
+    const error = validateAdapterServerField(key, raw);
+    if (error) return { ok: false, error: `${field}.${error}` };
+    out[key] = raw;
+  }
+  if (JSON.stringify(out).length > 4096) return { ok: false, error: `${field} is too large` };
+  return { ok: true, value: out };
 }
 
 export interface McpRecommendedCatalog {
@@ -229,6 +253,8 @@ export function parseMcpRecommendedPayload(payload: unknown): McpRecommendedPars
     }
     const server = parseServerConfig(raw.server, install.kind);
     if (!server.ok) return { ok: false, error: `${where}: ${server.error}` };
+    const adapter = parseAdapterDefaults(raw.adapter, `${where}.adapter`);
+    if (!adapter.ok) return adapter;
 
     ids.add(raw.id);
     names.add(raw.name);
@@ -242,6 +268,7 @@ export function parseMcpRecommendedPayload(payload: unknown): McpRecommendedPars
       auth,
       install,
       server: server.value,
+      ...(adapter.value && Object.keys(adapter.value).length > 0 ? { adapter: adapter.value } : {}),
     });
   }
 

@@ -102,7 +102,7 @@ test("switching, exposure and exclusion write adapter fields and preserve adapte
   ({ status, body } = await post({ action: "enable", backend: "pi-mcp-adapter", scope: "global", name: "demo" }));
   assert.equal(status, 200);
   doc = await readJson(adapterPath);
-  assert.equal("disabled" in doc.mcpServers.demo, false);
+  assert.equal(doc.mcpServers.demo.disabled, false);
 
   ({ status, body } = await post({ action: "set-exposure", backend: "pi-mcp-adapter", scope: "global", name: "chrome", exposure: "deferred" }));
   assert.equal(status, 200);
@@ -146,4 +146,124 @@ test("add converts pi fields to adapter fields; project overrides go to .pi/mcp-
 
   const signOut = await post({ action: "sign-out", backend: "pi-mcp-adapter", scope: "global", name: "chrome" });
   assert.deepEqual([signOut.status, signOut.body.reason], [409, "sign-in-not-oauth"]);
+});
+
+test("adapter fields and settings can be edited, JSONC/legacy keys survive, null removes fields", async () => {
+  const legacy = `{
+    // JSONC config accepted by the adapter
+    "settings": { "toolPrefix": "server", "idleTimeout": 10, },
+    "mcp-servers": {
+      "legacy": {
+        "command": "node",
+        "args": ["legacy.js"],
+        "lifecycle": "lazy",
+      },
+    },
+  }\n`;
+  await writeFile(adapterPath, legacy);
+  const read = await GET(new Request("http://localhost/api/mcp?backend=pi-mcp-adapter"));
+  assert.equal(read.status, 200);
+  const readBody = await read.json();
+  assert.equal(server(readBody, "global", "legacy").adapter?.lifecycle, "lazy");
+
+  const updated = await post({
+    action: "update-adapter-server",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    name: "legacy",
+    fields: { description: "Legacy server", directTools: "search", lifecycle: null, includeTools: ["run"] },
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(server(updated.body, "global", "legacy").adapter?.description, "Legacy server");
+  assert.equal(server(updated.body, "global", "legacy").adapter?.directTools, "search");
+  assert.equal(server(updated.body, "global", "legacy").enabled, true);
+  const doc = await readJson(adapterPath);
+  assert.ok(Object.hasOwn(doc, "mcp-servers"), "the legacy servers key is preserved");
+  assert.equal(Object.hasOwn(doc, "mcpServers"), false, "no duplicate mcpServers key is created");
+  assert.deepEqual(doc["mcp-servers"].legacy, {
+    command: "node",
+    args: ["legacy.js"],
+    description: "Legacy server",
+    directTools: "search",
+    includeTools: ["run"],
+  });
+  assert.deepEqual(doc.settings, { toolPrefix: "server", idleTimeout: 10 });
+
+  const settings = await post({
+    action: "set-adapter-settings",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    patch: { toolPrefix: "short", semanticSearch: false, idleTimeout: null },
+  });
+  assert.equal(settings.status, 200);
+  assert.equal(settings.body.adapter.settings.toolPrefix, "short");
+  assert.equal(settings.body.adapter.settings.idleTimeout, undefined);
+  const doc2 = await readJson(adapterPath);
+  assert.deepEqual(doc2.settings, { toolPrefix: "short", semanticSearch: false });
+
+  const refused = await post({
+    action: "set-adapter-settings",
+    backend: "pi-mcp-adapter",
+    scope: "project",
+    cwd,
+    patch: { projectServers: "allow" },
+  });
+  assert.deepEqual([refused.status, refused.body.reason], [400, "invalid-request"]);
+});
+
+test("set-adapter-enabled creates a minimal adapter override for a server from a lower layer", async () => {
+  await writeFile(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { onlyPi: { command: "node", args: ["pi.js"], enabled: false } } }));
+  const enabled = await post({
+    action: "set-adapter-enabled",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    name: "onlyPi",
+    enabled: true,
+  });
+  assert.equal(enabled.status, 200);
+  assert.equal(server(enabled.body, "global", "onlyPi")?.name ?? "onlyPi", "onlyPi");
+  const doc = await readJson(adapterPath);
+  assert.deepEqual(doc.mcpServers.onlyPi, { disabled: false }, "minimal override, no definition/credentials copied");
+  assert.equal(doc.mcpServers.chrome.command, "npx", "other entries stay");
+
+  const projectEnable = await post({
+    action: "set-adapter-enabled",
+    backend: "pi-mcp-adapter",
+    scope: "project",
+    cwd,
+    name: "demo",
+    enabled: true,
+  });
+  assert.equal(projectEnable.status, 200);
+  const projectDoc = await readJson(projectAdapterPath);
+  assert.equal(projectDoc.mcpServers.demo.disabled, false);
+});
+
+test("add merges recommended adapter defaults into the adapter file and keeps the server enabled", async () => {
+  const added = await post({
+    action: "add",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    text: "npx -y @playwright/mcp@0.0.88",
+    adapter: { lifecycle: "lazy", directTools: "search", toolPrefix: "short" },
+  });
+  assert.equal(added.status, 200);
+  assert.deepEqual(added.body.added, { scope: "global", name: "playwright", path: adapterPath });
+  const doc = await readJson(adapterPath);
+  assert.deepEqual(doc.mcpServers.playwright, {
+    command: "npx",
+    args: ["-y", "@playwright/mcp@0.0.88"],
+    lifecycle: "lazy",
+    directTools: "search",
+    toolPrefix: "short",
+  });
+  assert.equal(doc.mcpServers.playwright.disabled, undefined);
+});
+
+
+test("adapter doctor requires explicit confirmation", async () => {
+  const refused = await post({ action: "adapter-doctor", backend: "pi-mcp-adapter" });
+  assert.deepEqual([refused.status, refused.body.reason], [400, "invalid-request"]);
+  const nonAdapter = await post({ action: "adapter-doctor", backend: "pi", confirm: true });
+  assert.deepEqual([nonAdapter.status, nonAdapter.body.reason], [400, "invalid-request"]);
 });

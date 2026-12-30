@@ -15,10 +15,13 @@ import {
   insertMcpServer,
   isMcpConfigWriteError,
   removeMcpServer,
+  setAdapterServerEnabled,
   setMcpServerEnabledInProject,
   setMcpServerExposure,
   setMcpServerExcludedTools,
   setMcpServersEnabled,
+  updateAdapterServerFields,
+  updateAdapterSettings,
   type McpConfigFileTarget,
   type McpEnabledOutcome,
 } from "@/lib/mcp-config-file";
@@ -54,6 +57,10 @@ import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security"
 import { errorMessage } from "@/lib/errors";
 import { isRecord } from "@/lib/is-record";
 import { isAdapterBackend, isMcpBackend, mcpBackendProjectLabel, piEntryToAdapterEntry } from "@/lib/mcp-backend";
+import { validateAdapterServerPatch, validateAdapterSettingsPatch, MCP_ADAPTER_SETTING_FIELDS } from "@/lib/mcp-adapter-schema";
+import { probeMcpAdapter } from "@/lib/mcp-adapter-probe";
+import { runMcpAdapterDoctor } from "@/lib/mcp-adapter-doctor";
+import { detectExternalMcpAdapter } from "@/lib/mcp-external-adapter";
 
 export const dynamic = "force-dynamic";
 
@@ -189,7 +196,7 @@ async function overviewResponse(
   agentDir: string,
   project: Project | undefined,
   backend?: McpBackend,
-  extra: Omit<McpActionResponse, keyof McpResponse> = {},
+  extra: Partial<McpActionResponse> = {},
 ) {
   try {
     const overview = await readMcpOverview({ agentDir, project, backend });
@@ -513,9 +520,19 @@ function readAddRequest(body: Record<string, unknown>): McpAddRequest | Refusal 
     || (body.name !== undefined && readMcpServerName(body.name) === undefined)
     || (body.rawPi !== undefined && typeof body.rawPi !== "boolean")
     || (body.trustFolder !== undefined && typeof body.trustFolder !== "boolean")
+    || (body.adapter !== undefined && !isRecord(body.adapter))
     || !Array.isArray(confirm) || confirm.length > 100 || !confirm.every((name) => typeof name === "string")
   ) {
-    return new Refusal(400, "invalid-request", `add needs text (at most ${MCP_ADD_MAX_TEXT} characters), scope, and optionally values, secretReferences, server, name, rawPi, trustFolder and confirmHostEnv`);
+    return new Refusal(400, "invalid-request", `add needs text (at most ${MCP_ADD_MAX_TEXT} characters), scope, and optionally values, secretReferences, server, name, rawPi, trustFolder, confirmHostEnv and adapter`);
+  }
+  let adapter: Record<string, unknown> | undefined;
+  if (isRecord(body.adapter)) {
+    const invalid = validateAdapterServerPatch(body.adapter);
+    if (invalid) return new Refusal(400, "invalid-request", invalid);
+    if (Object.values(body.adapter).some((value) => value === null)) {
+      return new Refusal(400, "invalid-request", "adapter defaults cannot contain null");
+    }
+    adapter = body.adapter;
   }
   return {
     text: body.text,
@@ -526,6 +543,7 @@ function readAddRequest(body: Record<string, unknown>): McpAddRequest | Refusal 
     scope,
     rawPi: body.rawPi === true,
     confirmHostEnv: confirm as string[],
+    ...(adapter ? { adapter } : {}),
   };
 }
 
@@ -569,7 +587,9 @@ async function addServer(
   const prepared = prepareMcpAdd(request, { takenNames: namesInFile(agentDir, project, scope, internals, backend), internals });
   if (!prepared.ok) return addRefusal(prepared).response();
   const { name, entry } = prepared;
-  const entryToWrite = isAdapterBackend(backend) && isRecord(entry) ? piEntryToAdapterEntry(entry) : entry;
+  const entryToWrite = isAdapterBackend(backend) && isRecord(entry)
+    ? { ...piEntryToAdapterEntry(entry), ...(request.adapter ?? {}) }
+    : entry;
 
   if (trustFolder && project) {
     const target = { scope: "project" as const, cwd: project.cwd, allowedRoots: project.allowedRoots, backend };
@@ -616,6 +636,34 @@ async function addServer(
   }
   const trust = scope === "project" && project ? trustAfterWrite(project.cwd, agentDir) : undefined;
   return overviewResponse(agentDir, project, backend, { added: { scope, name, path }, ...(trust ? { trust } : {}) });
+}
+
+/** Whether an adapter server exists in any effective layer, used to allow a minimal project/global override. */
+async function adapterServerExists(agentDir: string, project: Project | undefined, backend: McpBackend, name: string): Promise<boolean> {
+  const external = await detectExternalMcpAdapter({
+    agentDir,
+    cwd: project?.cwd,
+    projectTrusted: project ? (() => {
+      try { return getProjectTrustStatus(project.cwd, agentDir).decision === true; } catch { return false; }
+    })() : false,
+  });
+  if (external?.packageRoot) {
+    const probe = await probeMcpAdapter({ packageRoot: external.packageRoot, agentDir, cwd: project?.cwd });
+    if (probe.ok) return probe.effectiveServers ? Object.hasOwn(probe.effectiveServers, name) : false;
+  }
+  for (const layer of ["pi-mcp-adapter-shared", "pi", "pi-mcp-adapter"] as const) {
+    try {
+      const read = readMcpServerEntry({ agentDir, scope: "global", name, backend: layer, project });
+      if (read.ok) return true;
+    } catch {
+      // Try the next layer.
+    }
+  }
+  return false;
+}
+
+function adapterOnlyRefusal(backend: McpBackend): Refusal | undefined {
+  return isAdapterBackend(backend) ? undefined : new Refusal(400, "invalid-request", "This action needs a pi-mcp-adapter backend");
 }
 
 // POST /api/mcp body: { action, cwd?, ... }
@@ -703,6 +751,109 @@ export async function POST(req: Request) {
         }
         return await switchServerInProject(agentDir, project, internals, name, body.enabled, backend);
       }
+      case "update-adapter-server": {
+        const notAdapter = adapterOnlyRefusal(backend);
+        if (notAdapter) return notAdapter.response();
+        const scope = readMcpScope(body.scope);
+        const name = readMcpServerName(body.name);
+        const fields = body.fields;
+        if (!scope || name === undefined || !isRecord(fields) || Object.keys(fields).length === 0) {
+          return mcpRefusalResponse(400, "invalid-request", "update-adapter-server needs scope, name and a non-empty fields object");
+        }
+        const invalid = validateAdapterServerPatch(fields);
+        if (invalid) return mcpRefusalResponse(400, "invalid-request", invalid);
+        const target = writeTarget(scope, project, agentDir, backend);
+        if (target instanceof Refusal) return target.response();
+        try {
+          const { value: outcome, path } = await updateAdapterServerFields(target, name, fields);
+          const refused = outcomeRefusal(outcome, path);
+          if (refused) return refused.response();
+        } catch (error) {
+          return writeRefusal(error).response();
+        }
+        return overviewResponse(agentDir, project, backend);
+      }
+      case "set-adapter-settings": {
+        const notAdapter = adapterOnlyRefusal(backend);
+        if (notAdapter) return notAdapter.response();
+        const scope = readMcpScope(body.scope);
+        const patch = body.patch;
+        if (!scope || !isRecord(patch) || Object.keys(patch).length === 0) {
+          return mcpRefusalResponse(400, "invalid-request", "set-adapter-settings needs scope and a non-empty patch object");
+        }
+        const invalid = validateAdapterSettingsPatch(patch);
+        if (invalid) return mcpRefusalResponse(400, "invalid-request", invalid);
+        if (scope === "project") {
+          const globalOnly = Object.entries(patch)
+            .filter(([key, value]) => value !== null && MCP_ADAPTER_SETTING_FIELDS.find((field) => field.key === key)?.userGlobalOnly)
+            .map(([key]) => key);
+          if (globalOnly.length > 0) {
+            return mcpRefusalResponse(400, "invalid-request", `${globalOnly.join(", ")} only applies in the user-global adapter config`);
+          }
+        }
+        const target = writeTarget(scope, project, agentDir, backend);
+        if (target instanceof Refusal) return target.response();
+        try {
+          await updateAdapterSettings(target, patch);
+        } catch (error) {
+          return writeRefusal(error).response();
+        }
+        return overviewResponse(agentDir, project, backend);
+      }
+      case "set-adapter-enabled": {
+        const notAdapter = adapterOnlyRefusal(backend);
+        if (notAdapter) return notAdapter.response();
+        const scope = readMcpScope(body.scope);
+        const name = readMcpServerName(body.name);
+        if (!scope || name === undefined || typeof body.enabled !== "boolean") {
+          return mcpRefusalResponse(400, "invalid-request", "set-adapter-enabled needs scope, name and enabled boolean");
+        }
+        const target = writeTarget(scope, project, agentDir, backend);
+        if (target instanceof Refusal) return target.response();
+        let allowCreate = false;
+        const existing = readMcpServerEntry({ agentDir, scope, name, backend, project });
+        if (!existing.ok) {
+          if (existing.reason !== "server-missing") {
+            const params = { path: existing.path };
+            if (existing.reason === "unreadable") return mcpRefusalResponse(500, "internal", existing.error, params);
+            return mcpRefusalResponse(409, existing.reason, existing.error, params);
+          }
+          if (!(await adapterServerExists(agentDir, project, backend, name))) {
+            return mcpRefusalResponse(409, "server-missing", `${existing.path} does not define MCP server "${name}"`, { path: existing.path, name });
+          }
+          allowCreate = true;
+        }
+        try {
+          const { value: outcome, path } = await setAdapterServerEnabled(target, name, body.enabled, { allowCreate });
+          const refused = outcomeRefusal(outcome, path);
+          if (refused) return refused.response();
+        } catch (error) {
+          return writeRefusal(error).response();
+        }
+        return overviewResponse(agentDir, project, backend);
+      }
+      case "adapter-doctor": {
+        const notAdapter = adapterOnlyRefusal(backend);
+        if (notAdapter) return notAdapter.response();
+        if (body.confirm !== true) {
+          return mcpRefusalResponse(400, "invalid-request", "adapter-doctor needs confirm: true because it connects every enabled adapter server");
+        }
+        const external = await detectExternalMcpAdapter({
+          agentDir,
+          cwd: project?.cwd,
+          projectTrusted: project ? (() => {
+            try { return getProjectTrustStatus(project.cwd, agentDir).decision === true; } catch { return false; }
+          })() : false,
+        });
+        if (!external?.packageRoot) {
+          return mcpRefusalResponse(409, "invalid-request", "pi-mcp-adapter is not available for doctor");
+        }
+        const result = await runMcpAdapterDoctor({ packageRoot: external.packageRoot, agentDir, cwd: project?.cwd });
+        if (!result.ok) {
+          return mcpRefusalResponse(500, "internal", `pi-mcp-adapter doctor failed (${result.reason})`);
+        }
+        return overviewResponse(agentDir, project, backend, { adapterDoctor: { results: result.results } });
+      }
       case "undo": {
         if (typeof body.token !== "string" || body.token.length === 0 || body.token.length > 100) {
           return mcpRefusalResponse(400, "invalid-request", "token must be the token a remove answered with");
@@ -712,7 +863,7 @@ export async function POST(req: Request) {
       case "add":
         return await addServer(agentDir, project, internals, body, backend);
       default:
-        return mcpRefusalResponse(400, "invalid-request", "action must be overview, add, enable, disable, remove, set-enabled, set-exposure, set-excluded-tools, set-in-project, undo or sign-out");
+        return mcpRefusalResponse(400, "invalid-request", "action must be overview, add, enable, disable, remove, set-enabled, set-exposure, set-excluded-tools, set-in-project, update-adapter-server, set-adapter-settings, set-adapter-enabled, undo or sign-out");
     }
   } catch (error) {
     return mcpRefusalResponse(500, "internal", errorMessage(error));

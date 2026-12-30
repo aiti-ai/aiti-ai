@@ -19,17 +19,23 @@ export interface McpExternalAdapter {
   packageName: string;
   /** The configured source (e.g. `npm:pi-mcp-adapter@7.0.1`). */
   source: string;
+  /** Resolved package directory, for locating the adapter's public exports. */
+  packageRoot?: string;
+  /** Installed package version, when its manifest could be read. */
+  version?: string;
 }
 
-function readPackageName(root: unknown): string | undefined {
-  if (typeof root !== "string" || !root) return undefined;
+function readPackageManifest(root: unknown): { name?: string; version?: string } {
+  if (typeof root !== "string" || !root) return {};
   try {
     const parsed: unknown = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-    return isRecord(parsed) && typeof parsed.name === "string" && parsed.name.trim()
-      ? parsed.name.trim()
-      : undefined;
+    if (!isRecord(parsed)) return {};
+    return {
+      ...(typeof parsed.name === "string" && parsed.name.trim() ? { name: parsed.name.trim() } : {}),
+      ...(typeof parsed.version === "string" && parsed.version.trim() ? { version: parsed.version.trim() } : {}),
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -65,10 +71,18 @@ export async function detectExternalMcpAdapter(options: {
         | { origin?: string; source?: string; packageRoot?: string; baseDir?: string }
         | undefined;
       if (metadata?.origin !== "package") continue;
-      const packageName = readPackageName(metadata.packageRoot ?? metadata.baseDir)
-        ?? packageNameFromSource(metadata.source);
+      const packageRoot = typeof metadata.packageRoot === "string"
+        ? metadata.packageRoot
+        : typeof metadata.baseDir === "string" ? metadata.baseDir : undefined;
+      const manifest = readPackageManifest(packageRoot);
+      const packageName = manifest.name ?? packageNameFromSource(metadata.source);
       if (packageName && (EXTERNAL_MCP_ADAPTER_PACKAGES as readonly string[]).includes(packageName)) {
-        return { packageName, source: typeof metadata.source === "string" ? metadata.source : "" };
+        return {
+          packageName,
+          source: typeof metadata.source === "string" ? metadata.source : "",
+          ...(packageRoot ? { packageRoot } : {}),
+          ...(manifest.version ? { version: manifest.version } : {}),
+        };
       }
     }
   } catch {

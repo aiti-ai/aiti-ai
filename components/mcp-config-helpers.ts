@@ -41,6 +41,8 @@ import { errorMessage } from "@/lib/errors";
 
 /** The sidebar selection of the Code mode row; a server's key always holds a NUL. */
 export const MCP_CODEMODE_SELECTION = "codemode";
+/** The sidebar selection of the pi-mcp-adapter settings/sources pane. */
+export const MCP_ADAPTER_SETTINGS_SELECTION = "adapter-settings";
 
 /** A server's sidebar selection: its scope and name, which are unique within one listing. */
 export function mcpServerKey(server: Pick<McpServerInfo, "scope" | "name">): string {
@@ -381,7 +383,7 @@ export function pickMcpSelection(
   recommendedKeys: readonly string[] = [],
 ): string | null {
   const keys = groups.flatMap((group) => group.servers.map(mcpServerKey));
-  if (current === MCP_CODEMODE_SELECTION || (current !== null && (keys.includes(current) || recommendedKeys.includes(current)))) return current;
+  if (current === MCP_CODEMODE_SELECTION || current === MCP_ADAPTER_SETTINGS_SELECTION || (current !== null && (keys.includes(current) || recommendedKeys.includes(current)))) return current;
   return keys[0] ?? null;
 }
 
@@ -1197,7 +1199,12 @@ export type McpActionRequest =
       rawPi: boolean;
       trustFolder?: boolean;
       confirmHostEnv?: string[];
-    };
+      adapter?: Record<string, unknown>;
+    }
+  | { action: "update-adapter-server"; scope: McpScope; name: string; fields: Record<string, unknown> }
+  | { action: "set-adapter-settings"; scope: McpScope; patch: Record<string, unknown> }
+  | { action: "set-adapter-enabled"; scope: McpScope; name: string; enabled: boolean }
+  | { action: "adapter-doctor"; confirm: true };
 
 /** A refused change: the reason, plus the file and the server it names, and what a refused add says. */
 export interface McpActionFailure extends McpLoadFailure {

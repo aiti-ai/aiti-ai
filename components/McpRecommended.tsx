@@ -34,6 +34,18 @@ import type { McpServerInfo } from "@/lib/api-types";
  * open the add pane (configure) while the rest add directly to the global
  * mcp.json; an already-installed name jumps to that row instead.
  */
+export interface McpRecommendedAdapterState {
+  installed: boolean;
+  disabled: boolean;
+  blocked: boolean;
+  targetPath?: string;
+  canEnableProject: boolean;
+  busy: boolean;
+  onEnable: () => void;
+  onDisable: () => void;
+  onEnableProject: () => void;
+}
+
 export function McpRecommendedDetail({
   item,
   installSource,
@@ -41,6 +53,7 @@ export function McpRecommendedDetail({
   busy,
   controlsBusy,
   failure,
+  adapterState,
   onAdd,
   onConfigure,
   onOpenInAdd,
@@ -55,21 +68,25 @@ export function McpRecommendedDetail({
   controlsBusy: boolean;
   /** Why the last direct add of this item failed, already translated. */
   failure: string | null;
+  /** pi-mcp-adapter effective state when the adapter is active. */
+  adapterState?: McpRecommendedAdapterState;
   onAdd: (item: McpRecommendedItem) => void;
   onConfigure: (item: McpRecommendedItem) => void;
   onOpenInAdd: (item: McpRecommendedItem) => void;
   onShowServer: (server: McpServerInfo) => void;
 }) {
   const { t, locale } = useI18n();
-  const installed = mcpRecommendedInstalledServer(item, servers);
+  const localInstalled = mcpRecommendedInstalledServer(item, servers);
+  const adapter = adapterState;
+  const installed = adapter ? adapter.installed : localInstalled !== undefined;
   const needsFields = mcpRecommendedNeedsFields(item);
-  const action = mcpRecommendedPrimaryAction(installed !== undefined, needsFields);
+  const action = mcpRecommendedPrimaryAction(installed, needsFields);
   const transport = mcpRecommendedTransport(item);
   const target = revealHiddenCharacters(mcpRecommendedTarget(item));
   const title = revealHiddenCharacters(mcpRecommendedText(item.title, locale));
   const category = item.category ? revealHiddenCharacters(mcpRecommendedText(item.category, locale)) : undefined;
   const description = revealHiddenCharacters(mcpRecommendedText(item.description, locale));
-  const disabled = busy || controlsBusy;
+  const disabled = busy || controlsBusy || adapter?.busy === true;
   const primaryLabel = action === "show"
     ? t("mcp.recommended.showAdded")
     : action === "configure"
@@ -87,19 +104,57 @@ export function McpRecommendedDetail({
             <ConfigDetailTitle>{title}</ConfigDetailTitle>
           </ConfigDetailHeaderInfo>
           <ConfigDetailActions>
-            <ConfigButton
-              variant="primary"
-              size="small"
-              disabled={disabled}
-              aria-busy={busy || undefined}
-              onClick={() => {
-                if (action === "show" && installed) onShowServer(installed);
-                else if (action === "configure") onConfigure(item);
-                else onAdd(item);
-              }}
-            >
-              {primaryLabel}
-            </ConfigButton>
+            {adapter ? (
+              <>
+                {adapter.installed && localInstalled && (
+                  <ConfigButton size="small" disabled={disabled} onClick={() => onShowServer(localInstalled)}>
+                    {t("mcp.recommended.showAdded")}
+                  </ConfigButton>
+                )}
+                {!adapter.installed && (
+                  <ConfigButton
+                    variant="primary"
+                    size="small"
+                    disabled={disabled}
+                    aria-busy={busy || undefined}
+                    onClick={() => (needsFields ? onConfigure(item) : onAdd(item))}
+                  >
+                    {busy ? t("mcp.recommended.adding") : needsFields ? t("mcp.recommended.configureAdd") : t("mcp.recommended.add")}
+                  </ConfigButton>
+                )}
+                {adapter.installed && adapter.disabled && (
+                  <>
+                    <ConfigButton variant="primary" size="small" disabled={disabled} onClick={adapter.onEnable}>
+                      {t("mcp.recommended.enable")}
+                    </ConfigButton>
+                    {adapter.canEnableProject && (
+                      <ConfigButton size="small" disabled={disabled} onClick={adapter.onEnableProject}>
+                        {t("mcp.recommended.enableProject")}
+                      </ConfigButton>
+                    )}
+                  </>
+                )}
+                {adapter.installed && !adapter.disabled && (
+                  <ConfigButton size="small" disabled={disabled} onClick={adapter.onDisable}>
+                    {t("mcp.recommended.disable")}
+                  </ConfigButton>
+                )}
+              </>
+            ) : (
+              <ConfigButton
+                variant="primary"
+                size="small"
+                disabled={disabled}
+                aria-busy={busy || undefined}
+                onClick={() => {
+                  if (action === "show" && localInstalled) onShowServer(localInstalled);
+                  else if (action === "configure") onConfigure(item);
+                  else onAdd(item);
+                }}
+              >
+                {primaryLabel}
+              </ConfigButton>
+            )}
             <ConfigButton size="small" disabled={disabled} onClick={() => onOpenInAdd(item)}>
               {t("mcp.recommended.openInAdd")}
             </ConfigButton>
@@ -141,6 +196,15 @@ export function McpRecommendedDetail({
       )}
       {!needsFields && !installed && (
         <p className="mcp-config-line is-dim">{t("mcp.recommended.addedHint")}</p>
+      )}
+      {adapter?.targetPath && (
+        <p className="mcp-config-line is-dim">{t("mcp.recommended.adapterTarget", { path: revealHiddenCharacters(adapter.targetPath) })}</p>
+      )}
+      {adapter?.installed && adapter.disabled && (
+        <p className="mcp-config-line is-warning">{t("mcp.recommended.disabled")}</p>
+      )}
+      {adapter?.installed && adapter.blocked && (
+        <p className="mcp-config-line is-warning">{t("mcp.recommended.adapterBlocked")}</p>
       )}
       {failure && (
         <p role="alert" className="mcp-config-line is-error">
