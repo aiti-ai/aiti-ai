@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   normalizeLeftPanel, slideTitleFromPath, workspaceNameFromPath, thumbVisibleRange,
-  aiScopeLabel, buildAiInstructionMessage, formatDeckTime,
+  aiScopeLabel, buildAiInstructionMessage, formatDeckTime, detectImportKind,
 } from "./ppt-ui-utils.ts";
 
 test("normalizeLeftPanel accepts only known values", () => {
@@ -44,4 +44,13 @@ test("ai scope label differs for page vs deck", () => {
 test("formatDeckTime handles invalid/valid input", () => {
   assert.equal(formatDeckTime("bad"), "");
   assert.match(formatDeckTime(Date.now()), /今天/);
+});
+
+test("detectImportKind recognizes pptx and html names/paths/URLs", () => {
+  assert.equal(detectImportKind("Deck.PPTX"), "pptx");
+  assert.equal(detectImportKind("/tmp/my deck.pptx?download=1"), "pptx");
+  assert.equal(detectImportKind("https://example.com/slides/deck.html#2"), "html");
+  assert.equal(detectImportKind("template.htm"), "html");
+  assert.equal(detectImportKind("notes.md"), null);
+  assert.equal(detectImportKind(""), null);
 });

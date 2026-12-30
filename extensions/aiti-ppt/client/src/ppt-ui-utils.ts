@@ -81,3 +81,12 @@ export function formatDeckTime(ms: unknown): string {
   }
   return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
 }
+
+/** Detect the intended import kind from a file name / server path / URL; null when unrecognized. */
+export function detectImportKind(nameOrAddr: unknown): "pptx" | "html" | null {
+  const raw = String(nameOrAddr || "").trim().split(/[?#]/)[0].toLowerCase();
+  if (!raw) return null;
+  if (/\.pptx$/.test(raw)) return "pptx";
+  if (/\.html?$/.test(raw)) return "html";
+  return null;
+}

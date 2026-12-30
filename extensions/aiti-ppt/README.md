@@ -55,10 +55,12 @@ This extension is part of the **aiti** ecosystem — a personal AI development w
   opens on demand from the Edit menu as a resizable drawer, and a persistent AI command
   bar at the bottom accepts instructions for the whole deck or the current page.
 - Workspace menu (top-left): switch/add workspaces, search, and open decks scanned from
-  the current workspace; create/import/refresh from the same popover.
-- Dual-channel import/export: every file import/export supports browser upload/download
-  and a server address (absolute path or http(s) URL for imports; absolute directory for
-  exports). Exports live in one dialog with PPTX / PDF / video / site tabs.
+  the current workspace; create/import/sample/toolchain/refresh from the same popover.
+- Compact import/export entry points: the toolbar keeps just Import and Export buttons —
+  the import dialog chooses local upload or a server file (auto-detects PPTX/HTML, with an
+  explicit type override), and the export dialog chooses download or server file across
+  PPTX / PDF / video / site tabs; batch export in the deck library also asks between a ZIP
+  download and server-side files.
 - Deck format: every `.ppt.html` keeps the byte-0 `<!-- aiti-ppt-deck:1 -->`
   marker and a versioned AI authoring note (`<!-- aiti-ppt-deck-ai:2 ... -->`)
   right after `<!DOCTYPE html>` pointing to the full spec at

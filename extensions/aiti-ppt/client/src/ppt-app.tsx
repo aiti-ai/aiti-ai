@@ -26,7 +26,7 @@ import { WebEditorModal } from "./web-editor";
 import type { WebEditUi, WebEditConflict, WebHistUi } from "./web-editor";
 import { PageSetupPanel } from "./page-setup";
 import { slideSpans, slideHiddenFlags, extractSlideForEdit, replaceSlideHtml, insertSlideHtml, duplicateSlideHtml, deleteSlideHtml, setSlideHidden, blankSlideHtml, conflictPromptLang, buildConflictMergePrompt } from "./web-edit-utils";
-import { normalizeLeftPanel, LEFT_PANEL_KEY, slideTitleFromPath, workspaceNameFromPath, thumbVisibleRange, buildAiInstructionMessage, formatDeckTime, type LeftPanelMode } from "./ppt-ui-utils";
+import { normalizeLeftPanel, LEFT_PANEL_KEY, slideTitleFromPath, workspaceNameFromPath, thumbVisibleRange, buildAiInstructionMessage, formatDeckTime, detectImportKind, type LeftPanelMode } from "./ppt-ui-utils";
 
 const API = "/api/extensions/aiti-ppt";
 
@@ -1504,17 +1504,17 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   const [aiScope, setAiScope] = useState<"deck" | "page">("deck");
   const [wsPopOpen, setWsPopOpen] = useState(false);
   const [wsQuery, setWsQuery] = useState("");
-  const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [editMenuOpen, setEditMenuOpen] = useState(false);
   const [presentMenuOpen, setPresentMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [pagePopOpen, setPagePopOpen] = useState(false);
   const [exportCenter, setExportCenter] = useState<{ open: boolean; tab: "pptx" | "pdf" | "video" | "site"; dest: "download" | "server" }>({ open: false, tab: "pptx", dest: "download" });
   const [importDialog, setImportDialog] = useState<{ open: boolean; kind: "pptx" | "html"; source: "upload" | "server"; addr: string; busy: boolean; msg: string }>({ open: false, kind: "pptx", source: "upload", addr: "", busy: false, msg: "" });
   const [masterServerOpen, setMasterServerOpen] = useState(false);
   const [masterAddr, setMasterAddr] = useState("");
   const [toolchainOpen, setToolchainOpen] = useState(false);
+  const [batchExportOpen, setBatchExportOpen] = useState(false);
+  const [audioExportOpen, setAudioExportOpen] = useState(false);
   const [toasts, setToasts] = useState<Array<{ id: string; kind: "ok" | "err" | "warn" | "info"; text: string; actions?: Array<{ label: string; onClick: () => void }> }>>([]);
   const toastSeqRef = useRef(0);
   const toastTimersRef = useRef<Map<string, any>>(new Map());
@@ -2993,12 +2993,14 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
       }
       if (ev.key === "Escape") {
         if (importDialog.open) { if (!importDialog.busy) setImportDialog((d) => ({ ...d, open: false })); return; }
+        if (batchExportOpen) { setBatchExportOpen(false); return; }
+        if (audioExportOpen) { setAudioExportOpen(false); return; }
         if (toolchainOpen) { setToolchainOpen(false); return; }
         if (exportCenter.open) {
           if (!(exporting || pdfBusy || videoBusy || pubBusy)) setExportCenter((c) => ({ ...c, open: false }));
           return;
         }
-        if (wsPopOpen || fileMenuOpen || editMenuOpen || presentMenuOpen || exportMenuOpen || pagePopOpen) { closeAllMenus(); return; }
+        if (wsPopOpen || editMenuOpen || presentMenuOpen || moreMenuOpen || pagePopOpen) { closeAllMenus(); return; }
         if (sidePanel) { setSidePanel(""); return; }
       }
       if (presentingRef.current) return;
@@ -3006,7 +3008,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
         if (ev.defaultPrevented) return;
         const t = ev.target as HTMLElement | null;
         if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
-        if (importDialog.open || exportCenter.open || toolchainOpen) return;
+        if (importDialog.open || exportCenter.open || toolchainOpen || batchExportOpen || audioExportOpen) return;
         if (!slideCountRef.current) return;
         if (ev.key === "ArrowLeft") setSlideIndex(Math.max(0, slideIndexRef.current - 1));
         else setSlideIndex(Math.min(slideCountRef.current - 1, slideIndexRef.current + 1));
@@ -3014,7 +3016,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [importDialog.open, importDialog.busy, toolchainOpen, exportCenter.open, exporting, pdfBusy, videoBusy, pubBusy, wsPopOpen, fileMenuOpen, editMenuOpen, presentMenuOpen, exportMenuOpen, pagePopOpen, sidePanel]);
+  }, [importDialog.open, importDialog.busy, toolchainOpen, exportCenter.open, exporting, pdfBusy, videoBusy, pubBusy, wsPopOpen, editMenuOpen, presentMenuOpen, moreMenuOpen, pagePopOpen, sidePanel, batchExportOpen, audioExportOpen]);
   useEffect(() => () => { esRef.current?.close(); esRef.current = null; }, []);
   useEffect(() => () => { splitDragCleanupRef.current?.(); }, []);
 
@@ -5520,14 +5522,12 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   }
   function closeAllMenus() {
     setWsPopOpen(false);
-    setFileMenuOpen(false);
     setEditMenuOpen(false);
     setPresentMenuOpen(false);
     setMoreMenuOpen(false);
-    setExportMenuOpen(false);
     setPagePopOpen(false);
   }
-  function openImportDialog(kind: "pptx" | "html", source: "upload" | "server" = "upload") {
+  function openImportDialog(kind: "pptx" | "html" = "pptx", source: "upload" | "server" = "upload") {
     closeAllMenus();
     setImportDialog({ open: true, kind, source, addr: "", busy: false, msg: "" });
   }
@@ -5591,15 +5591,13 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
       if (wsDir) void refreshLibrary();
     }
   }
-  function toggleMenu(name: "file" | "edit" | "present" | "more" | "export") {
-    const open = name === "file" ? fileMenuOpen : name === "edit" ? editMenuOpen : name === "present" ? presentMenuOpen : name === "more" ? moreMenuOpen : exportMenuOpen;
+  function toggleMenu(name: "edit" | "present" | "more") {
+    const open = name === "edit" ? editMenuOpen : name === "present" ? presentMenuOpen : moreMenuOpen;
     closeAllMenus();
     if (open) return;
-    if (name === "file") setFileMenuOpen(true);
-    else if (name === "edit") setEditMenuOpen(true);
+    if (name === "edit") setEditMenuOpen(true);
     else if (name === "present") setPresentMenuOpen(true);
-    else if (name === "more") setMoreMenuOpen(true);
-    else setExportMenuOpen(true);
+    else setMoreMenuOpen(true);
   }
   function toggleSidePanel(mode: "narration" | "page") {
     closeAllMenus();
@@ -5615,14 +5613,19 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   async function submitImportDialog() {
     if (importDialog.busy || importing) return;
     if (importDialog.source === "upload") { importFileRef.current?.click(); return; }
-    setImportDialog((d) => ({ ...d, busy: true, msg: "" }));
-    const res = await importFromServer(importDialog.kind, importDialog.addr);
+    const kind = detectImportKind(importDialog.addr) || importDialog.kind;
+    setImportDialog((d) => ({ ...d, kind, busy: true, msg: "" }));
+    const res = await importFromServer(kind, importDialog.addr);
     setImportDialog((d) => (res.ok ? { ...d, busy: false, open: false, msg: "" } : { ...d, busy: false, msg: res.error || "导入失败" }));
-    if (res.ok) pushToast("ok", importDialog.kind === "pptx" ? "PPTX 已导入" : "HTML 已导入");
+    if (res.ok) pushToast("ok", kind === "pptx" ? "PPTX 已导入" : "HTML 已导入");
   }
   async function handleImportFilePicked(file: File) {
-    const kind = importDialog.kind;
-    setImportDialog((d) => ({ ...d, busy: true, msg: "" }));
+    const kind = detectImportKind(file.name);
+    if (!kind) {
+      setImportDialog((d) => ({ ...d, busy: false, msg: "仅支持 .pptx 或 .html 文件" }));
+      return;
+    }
+    setImportDialog((d) => ({ ...d, kind, busy: true, msg: "" }));
     const ok = kind === "pptx" ? await importPptx(file) : await importHtmlFile(file);
     if (ok) {
       setImportDialog((d) => ({ ...d, busy: false, open: false, msg: "" }));
@@ -5699,9 +5702,11 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                 </div>
                 <div className="ppt-ws-foot">
                   <button type="button" className="ppt-sbtn primary" onClick={() => { setWsPopOpen(false); openNewDialog(); }}><Ic name="plus" size={12} />新建</button>
-                  <button type="button" className="ppt-sbtn" onClick={() => { setWsPopOpen(false); openImportDialog("pptx"); }}><Ic name="upload" size={12} />导入 PPTX</button>
-                  <button type="button" className="ppt-sbtn" onClick={() => { setWsPopOpen(false); openImportDialog("html"); }}><Ic name="file" size={12} />导入 HTML</button>
+                  <button type="button" className="ppt-sbtn" title="导入演示（本地上传或服务端文件）" onClick={() => { setWsPopOpen(false); openImportDialog(); }}><Ic name="upload" size={12} />导入</button>
                   <span style={{ flex: 1 }} />
+                  <button type="button" className="ppt-sbtn" title="加载示例" onClick={() => { setWsPopOpen(false); void loadDemo(); }}><Ic name="film" size={12} /></button>
+                  {activeDeckPath ? <button type="button" className="ppt-sbtn" title="在文件夹中显示" onClick={() => { setWsPopOpen(false); openFolderInApp(dirnameOfPath(activeDeckPath)); }}><Ic name="folder" size={12} /></button> : null}
+                  <button type="button" className="ppt-sbtn" title="工具链状态" onClick={() => { setWsPopOpen(false); setToolchainOpen(true); }}><Ic name="settings" size={12} /></button>
                   <button type="button" className="ppt-sbtn" title="重新扫描当前工作区" disabled={libBusy} onClick={() => void refreshLibrary()}><Ic name="refresh" size={12} /></button>
                 </div>
               </div>
@@ -5715,20 +5720,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                 ? <><span className="ppt-v2-save dirty">未保存</span><button type="button" className="ppt-hbtn sm" onClick={saveCurrent}>保存</button></>
                 : <span className="ppt-v2-save"><Ic name="check" size={12} />已保存</span>}
           </div>
-          <div className="ppt-menuhost">
-            <button type="button" className={"ppt-hbtn" + (fileMenuOpen ? " active" : "")} aria-label="文件" title="文件" onClick={() => toggleMenu("file")}><Ic name="file" size={15} /><span className="ppt-hbtn-label">文件</span><Ic name="chevron-down" size={13} /></button>
-            {fileMenuOpen ? (
-              <div className="ppt-menu left" onClick={(e: any) => e.stopPropagation()}>
-                <MenuItem icon="plus-doc" title="新建演示…" sub="从模板或 AI 提示词开始" onClick={() => { closeAllMenus(); openNewDialog(); }} />
-                <MenuItem icon="upload" title="导入 PPTX…" sub="浏览器上传或服务端地址" onClick={() => openImportDialog("pptx")} />
-                <MenuItem icon="file" title="导入 HTML…" sub="浏览器上传或服务端地址" onClick={() => openImportDialog("html")} />
-                <MenuItem icon="film" title="加载示例" onClick={() => { closeAllMenus(); void loadDemo(); }} />
-                <div className="ppt-menu-sep" />
-                {activeDeckPath ? <MenuItem icon="folder" title="在文件夹中显示" onClick={() => { closeAllMenus(); openFolderInApp(dirnameOfPath(activeDeckPath)); }} /> : null}
-                <MenuItem icon="monitor" title="工具链状态…" sub="TTS / ASR / Chrome / ffmpeg 检查" onClick={() => { closeAllMenus(); setToolchainOpen(true); }} />
-              </div>
-            ) : null}
-          </div>
+          <button type="button" className="ppt-hbtn" aria-label="导入" title="导入演示（本地上传或服务端文件）" onClick={() => openImportDialog()}>
+            <Ic name="upload" size={15} /><span className="ppt-hbtn-label">导入</span>
+          </button>
           <div className="ppt-v2-spacer" />
           <div className="ppt-v2-actions">
             <button type="button" className={"ppt-hbtn ppt-act-rail" + (leftPanel === "thumbs" ? " active" : "")} aria-label="幻灯片导航" title="显示/收起幻灯片缩略图导航" onClick={() => { closeAllMenus(); if (leftPanel === "thumbs") setLeftPanelMode("hidden"); else setLeftPanelMode("thumbs"); }}><Ic name="panel-left" size={15} /><span className="ppt-hbtn-label">幻灯片</span></button>
@@ -5777,22 +5771,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                 </div>
               ) : null}
             </div>
-            <div className="ppt-menuhost">
-              <button type="button" className={"ppt-hbtn outline" + (exportMenuOpen ? " active" : "")} aria-label="导出" title="导出" onClick={() => toggleMenu("export")}>
-                {exportBusy ? <span className="ppt-spin" /> : <Ic name="download" size={15} />}<span className="ppt-hbtn-label">导出</span><Ic name="chevron-down" size={13} />
-              </button>
-              {exportMenuOpen ? (
-                <div className="ppt-menu right" onClick={(e: any) => e.stopPropagation()}>
-                  <div className="ppt-menu-title">导出演示</div>
-                  <MenuItem icon="download" title="导出 PPTX…" sub={`${mode === "image" ? "高保真图片版" : "可编辑"} · 浏览器下载或服务端地址`} disabled={!slideCount} onClick={() => openExportCenter("pptx")} />
-                  <MenuItem icon="file" title="导出 PDF…" sub={`${pdfMode === "image" ? "图片版" : "带格式"} · 浏览器下载或服务端地址`} disabled={!slideCount} onClick={() => openExportCenter("pdf")} />
-                  <MenuItem icon="film" title="导出视频…" sub="MP4 · 浏览器下载或服务端地址" disabled={!slideCount} onClick={() => openExportCenter("video")} />
-                  <MenuItem icon="globe" title="生成站点 / 发布…" sub="浏览器下载 zip 或服务端目录 / 远程发布" disabled={!slideCount} onClick={() => openExportCenter("site")} />
-                  <div className="ppt-menu-sep" />
-                  <MenuItem icon="settings" title="导出设置…" sub="模式 · 母版 · 播放器 · 默认保存位置" onClick={() => openExportCenter("pptx")} />
-                </div>
-              ) : null}
-            </div>
+            <button type="button" className="ppt-hbtn outline" aria-label="导出" title="导出演示（下载或服务端文件）" disabled={!slideCount} onClick={() => openExportCenter("pptx")}>
+              {exportBusy ? <span className="ppt-spin" /> : <Ic name="download" size={15} />}<span className="ppt-hbtn-label">导出</span>
+            </button>
           </div>
           {!embedded && onClose ? <button type="button" className="ppt-x" aria-label="关闭" title="关闭" onClick={onClose}>✕</button> : null}
         </div>
@@ -5840,8 +5821,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                   <button className={"ppt-btn" + (libFilter === "audio" ? " on" : "")} onClick={() => setLibFilter("audio")}>有语音</button>
                 </div>
                 <div className="ppt-lib-row">
-                  <button type="button" className="ppt-btn" onClick={() => openImportDialog("html")}>导入 HTML</button>
-                  <button type="button" className="ppt-btn" onClick={() => openImportDialog("pptx")}>导入 PPTX</button>
+                  <button type="button" className="ppt-btn" style={{ flex: 1, justifyContent: "center" }} onClick={() => openImportDialog()}><Ic name="upload" size={12} />导入</button>
                 </div>
               </div>
               <div className="ppt-lib-list">
@@ -5862,8 +5842,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                   )) : null}
                 </div>
                 <div className="ppt-lib-row">
-                  <button className="ppt-btn" disabled={!filteredDecks.length} onClick={exportAll}>全部导出</button>
-                  <button className="ppt-btn" disabled={!filteredDecks.length} onClick={() => void exportAllZip()} title="打包为 zip 由浏览器下载">打包下载</button>
+                  <button className="ppt-btn" disabled={!filteredDecks.length} title="批量导出（下载 ZIP 或保存为服务端文件）" onClick={() => setBatchExportOpen(true)}><Ic name="download" size={12} />导出</button>
                   <button className="ppt-btn" title="刷新" onClick={() => refreshLibrary()}>⟳</button>
                 </div>
                 {libMsg ? <div className="ppt-msg err">{libMsg}</div> : null}
@@ -5875,15 +5854,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
           )}
           <div className="ppt-work">
             <div className="ppt-mobile-export">
-              <button type="button" className="ppt-hbtn outline" onClick={() => openExportCenter("pptx")}><Ic name="download" size={15} />导出 PPTX</button>
-              <button type="button" className="ppt-hbtn outline" onClick={() => openExportCenter("pdf")}><Ic name="file" size={15} />导出 PDF</button>
-              <button type="button" className="ppt-hbtn outline" onClick={() => openExportCenter("video")}><Ic name="film" size={15} />导出视频</button>
-              <button type="button" className="ppt-hbtn outline" onClick={() => openExportCenter("site")}><Ic name="globe" size={15} />生成站点 / 发布</button>
-              <button type="button" className="ppt-hbtn outline" onClick={() => openImportDialog("pptx")}><Ic name="upload" size={15} />导入 PPTX…</button>
-              <button type="button" className="ppt-hbtn outline" onClick={() => openImportDialog("html")}><Ic name="file" size={15} />导入 HTML…</button>
-              <button type="button" className="ppt-hbtn outline" onClick={() => void loadDemo()}><Ic name="film" size={15} />加载示例</button>
-              <button type="button" className="ppt-hbtn" onClick={openPlayerLibrary}><Ic name="settings" size={15} />播放器库…</button>
-              <button type="button" className="ppt-hbtn" onClick={() => { setMobileTab("preview"); setLeftPanelMode("source"); }}><Ic name="pen" size={15} />编辑源码</button>
+              <button type="button" className="ppt-hbtn outline" onClick={() => openImportDialog()}><Ic name="upload" size={15} />导入</button>
+              <button type="button" className="ppt-hbtn outline" disabled={!slideCount} onClick={() => openExportCenter("pptx")}><Ic name="download" size={15} />导出</button>
             </div>
 
             <div className={"ppt-main" + (splitDragging ? " split-dragging" : "")} ref={pptMainRef} style={{ "--ppt-split-left": splitLeftPct + "%" } as any}>
@@ -6018,8 +5990,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                         <p>新建、导入 PPTX 或选择一个 HTML 演示文件开始。</p>
                         <div className="ppt-empty-actions">
                           <button type="button" className="ppt-hbtn primary" onClick={openNewDialog}><Ic name="plus-doc" size={14} />新建演示</button>
-                          <button type="button" className="ppt-hbtn outline" onClick={() => openImportDialog("pptx")}>导入 PPTX</button>
-                          <button type="button" className="ppt-hbtn outline" onClick={() => openImportDialog("html")}>选择 HTML</button>
+                          <button type="button" className="ppt-hbtn outline" onClick={() => openImportDialog()}><Ic name="upload" size={14} />导入</button>
                           <button type="button" className="ppt-hbtn" onClick={() => void loadDemo()}>加载示例</button>
                         </div>
                       </div>
@@ -6111,8 +6082,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                             <label className="ppt-btn">附加音频…<input type="file" accept="audio/*" style={{ display: "none" }}
                               onChange={(e: any) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) void uploadAudio(current, f); e.target.value = ""; }} /></label>
                             <button type="button" className="ppt-btn" disabled={recBusy} onClick={() => void attachAudioFromServer(current)} title="从服务端路径或 URL 附加音频"><Ic name="link" size={12} />服务端地址…</button>
-                            <button type="button" className="ppt-btn" disabled={recBusy} onClick={() => void exportNarrationAudio("download")} title="导出当前页音频（浏览器下载）"><Ic name="download" size={12} />导出</button>
-                            <button type="button" className="ppt-btn" disabled={recBusy} onClick={() => void exportNarrationAudio("server")} title="导出当前页音频到服务端目录"><Ic name="folder" size={12} />存到服务端…</button>
+                            <button type="button" className="ppt-btn" disabled={recBusy} onClick={() => setAudioExportOpen(true)} title="导出当前页音频（下载或服务端文件）"><Ic name="download" size={12} />导出</button>
                           </div>
                           <div className="ppt-muted">已录制/附加的音频优先使用；没有录制时按下方解说词自动生成 TTS。可先「试听 TTS」，不满意再自行录制，录制后可随时恢复为 TTS。</div>
                           {status && status.recording === false ? <div className="ppt-msg warn">当前 @aiti-ai/ppt-deck 版本过旧（不支持 &lt;ppt-narration&gt;），请升级工具包后再录音。</div> : null}
@@ -6195,47 +6165,111 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
           ))}
         </div>
 
+        {batchExportOpen ? (
+          <div className="ppt-dlg-mask" onClick={() => setBatchExportOpen(false)}>
+            <div className="ppt-dlg" role="dialog" aria-modal="true" data-modal-dialog="1" tabIndex={-1} onClick={(e: any) => e.stopPropagation()} onKeyDown={(e: any) => { if (e.key === "Escape") { e.stopPropagation(); setBatchExportOpen(false); } }}>
+              <div className="ppt-dlg-head">
+                <b>批量导出</b>
+                <span className="ppt-dlg-sub">选择下载还是服务端文件</span>
+                <button type="button" className="ppt-icbtn" title="关闭" onClick={() => setBatchExportOpen(false)}><Ic name="x" size={14} /></button>
+              </div>
+              <div className="ppt-dlg-body">
+                <div className="ppt-dlg-section">
+                  <div className="ppt-dlg-label">导出方式（共 {filteredDecks.length} 份演示）</div>
+                  <div className="ppt-radio-cards">
+                    <button type="button" className="ppt-radio-card" style={{ textAlign: "left", color: "inherit", font: "inherit" }} onClick={() => { setBatchExportOpen(false); void exportAllZip(); }}>
+                      <Ic name="download" size={16} /><span><b>下载 ZIP 压缩包</b><small>所有演示打包为一个 zip，由浏览器直接下载</small></span>
+                    </button>
+                    <button type="button" className="ppt-radio-card" style={{ textAlign: "left", color: "inherit", font: "inherit" }} onClick={() => { setBatchExportOpen(false); void exportAll(); }}>
+                      <Ic name="folder" size={16} /><span><b>保存为服务端文件</b><small>在每个演示所在目录导出对应的 .pptx 文件</small></span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div className="ppt-dlg-foot">
+                <button type="button" className="ppt-sbtn" onClick={() => setBatchExportOpen(false)}>取消</button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {audioExportOpen ? (
+          <div className="ppt-dlg-mask" onClick={() => setAudioExportOpen(false)}>
+            <div className="ppt-dlg" role="dialog" aria-modal="true" data-modal-dialog="1" tabIndex={-1} onClick={(e: any) => e.stopPropagation()} onKeyDown={(e: any) => { if (e.key === "Escape") { e.stopPropagation(); setAudioExportOpen(false); } }}>
+              <div className="ppt-dlg-head">
+                <b>导出当前页音频</b>
+                <span className="ppt-dlg-sub">选择下载还是服务端文件</span>
+                <button type="button" className="ppt-icbtn" title="关闭" onClick={() => setAudioExportOpen(false)}><Ic name="x" size={14} /></button>
+              </div>
+              <div className="ppt-dlg-body">
+                <div className="ppt-dlg-section">
+                  <div className="ppt-radio-cards">
+                    <button type="button" className="ppt-radio-card" style={{ textAlign: "left", color: "inherit", font: "inherit" }} onClick={() => { setAudioExportOpen(false); void exportNarrationAudio("download"); }}>
+                      <Ic name="download" size={16} /><span><b>下载</b><small>由浏览器直接下载当前页音频文件</small></span>
+                    </button>
+                    <button type="button" className="ppt-radio-card" style={{ textAlign: "left", color: "inherit", font: "inherit" }} onClick={() => { setAudioExportOpen(false); void exportNarrationAudio("server"); }}>
+                      <Ic name="folder" size={16} /><span><b>服务端文件</b><small>保存到当前演示所在的服务端目录</small></span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div className="ppt-dlg-foot">
+                <button type="button" className="ppt-sbtn" onClick={() => setAudioExportOpen(false)}>取消</button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         {importDialog.open ? (
           <div className="ppt-dlg-mask" onClick={() => { if (!importDialog.busy && !importing) setImportDialog((d) => ({ ...d, open: false })); }}>
             <div className="ppt-dlg" role="dialog" aria-modal="true" data-modal-dialog="1" tabIndex={-1} onClick={(e: any) => e.stopPropagation()} onKeyDown={(e: any) => { if (e.key === "Escape" && !importDialog.busy && !importing) { e.stopPropagation(); setImportDialog((d) => ({ ...d, open: false })); } }}>
               <div className="ppt-dlg-head">
-                <b>{importDialog.kind === "pptx" ? "导入 PPTX" : "导入 HTML"}</b>
-                <span className="ppt-dlg-sub">浏览器上传或服务端地址</span>
+                <b>导入演示</b>
+                <span className="ppt-dlg-sub">本地上传或服务端文件</span>
                 <button type="button" className="ppt-icbtn" title="关闭" disabled={importDialog.busy || importing} onClick={() => setImportDialog((d) => ({ ...d, open: false }))}><Ic name="x" size={14} /></button>
               </div>
               <div className="ppt-dlg-body">
                 <div className="ppt-dlg-section">
                   <div className="ppt-dlg-label">文件来源</div>
                   <div className="ppt-seg">
-                    <button type="button" className={importDialog.source === "upload" ? "on" : ""} onClick={() => setImportDialog((d) => ({ ...d, source: "upload", msg: "" }))}><Ic name="upload" size={14} />浏览器上传</button>
-                    <button type="button" className={importDialog.source === "server" ? "on" : ""} onClick={() => setImportDialog((d) => ({ ...d, source: "server", msg: "" }))}><Ic name="link" size={14} />服务端地址</button>
+                    <button type="button" className={importDialog.source === "upload" ? "on" : ""} onClick={() => setImportDialog((d) => ({ ...d, source: "upload", msg: "" }))}><Ic name="upload" size={14} />本地上传</button>
+                    <button type="button" className={importDialog.source === "server" ? "on" : ""} onClick={() => setImportDialog((d) => ({ ...d, source: "server", msg: "" }))}><Ic name="folder" size={14} />服务端文件</button>
                   </div>
                 </div>
                 {importDialog.source === "upload" ? (
                   <div className="ppt-dlg-section">
-                    <input ref={importFileRef} type="file" accept={importDialog.kind === "pptx" ? ".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" : ".html,.htm,text/html"} style={{ display: "none" }}
+                    <input ref={importFileRef} type="file" accept=".pptx,.html,.htm,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/html" style={{ display: "none" }}
                       onChange={(e: any) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) void handleImportFilePicked(f); e.target.value = ""; }} />
                     <button type="button" className="ppt-dropzone" disabled={importDialog.busy || importing} onClick={() => importFileRef.current?.click()}
                       onDragOver={(e: any) => e.preventDefault()}
                       onDrop={(e: any) => { e.preventDefault(); const f = e.dataTransfer?.files?.[0]; if (f && !importDialog.busy && !importing) void handleImportFilePicked(f); }}>
                       <Ic name="upload" size={22} />
-                      <b>{importDialog.busy || importing ? "导入中…" : importDialog.kind === "pptx" ? "点击选择或拖拽 .pptx 文件到此处" : "点击选择或拖拽 .html 文件到此处"}</b>
-                      <small>{importDialog.kind === "pptx" ? "支持 .pptx，最大 40 MB · 在浏览器内读取后上传" : "支持 .html / .htm · 读取后导入到工作区"}</small>
+                      <b>{importDialog.busy || importing ? "导入中…" : "点击选择或拖拽 .pptx / .html 文件到此处"}</b>
+                      <small>支持 .pptx（转为可编辑 HTML）与 .html / .htm（导入到工作区）</small>
                     </button>
                   </div>
                 ) : (
                   <div className="ppt-dlg-section">
-                    <div className="ppt-dlg-label">服务端地址 <span className="opt">服务器上的文件路径或 URL</span></div>
+                    <div className="ppt-dlg-label">服务端文件 <span className="opt">服务器上的文件路径或 URL</span></div>
                     <div className="ppt-pathrow">
                       <input className="ppt-input" value={importDialog.addr}
-                        placeholder={importDialog.kind === "pptx" ? "/path/to/deck.pptx 或 https://…/deck.pptx" : "/path/to/deck.html 或 https://…/deck.html"}
-                        onChange={(e: any) => setImportDialog((d) => ({ ...d, addr: (e.target as HTMLInputElement).value, msg: "" }))}
+                        placeholder="/path/to/deck.pptx 或 .html / https://…/deck.pptx"
+                        onChange={(e: any) => {
+                          const v = (e.target as HTMLInputElement).value;
+                          const detected = detectImportKind(v);
+                          setImportDialog((d) => ({ ...d, addr: v, msg: "", ...(detected ? { kind: detected } : {}) }));
+                        }}
                         onKeyDown={(e: any) => { if (e.key === "Enter" && !importDialog.busy && !importing) { e.preventDefault(); void submitImportDialog(); } }} />
                     </div>
-                    <div className="ppt-dlg-hint">由 pi-web 服务端读取该路径（或拉取 URL）后直接导入，无需浏览器上传；支持绝对路径与 http(s) 地址。</div>
+                    <div className="ppt-dlg-label" style={{ marginTop: 10 }}>文件类型</div>
+                    <div className="ppt-seg">
+                      <button type="button" className={importDialog.kind === "pptx" ? "on" : ""} onClick={() => setImportDialog((d) => ({ ...d, kind: "pptx", msg: "" }))}>PPTX</button>
+                      <button type="button" className={importDialog.kind === "html" ? "on" : ""} onClick={() => setImportDialog((d) => ({ ...d, kind: "html", msg: "" }))}>HTML</button>
+                    </div>
+                    <div className="ppt-dlg-hint">由 pi-web 服务端读取该路径（或拉取 URL）后直接导入；按扩展名自动识别，也可手动指定类型。</div>
                   </div>
                 )}
-                <div className="ppt-dlg-hint">{importDialog.kind === "pptx" ? "导入后的演示保存到当前工作区，同名文件自动加时间后缀。" : "HTML 导入到当前工作区并立即打开。"}</div>
+                <div className="ppt-dlg-hint">PPTX 会转换为可编辑 HTML 并保存到当前工作区；HTML 直接导入到当前工作区并打开。</div>
                 {importDialog.msg ? <div className="ppt-dlg-hint err">{importDialog.msg}</div> : null}
               </div>
               <div className="ppt-dlg-foot">
@@ -6352,10 +6386,10 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                 ) : null}
 
                 <div className="ppt-dlg-section">
-                  <div className="ppt-dlg-label">保存位置</div>
+                  <div className="ppt-dlg-label">保存方式</div>
                   <div className="ppt-seg">
-                    <button type="button" className={exportDest === "download" ? "on" : ""} onClick={() => setExportDest("download")}><Ic name="download" size={14} />浏览器下载</button>
-                    <button type="button" className={exportDest === "server" ? "on" : ""} onClick={() => setExportDest("server")}><Ic name="folder" size={14} />服务端地址</button>
+                    <button type="button" className={exportDest === "download" ? "on" : ""} onClick={() => setExportDest("download")}><Ic name="download" size={14} />下载</button>
+                    <button type="button" className={exportDest === "server" ? "on" : ""} onClick={() => setExportDest("server")}><Ic name="folder" size={14} />服务端文件</button>
                   </div>
                   {exportDest === "server" ? (
                     <div style={{ marginTop: 10 }}>
@@ -6370,7 +6404,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                       {exportOptsMsg ? <div className="ppt-dlg-hint err">{exportOptsMsg}</div> : null}
                     </div>
                   ) : (
-                    <div className="ppt-dlg-hint">{exportTab === "site" ? "完成后将站点打包为 zip，由浏览器直接下载。" : "完成后由浏览器直接下载文件，无需填写服务端路径。"}</div>
+                    <div className="ppt-dlg-hint">{exportTab === "site" ? "完成后将站点打包为 zip，由浏览器直接下载。" : "完成后由浏览器直接下载文件。"}</div>
                   )}
                 </div>
 
