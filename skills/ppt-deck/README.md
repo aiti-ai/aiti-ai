@@ -14,6 +14,13 @@ English · [简体中文](./README.zh-CN.md)
 - **PDF output**: `scripts/export-pdf.mjs` offers two modes — `formatted` (default,
   Chromium print-to-PDF: selectable text, vectors and links) and `image` (`--image`,
   one full-slide PNG per page for maximum fidelity). Hidden slides are skipped.
+- **Page chrome elements**: optional `<ppt-background>`, `<ppt-header>`, `<ppt-footer>` and
+  `<ppt-page-number>` custom elements inside `.slide` (attributes are the config, styles use
+  standard CSS). `scripts/ppt-elements.mjs sync` refreshes cached page numbers / `{title}` tokens
+  / derived background CSS; editable PPTX gets native text boxes and slide background shapes.
+- **Assets**: per-deck directory `<stem>-<hash8>.ppt.assets/` with `meta.json` (source file name);
+  small uploaded backgrounds (≤ 64 KB) are inlined as data URLs. `publish.mjs --inline-assets`
+  emits a single-file site with every referenced asset embedded as a data URL.
 
 ## Why `dom-to-pptx` is vendored (not an npm dependency)
 

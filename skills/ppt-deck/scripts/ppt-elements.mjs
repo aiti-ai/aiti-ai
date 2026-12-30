@@ -397,7 +397,7 @@ export function elementsStyleBlock(scale = 1) {
   return `<style data-ppt-elements="1">
 ppt-background { position: absolute; inset: 0; z-index: -1; display: block; pointer-events: none; }
 .slide:has(> ppt-background) { isolation: isolate; }
-ppt-header, ppt-footer { position: absolute; display: block; box-sizing: border-box; margin: 0; padding: 0; font-family: inherit; font-size: ${px(24)}; line-height: 1.25; color: #111111; opacity: .62; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; z-index: 9; left: ${px(96)}; width: 30%; text-align: left; }
+ppt-header, ppt-footer { position: absolute; display: block; box-sizing: border-box; margin: 0; padding: 0; font-family: inherit; font-size: ${px(24)}; line-height: 1.25; color: inherit; opacity: .62; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; z-index: 9; left: ${px(96)}; width: 30%; text-align: left; }
 ppt-header { top: ${px(44)}; }
 ppt-footer { bottom: ${px(44)}; }
 ppt-header[align="center"], ppt-footer[align="center"] { left: 35%; text-align: center; }
@@ -405,7 +405,7 @@ ppt-header[align="right"], ppt-footer[align="right"] { left: auto; right: ${px(9
 ppt-header .ppt-el, ppt-footer .ppt-el { display: inline; }
 ppt-page-number { display: inline; white-space: nowrap; font-variant-numeric: tabular-nums; }
 ppt-page-number[hidden] { display: none !important; }
-.slide > ppt-page-number { position: absolute; z-index: 9; pointer-events: none; font-family: inherit; font-size: ${px(24)}; line-height: 1.25; color: #111111; opacity: .62; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.slide > ppt-page-number { position: absolute; z-index: 9; pointer-events: none; font-family: inherit; font-size: ${px(24)}; line-height: 1.25; color: inherit; opacity: .62; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .slide > ppt-page-number:not([hidden]) { right: ${px(96)}; bottom: ${px(44)}; }
 ppt-narration { display: none !important; }
 </style>`;
@@ -685,8 +685,10 @@ function applySlideOps(html, op) {
     const oldInner = html.slice(slide.innerStart, slide.innerEnd);
     let slideOp = op;
     if (op.op === "pageNumber" && op.start !== undefined && scope !== "current") {
-      // "start at N" is a deck-level numbering setting: only the first target slide resets the counter.
-      slideOp = { ...op, start: firstTarget ? op.start : null };
+      // "start at N" is a deck-level numbering setting: only the first target slide sets/clears it;
+      // other slides keep any per-slide `start` resets they already had.
+      if (firstTarget) slideOp = { ...op };
+      else { const { start: _drop, ...rest } = op; slideOp = rest; }
     }
     firstTarget = false;
     const newInner = transformSlideInner(oldInner, slideOp, { slide, index: i, scope });
@@ -733,9 +735,13 @@ function opHeaderFooter(slideInner, op) {
   if (remove) {
     return replaceRanges(slideInner, els.map((el) => ({ start: el.start, end: el.end, text: "" })));
   }
-  // keep existing style unless explicit style payload provided
+  // keep existing style unless explicit style payload provided; "!unset" removes a managed declaration (lets CSS / slide text color apply)
   const existingStyle = els[0]?.attrs.style;
-  const style = typeof op.style === "string" ? mergeInlineStyle(existingStyle || "", parseStyleDeclarations(op.style).reduce((acc, d) => { acc[d.prop] = d.value; return acc; }, {})) : existingStyle;
+  const styleUpdates = {};
+  if (typeof op.style === "string") {
+    for (const d of parseStyleDeclarations(op.style)) styleUpdates[d.prop] = d.value === "!unset" ? null : d.value;
+  }
+  const style = typeof op.style === "string" ? mergeInlineStyle(existingStyle || "", styleUpdates) : existingStyle;
   const existingPn = els[0] ? findElements(els[0].innerHtml, "ppt-page-number")[0] : null;
   const pnHtml = existingPn ? els[0].innerHtml.slice(existingPn.start, existingPn.end) : "";
   if (!text && !pnHtml && els.length) {

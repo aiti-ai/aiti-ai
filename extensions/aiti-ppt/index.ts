@@ -466,7 +466,16 @@ function ensureDeckAssets(file: string, ctx: any): { changed: boolean; dir: stri
     try { oldIsDir = existsSync(oldDir) && statSync(oldDir).isDirectory(); } catch { oldIsDir = false; }
     if (!oldIsDir) continue;
     const meta = readAssetsMeta(oldDir);
-    const sourceBase = meta?.source ? path.basename(String(meta.source)) : "";
+    let sourceBase = meta?.source ? path.basename(String(meta.source)) : "";
+    if (!sourceBase) {
+      // No meta.json (legacy <stem>.ppt.assets or pre-meta hash dir): infer the source deck name
+      // from the directory name so a copied deck does not steal the original deck's assets.
+      const m = /^(.+?)(?:-[0-9a-f]{8})?\.ppt\.assets$/i.exec(name);
+      if (m) {
+        const cand = `${m[1]}.ppt.html`;
+        if (existsSync(path.join(deckDir, cand))) sourceBase = cand;
+      }
+    }
     const sourceFile = sourceBase ? path.join(deckDir, sourceBase) : "";
     const liveOther = !!(sourceFile && path.resolve(sourceFile) !== path.resolve(file) && existsSync(sourceFile));
     if (liveOther) {

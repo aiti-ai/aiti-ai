@@ -44,7 +44,7 @@ try {
   check("fill->css: image", /url\("data:image\/png;base64,AAAA"\)/.test(imgFill?.backgroundImage || ""), imgFill?.backgroundImage);
 
   const demoSource = readFileSync(DEMO, "utf8");
-  check("demo: deck marker + AI hint header", demoSource.startsWith("<!-- aiti-ppt-deck:1 -->\n<!DOCTYPE html>\n<!-- aiti-ppt-deck-ai:1"));
+  check("demo: deck marker + AI hint header", demoSource.startsWith("<!-- aiti-ppt-deck:1 -->\n<!DOCTYPE html>\n<!-- aiti-ppt-deck-ai:2"));
 
   const v = run("validate.mjs", [DEMO, "--json"]);
   check("validate: demo passes", v.ok && v.slides === 4, `${v.slides} slides, ${v.errors} errors, ${v.warnings} warnings`);
@@ -62,7 +62,7 @@ try {
   check("import PPTX: background injected", imported.backgrounds >= 1, `${imported.backgrounds} slide(s)`);
   const importedHtmlText = readFileSync(importedHtml, "utf8");
   check("import PPTX: slide background style", /class="slide"[^>]*background-(color|image)/.test(importedHtmlText));
-  check("import PPTX: deck marker + AI hint header", importedHtmlText.startsWith("<!-- aiti-ppt-deck:1 -->\n<!DOCTYPE html>\n<!-- aiti-ppt-deck-ai:1"));
+  check("import PPTX: deck marker + AI hint header", importedHtmlText.startsWith("<!-- aiti-ppt-deck:1 -->\n<!DOCTYPE html>\n<!-- aiti-ppt-deck-ai:2"));
   check("import PPTX: AI hint links the full spec", importedHtmlText.includes("https://aiti.pw/guide/ppt-html-spec.html"));
   const roundTrip = run("export.mjs", [importedHtml, "--json", "-o", path.join(dir, "round-trip.pptx")]);
   check("round trip: slide count", roundTrip.slides === 4, String(roundTrip.slides));

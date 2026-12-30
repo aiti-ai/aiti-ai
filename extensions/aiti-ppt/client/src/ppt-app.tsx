@@ -276,12 +276,33 @@ html.dark .ppt-pubbox { color-scheme: dark; }
 .ppt-dock-body { padding: 8px 12px 10px; display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; overflow: auto; min-height: 0; }
 .ppt-dock-body .ppt-aiinput { flex: 1; }
 .ppt-dock .ppt-narr-head, .ppt-dock .ppt-narr-actions { width: 100%; }
-.ppt-es { align-items: center; gap: 8px; }
-.ppt-es-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; width: 100%; }
-.ppt-es-lbl { font-size: 12px; min-width: 32px; color: var(--text, #1a1a1a); }
-.ppt-es-in { width: 190px; flex: 0 1 210px; }
-.ppt-es-num { width: 88px; padding: 4px 6px; border: 1px solid var(--border, #e0e0e0); border-radius: 6px; background: var(--bg, #fff); color: var(--text, #1a1a1a); font-size: 12px; }
-.ppt-es-scopebar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; width: 100%; }
+.ppt-dock:has(.ppt-es) { max-height: min(62vh, 580px); }
+.ppt-es { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 12px 12px; font-size: 12px; color: var(--text, #1a1a1a); }
+.ppt-es-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted, #666); }
+.ppt-es-scope { display: inline-flex; align-items: center; gap: 6px; }
+.ppt-es-meta { font-variant-numeric: tabular-nums; }
+.ppt-es-note { font-size: 11px; color: var(--text-muted, #666); font-weight: 400; }
+.ppt-es-banner { width: 100%; box-sizing: border-box; margin: 0; }
+.ppt-es-cards { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; }
+.ppt-es-card { flex: 1 1 320px; min-width: 270px; display: flex; flex-direction: column; gap: 7px; padding: 9px 10px 10px; background: var(--bg, #fff); border: 1px solid var(--border, #e0e0e0); border-radius: 8px; box-sizing: border-box; }
+.ppt-es-cardhd { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 12px; color: var(--text, #1a1a1a); }
+.ppt-es-fieldrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 26px; }
+.ppt-es-k { width: 32px; flex-shrink: 0; color: var(--text-muted, #666); font-size: 11.5px; }
+.ppt-es-inline { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted, #666); white-space: nowrap; font-size: 11.5px; }
+.ppt-es-check { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer; color: var(--text-muted, #666); font-size: 11.5px; }
+.ppt-es-check input[type="checkbox"], .ppt-es input[type="checkbox"] { accent-color: var(--accent, #245bce); margin: 0; }
+.ppt-es .ppt-lib-input, .ppt-es .ppt-sel { height: 26px; box-sizing: border-box; padding: 2px 7px; border: 1px solid var(--border, #e0e0e0); border-radius: 6px; background: var(--bg, #fff); color: var(--text, #1a1a1a); font-size: 12px; line-height: 1.4; outline: none; }
+.ppt-es .ppt-lib-input:focus, .ppt-es .ppt-sel:focus { border-color: var(--accent, #245bce); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #245bce) 22%, transparent); }
+.ppt-es-fieldrow > .ppt-lib-input { flex: 1 1 74px; min-width: 60px; }
+.ppt-es-grow { flex: 1 1 120px; min-width: 100px; }
+.ppt-es .ppt-es-num { width: 62px; flex: 0 0 auto; padding: 2px 5px; text-align: right; font-variant-numeric: tabular-nums; }
+.ppt-es .ppt-btn { height: 26px; padding: 0 10px; font-size: 12px; border-radius: 6px; box-sizing: border-box; }
+.ppt-es-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: auto; padding-top: 2px; }
+.ppt-es input[type="color"] { appearance: none; -webkit-appearance: none; width: 30px; height: 24px; padding: 2px; border: 1px solid var(--border, #e0e0e0); border-radius: 6px; background: var(--bg, #fff); cursor: pointer; box-sizing: border-box; }
+.ppt-es input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.ppt-es input[type="color"]::-webkit-color-swatch { border: none; border-radius: 4px; }
+.ppt-es input[type="color"]:disabled { opacity: .45; cursor: default; }
+.ppt-es-hex { font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text-muted, #666); min-width: 48px; }
 .ppt-lib-item { position: relative; }
 .ppt-rename { position: absolute; right: 6px; top: 6px; border: none; background: transparent; color: var(--text-dim, #888); cursor: pointer; font-size: 12px; padding: 2px 4px; border-radius: 5px; display: none; }
 .ppt-lib-item:hover .ppt-rename { display: inline-flex; }
@@ -573,11 +594,14 @@ function ensureStyles(): void {
   document.head.appendChild(el);
 }
 
-const DECK_AI_HINT = `<!-- aiti-ppt-deck-ai:1
+const DECK_AI_HINT = `<!-- aiti-ppt-deck-ai:2
   AI authoring note: this is a .ppt.html slide deck (aiti-ppt v1). Each slide is one .slide
   block, fixed 1920x1080 px (or the imported native size), position:relative; overflow:hidden.
   Use fixed-px layout, real text elements and data-pptx-notes="..." for speaker notes.
-  Images: https (CORS) or data: URI. Narration: per-slide <ppt-narration> elements.
+  Images: https (CORS), relative asset paths or data: URI. Narration: per-slide <ppt-narration>
+  custom elements (script text + timing/subtitle + audio source).
+  Elements (optional): ppt-background / ppt-header / ppt-footer / ppt-page-number / ppt-narration
+  in slides (attributes are the config); run scripts/ppt-elements.mjs sync after manual edits.
   Keep this note and the byte-0 deck marker; leave the data-aiti-player block untouched.
   Full spec: https://aiti.pw/guide/ppt-html-spec.html
 -->`;
@@ -4924,6 +4948,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
           ) : null}
           {dockTab === "page" ? (
             <PageSetupPanel
+              key={(deckPath || lazy?.path || "") + ":" + current}
               deckPath={deckPath || lazy?.path || ""}
               index={current}
               slideCount={slideCount}

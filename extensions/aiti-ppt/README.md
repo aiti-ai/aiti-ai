@@ -54,7 +54,7 @@ This extension is part of the **aiti** ecosystem — a personal AI development w
   resize the panes, double-click it to reset to the default ratio, and collapse
   or reopen the left source pane; the ratio and collapsed state persist locally.
 - Deck format: every `.ppt.html` keeps the byte-0 `<!-- aiti-ppt-deck:1 -->`
-  marker and a versioned AI authoring note (`<!-- aiti-ppt-deck-ai:1 ... -->`)
+  marker and a versioned AI authoring note (`<!-- aiti-ppt-deck-ai:2 ... -->`)
   right after `<!DOCTYPE html>` pointing to the full spec at
   <https://aiti.pw/guide/ppt-html-spec.html>.
 

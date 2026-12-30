@@ -20,7 +20,7 @@ clear, produce the complete HTML.
 ```html
 <!-- aiti-ppt-deck:1 -->
 <!DOCTYPE html>
-<!-- aiti-ppt-deck-ai:1
+<!-- aiti-ppt-deck-ai:2
   AI authoring note: this is a .ppt.html slide deck (aiti-ppt v1). Each slide is one .slide
   block, fixed 1920x1080 px (or the imported native size), position:relative; overflow:hidden.
   Use fixed-px layout, real text elements and data-pptx-notes="..." for speaker notes.
@@ -45,7 +45,7 @@ clear, produce the complete HTML.
 
 ## Rules
 
-1. Keep `<!-- aiti-ppt-deck:1 -->` on line 1 (byte 0) and the AI authoring note `<!-- aiti-ppt-deck-ai:1 ... -->` right after `<!DOCTYPE html>`; full spec: <https://aiti.pw/guide/ppt-html-spec.html>.
+1. Keep `<!-- aiti-ppt-deck:1 -->` on line 1 (byte 0) and the AI authoring note `<!-- aiti-ppt-deck-ai:2 ... -->` right after `<!DOCTYPE html>`; full spec: <https://aiti.pw/guide/ppt-html-spec.html>.
 2. One `.slide` per page, fixed `1920x1080`, `position: relative; overflow: hidden`.
 3. Fixed px layout only: no `vw/vh`, no `transform: translate/scale/skew`.
 4. Put text in real text elements (`h1~h6 / p / li / td / span`).
@@ -58,6 +58,17 @@ clear, produce the complete HTML.
 10. Lay out with `flex/grid`; at most one linear-gradient layer.
 11. Avoid `position: fixed/sticky`, `backdrop-filter`, `clip-path`,
     `mix-blend-mode`, `conic-gradient`, inset shadows.
+
+## Page elements (optional: header / footer / background / slide number)
+For headers, footers, backgrounds or page numbers, place the custom elements inside each `.slide` (attributes are the config; style with standard CSS):
+```html
+<ppt-background preset="paper" color="#FDFAE7" accent="#1E2BFA" angle="135"></ppt-background>
+<ppt-footer align="left">Confidential · {title}</ppt-footer>
+<ppt-footer align="right"><ppt-page-number format="{n:2} / {total:2}"></ppt-page-number></ppt-footer>
+```
+- `<ppt-header|ppt-footer align="left|center|right">` supports `{title}` / `{date}`; text color inherits the slide by default (visible on dark slides);
+- `<ppt-page-number format mode start>` variables `{n}` `{total}` `{subtotal}` (`{n:2}` zero-pads), `mode=hold|skip`;
+- After manual edits run `node scripts/ppt-elements.mjs sync deck.ppt.html` to refresh cached page numbers/derived styles; see spec §5 for all attributes.
 
 ## Creating from a template
 

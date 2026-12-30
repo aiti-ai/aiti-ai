@@ -22,7 +22,7 @@ outputs:
 ```html
 <!-- aiti-ppt-deck:1 -->
 <!DOCTYPE html>
-<!-- aiti-ppt-deck-ai:1
+<!-- aiti-ppt-deck-ai:2
   AI authoring note: this is a .ppt.html slide deck (aiti-ppt v1). Each slide is one .slide
   block, fixed 1920x1080 px (or the imported native size), position:relative; overflow:hidden.
   Use fixed-px layout, real text elements and data-pptx-notes="..." for speaker notes.
@@ -47,7 +47,7 @@ outputs:
 
 ## 必须遵守
 
-1. 第一行保留 `<!-- aiti-ppt-deck:1 -->`（byte 0），`<!DOCTYPE html>` 之后保留给 AI 的格式提示注释 `<!-- aiti-ppt-deck-ai:1 ... -->`；完整规范见 <https://aiti.pw/guide/ppt-html-spec.html>。
+1. 第一行保留 `<!-- aiti-ppt-deck:1 -->`（byte 0），`<!DOCTYPE html>` 之后保留给 AI 的格式提示注释 `<!-- aiti-ppt-deck-ai:2 ... -->`；完整规范见 <https://aiti.pw/guide/ppt-html-spec.html>。
 2. 每页一个 `.slide`，固定 `1920x1080`，`position: relative; overflow: hidden`。
 3. 只用固定 px 布局；不要 `vw/vh`，不要 `transform: translate/scale/skew`。
 4. 文字放进 `h1~h6 / p / li / td / span` 等真实文本元素。
@@ -58,6 +58,17 @@ outputs:
 9. 颜色最多 5 个角色：底色 / 卡片 / 强调色 / 主文字 / 次文字。
 10. 用 `flex/grid` 排版；渐变只用一层 linear-gradient。
 11. 不要用 `position: fixed/sticky`、`backdrop-filter`、`clip-path`、`mix-blend-mode`、`conic-gradient`、内阴影。
+
+## 页面元素（可选：页眉/页脚/背景/页码）
+需要页眉页脚、背景样式或页码时，在每页 `.slide` 内放对应自定义元素（属性即配置，样式用标准 CSS）：
+```html
+<ppt-background preset="paper" color="#FDFAE7" accent="#1E2BFA" angle="135"></ppt-background>
+<ppt-footer align="left">Confidential · {title}</ppt-footer>
+<ppt-footer align="right"><ppt-page-number format="{n:2} / {total:2}"></ppt-page-number></ppt-footer>
+```
+- `<ppt-header|ppt-footer align="left|center|right">` 支持 `{title}` `{date}`，文字颜色默认继承幻灯片（深色页自动可见）；
+- `<ppt-page-number format mode start>` 变量 `{n}` `{total}` `{subtotal}`（`{n:2}` 零填充），`mode=hold|skip`；
+- 改完运行 `node scripts/ppt-elements.mjs sync deck.ppt.html` 刷新页码缓存/派生样式；不变式与完整属性见规范页 §5。
 
 ## 从模板创建
 

@@ -51,7 +51,7 @@
     "tts"
   ],
   "license": "MIT",
-  "contentHash": "a72d9c3166c891a5",
+  "contentHash": "be2e37e2afc9648f",
   "overrides": {
     "image-size": "^2.0.3"
   }

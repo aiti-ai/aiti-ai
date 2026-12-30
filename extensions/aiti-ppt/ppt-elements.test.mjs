@@ -430,6 +430,62 @@ test("publish --inline-assets inlines referenced local assets as data URLs (sing
   assert.ok(manifest.inlinedAssets >= 1);
 });
 
+test("style block: default color inherits slide text; 960px decks scale chrome by 0.5", () => {
+  const deck960 = `<!DOCTYPE html><html><head><style>.slide { width: 960px; height: 540px; position: relative; overflow: hidden; }</style></head><body>
+<section class="slide"><ppt-footer align="left">F</ppt-footer><ppt-footer align="right"><ppt-page-number format="{n} / {total}"></ppt-page-number></ppt-footer></section>
+</body></html>`;
+  const r = mod.syncDeckElements(deck960, { filePath: "deck960.ppt.html" });
+  assert.match(r.html, /font-size: 12px/);
+  assert.match(r.html, /color: inherit/);
+  assert.doesNotMatch(r.html, /color: #111111/);
+});
+
+test("header/footer !unset removes managed inline declarations; color falls back to CSS", () => {
+  const opts = { filePath: path.join(WORK, "unset.ppt.html") };
+  let html = mod.applyElementsOp(DECK, { op: "header", align: "left", text: "H", style: "font-size: 30px; color: #ff0000; opacity: 0.9", scope: "current", index: 0 }, opts).html;
+  assert.match(html, /<ppt-header align="left" style="font-size: 30px; color: #ff0000; opacity: 0.9">/);
+  html = mod.applyElementsOp(html, { op: "header", align: "left", text: "H", style: "font-size: !unset; color: !unset; opacity: 0.5", scope: "current", index: 0 }, opts).html;
+  assert.match(html, /<ppt-header align="left" style="opacity: 0.5">/);
+  assert.doesNotMatch(html, /<ppt-header align="left"[^>]*color:/);
+});
+
+test("pageNumber start with scope=all sets only the first target and keeps per-slide starts; null clears it", () => {
+  const opts = { filePath: path.join(WORK, "starts.ppt.html") };
+  const base = `<!DOCTYPE html><html><head><style>.slide{width:1920px;height:1080px;position:relative;overflow:hidden}</style></head><body>
+<section class="slide"><ppt-footer align="right"><ppt-page-number format="{n}" start="3">3</ppt-page-number></ppt-footer></section>
+<section class="slide"><ppt-footer align="right"><ppt-page-number format="{n}">4</ppt-page-number></ppt-footer></section>
+<section class="slide"><ppt-footer align="right"><ppt-page-number format="{n}">5</ppt-page-number></ppt-footer></section>
+</body></html>`;
+  let html = mod.applyElementsOp(base, { op: "pageNumber", enabled: true, format: "{n}", slot: "footer-right", start: 10, scope: "all" }, opts).html;
+  const starts = [...html.matchAll(/<ppt-page-number[^>]*\bstart="(\d+)"/g)].map((m) => m[1]);
+  assert.deepEqual(starts, ["10"], "only first target gets start; no synthetic resets on the rest");
+  html = mod.applyElementsOp(html, { op: "pageNumber", enabled: true, format: "{n}", slot: "footer-right", start: null, scope: "all" }, opts).html;
+  assert.doesNotMatch(html, /<ppt-page-number[^>]*\bstart=/);
+});
+
+test("legacy asset dir without meta.json: copied deck copies referenced files, original deck keeps its dir", async () => {
+  const a7 = api();
+  const dir = path.join(WORK, "legacy-copy");
+  mkdirSync(dir, { recursive: true });
+  const oldDir = path.join(dir, "orig.ppt.assets");
+  mkdirSync(oldDir, { recursive: true });
+  writeFileSync(path.join(oldDir, "used.png"), Buffer.from("used"));
+  writeFileSync(path.join(oldDir, "other.png"), Buffer.from("other"));
+  const html = `<!-- aiti-ppt-deck:1 --><!DOCTYPE html><html><head><title>L</title></head><body><section class="slide"><ppt-background preset="image" image="orig.ppt.assets/used.png"></ppt-background><h1>X</h1></section></body></html>`;
+  writeFileSync(path.join(dir, "orig.ppt.html"), html);
+  const copyPath = path.join(dir, "copy.ppt.html");
+  writeFileSync(copyPath, html);
+  const r = await a7.post("deck/manifest", { path: copyPath });
+  assert.equal(r.status, 200);
+  const copyDir = mod.deckAssetsDirname(copyPath);
+  assert.ok(existsSync(path.join(dir, copyDir, "used.png")));
+  assert.ok(!existsSync(path.join(dir, copyDir, "other.png")), "only referenced files copied");
+  assert.ok(existsSync(path.join(oldDir, "used.png")) && existsSync(path.join(oldDir, "other.png")), "original dir intact");
+  assert.equal(JSON.parse(readFileSync(path.join(dir, copyDir, "meta.json"), "utf8")).source, "copy.ppt.html");
+  const copyHtml = readFileSync(copyPath, "utf8");
+  assert.match(copyHtml, new RegExp(`${copyDir.replace(/[.]/g, "\\.")}/used\\.png`));
+});
+
 test.after(() => {
   try { rmSync(TMP, { recursive: true, force: true }); } catch { /* ignore */ }
 });

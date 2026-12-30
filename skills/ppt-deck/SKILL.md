@@ -25,7 +25,7 @@ One self-contained HTML file:
 ```html
 <!-- aiti-ppt-deck:1 -->
 <!DOCTYPE html>
-<!-- aiti-ppt-deck-ai:1
+<!-- aiti-ppt-deck-ai:2
   AI authoring note: this is a .ppt.html slide deck (aiti-ppt v1). Each slide is one .slide
   block, fixed 1920x1080 px (or the imported native size), position:relative; overflow:hidden.
   Use fixed-px layout, real text elements and data-pptx-notes="..." for speaker notes.
@@ -59,7 +59,7 @@ One self-contained HTML file:
 
 Rules:
 
-0. Start the file with the marker comment `<!-- aiti-ppt-deck:1 -->` on the very first line (byte 0), before `<!DOCTYPE html>`. pi-web-desktop uses it to recognize decks; legacy decks without it still open by file name. Immediately after `<!DOCTYPE html>` keep the versioned AI authoring note comment (`<!-- aiti-ppt-deck-ai:1 ... -->`) intact — it summarizes this contract and links the full spec at <https://aiti.pw/guide/ppt-html-spec.html>.
+0. Start the file with the marker comment `<!-- aiti-ppt-deck:1 -->` on the very first line (byte 0), before `<!DOCTYPE html>`. pi-web-desktop uses it to recognize decks; legacy decks without it still open by file name. Immediately after `<!DOCTYPE html>` keep the versioned AI authoring note comment (`<!-- aiti-ppt-deck-ai:2 ... -->`) intact — it summarizes this contract and links the full spec at <https://aiti.pw/guide/ppt-html-spec.html>.
 1. Every slide is one `.slide` element, exactly `1920x1080` px (or the size the
    caller asked for). No shared wrapper that transforms the slides.
 2. `position: relative; overflow: hidden;` on every `.slide`.

@@ -1,5 +1,5 @@
 /**
- * page-setup.tsx - Page Setup dock panel: header/footer, page number, background.
+ * page-setup.tsx - "Page setup" dock panel: header/footer, page number, background.
  *
  * No central config: the panel reads/writes the distributed ppt-* custom elements
  * on slides through POST /deck/elements (server applies ops + runs element sync).
@@ -26,7 +26,7 @@ const PAGE_FORMATS = [
   ["{n} / {total}", "1 / 10"],
   ["{n:2} / {total:2}", "01 / 10"],
   ["第 {n} 页 / 共 {total} 页", "第 1 页 / 共 10 页"],
-  ["{n} / {subtotal}", "1 / 10（当前编号段）"],
+  ["{n} / {subtotal}", "1 / 10（本编号段）"],
 ];
 
 type Parsed = {
@@ -46,6 +46,25 @@ function textWithoutPageNumber(el: Element): string {
 function parseStyleValue(styleText: string, prop: string): string {
   const m = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, "i").exec(styleText || "");
   return m ? m[1].trim() : "";
+}
+
+/** Normalize a CSS color to #rrggbb for <input type="color"> (falls back to the provided default). */
+function pickerColor(value: string, fallback: string): string {
+  const v = String(value || "").trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(v)) return v.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(v)) return ("#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3]).toLowerCase();
+  if (v) {
+    try {
+      const c = document.createElement("canvas").getContext("2d");
+      if (c) {
+        c.fillStyle = "#000000";
+        c.fillStyle = v;
+        const out = String(c.fillStyle || "");
+        if (/^#[0-9a-fA-F]{6}$/.test(out)) return out.toLowerCase();
+      }
+    } catch { /* ignore */ }
+  }
+  return fallback;
 }
 
 function parseSlide(slideHtml: string): Parsed {
@@ -106,16 +125,16 @@ export function PageSetupPanel(props: {
 }) {
   const { deckPath, index, slideCount, slideHtml, supported, onChanged } = props;
   const parsed = useMemo(() => parseSlide(slideHtml), [slideHtml]);
-  const [header, setHeader] = useState(parsed.header);
-  const [footer, setFooter] = useState(parsed.footer);
-  const [fontSize, setFontSize] = useState("24");
-  const [color, setColor] = useState("#111111");
-  const [opacity, setOpacity] = useState("0.62");
-  const [pageEnabled, setPageEnabled] = useState(parsed.page.enabled);
-  const [pageFormat, setPageFormat] = useState(parsed.page.format);
-  const [pageSlot, setPageSlot] = useState(parsed.page.slot);
-  const [pageStart, setPageStart] = useState(parsed.page.start);
-  const [pageMode, setPageMode] = useState(parsed.page.mode);
+  const [header, setHeader] = useState({ left: "", center: "", right: "" });
+  const [footer, setFooter] = useState({ left: "", center: "", right: "" });
+  const [fontSize, setFontSize] = useState("");
+  const [color, setColor] = useState("");
+  const [opacity, setOpacity] = useState("");
+  const [pageEnabled, setPageEnabled] = useState(true);
+  const [pageFormat, setPageFormat] = useState("{n} / {total}");
+  const [pageSlot, setPageSlot] = useState("footer-right");
+  const [pageStart, setPageStart] = useState("");
+  const [pageMode, setPageMode] = useState("normal");
   const [bg, setBg] = useState(parsed.bg);
   const [scope, setScope] = useState<"all" | "missing" | "current">("all");
   const [skipFirst, setSkipFirst] = useState(false);
@@ -123,27 +142,33 @@ export function PageSetupPanel(props: {
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const initedRef = useRef(false);
 
+  // Initialize form fields once per mounted page (parent keys this component by deck+index).
+  // Do not reset on every slideHtml refresh: applying one section reloads the deck and must not
+  // wipe unsaved input typed in the other sections.
   useEffect(() => {
+    if (initedRef.current || !slideHtml) return;
+    initedRef.current = true;
     setHeader(parsed.header);
     setFooter(parsed.footer);
-    setPageEnabled(parsed.page.enabled);
+    setPageEnabled(true);
     setPageFormat(parsed.page.format);
     setPageSlot(parsed.page.slot);
     setPageStart(parsed.page.start);
     setPageMode(parsed.page.mode);
+    setSkipFirst(index === 0 && parsed.page.mode === "skip");
     setBg(parsed.bg);
     const st = parsed.styles[0]?.style || "";
     const fs = parseStyleValue(st, "font-size");
     if (fs) setFontSize(fs.replace(/px$/i, ""));
     const c = parseStyleValue(st, "color");
-    if (c) setColor(c);
+    // Treat the old default #111111 as "inherit" (it was invisible on dark slides).
+    setColor(c && c.toLowerCase() !== "#111111" ? c : "");
     const op = parseStyleValue(st, "opacity");
     if (op) setOpacity(op);
-    setMsg("");
-    setErr("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slideHtml, index]);
+  }, [slideHtml, parsed]);
 
   async function post(op: Record<string, any>): Promise<any> {
     const r = await fetch(apiUrl(API + "/deck/elements"), {
@@ -174,9 +199,9 @@ export function PageSetupPanel(props: {
     const parts: string[] = [];
     const fsRaw = String(fontSize).trim();
     const fsNum = parseFloat(fsRaw);
-    if (fsRaw && Number.isFinite(fsNum)) parts.push(`font-size: ${fsNum}px`);
-    if (color.trim()) parts.push(`color: ${color.trim()}`);
-    if (opacity.trim()) parts.push(`opacity: ${opacity.trim()}`);
+    if (fsRaw && Number.isFinite(fsNum)) parts.push(`font-size: ${fsNum}px`); else parts.push("font-size: !unset");
+    parts.push(`color: ${color.trim() || "!unset"}`);
+    parts.push(`opacity: ${opacity.trim() || "!unset"}`);
     return parts.join("; ");
   }
 
@@ -185,6 +210,8 @@ export function PageSetupPanel(props: {
   }
 
   function applyHeaderFooter() {
+    const hasInput = (["left", "center", "right"] as const).some((a) => (header[a] || "").trim() || (footer[a] || "").trim());
+    if (!hasInput) { setErr("请先在页眉或页脚输入框填写内容，再点击应用（清除请用“清除本页页眉页脚”）"); setMsg(""); return; }
     void run("已应用页眉页脚", async () => {
       for (const align of ["left", "center", "right"] as const) {
         await applyHF("header", align, header[align] || "");
@@ -205,14 +232,15 @@ export function PageSetupPanel(props: {
         scope,
         ...(scope === "current" ? { index } : {}),
       });
-      if (pageEnabled && skipFirst) await post({ op: "pageMode", index: 0, mode: "skip" });
+      if (pageEnabled) {
+        if (skipFirst) await post({ op: "pageMode", index: 0, mode: "skip" });
+        else if (index === 0 && parsed.page.mode === "skip") await post({ op: "pageMode", index: 0, mode: "normal" });
+      }
     });
   }
 
   function applyPageMode(mode: string) {
-    void run("已更新本页页码模式", async () => {
-      await post({ op: "pageMode", index, mode });
-    });
+    void run("已更新本页页码模式", async () => { await post({ op: "pageMode", index, mode }); });
   }
 
   function applyBackground(remove = false) {
@@ -249,7 +277,7 @@ export function PageSetupPanel(props: {
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
       const value = String(d.dataUrl || d.rel || "");
       setBg((b) => ({ ...b, preset: "image", image: value }));
-      setMsg(d.inline ? `小图已内联为 data URL（${Math.round(Number(d.bytes || 0) / 1024)} KB，点“应用”写入）` : `已上传背景图：${d.rel}（点“应用”写入）`);
+      setMsg(d.inline ? `小图已内联为 data URL（${Math.round(Number(d.bytes || 0) / 1024)} KB，点“应用背景”写入）` : `已上传背景图：${d.rel}（点“应用背景”写入）`);
     } catch (e) {
       setErr("上传背景图失败：" + ((e as Error).message || e));
     } finally {
@@ -258,26 +286,18 @@ export function PageSetupPanel(props: {
   }
 
   if (!deckPath) {
-    return (
-      <div className="ppt-dock-body">
-        <div className="ppt-msg">请先将演示保存为工作区内的 `.ppt.html` 文件，再使用页面设置。</div>
-      </div>
-    );
+    return <div className="ppt-dock-body ppt-es"><div className="ppt-msg">请先将演示保存为工作区内的 `.ppt.html` 文件，再使用页面设置。</div></div>;
   }
   if (!supported) {
-    return (
-      <div className="ppt-dock-body">
-        <div className="ppt-msg err">当前 @aiti-ai/ppt-deck 版本过旧（缺 scripts/ppt-elements.mjs），页面设置不可用。请升级工具包。</div>
-      </div>
-    );
+    return <div className="ppt-dock-body ppt-es"><div className="ppt-msg err">当前 @aiti-ai/ppt-deck 版本过旧（缺 scripts/ppt-elements.mjs），页面设置不可用。请升级工具包。</div></div>;
   }
 
-  const row = (kind: "header" | "footer", label: string, state: any, setState: any) => (
-    <div className="ppt-es-row">
-      <b className="ppt-es-lbl">{label}</b>
+  const hfInputs = (kind: "header" | "footer", state: any, setState: any) => (
+    <div className="ppt-es-fieldrow">
+      <span className="ppt-es-k">{kind === "header" ? "页眉" : "页脚"}</span>
       {(["left", "center", "right"] as const).map((a) => (
-        <input key={a} className="ppt-lib-input ppt-es-in" placeholder={`${a === "left" ? "左" : a === "center" ? "中" : "右"}`}
-          title="支持 {title} {date}；留空应用时移除该槽"
+        <input key={a} className="ppt-lib-input" placeholder={a === "left" ? "左" : a === "center" ? "中" : "右"}
+          title={`${kind === "header" ? "页眉" : "页脚"}${a === "left" ? "左" : a === "center" ? "中" : "右"}；支持 {title} {date}`}
           value={state[a] || ""} onChange={(e: any) => setState({ ...state, [a]: e.target.value })} />
       ))}
     </div>
@@ -285,75 +305,122 @@ export function PageSetupPanel(props: {
 
   return (
     <div className="ppt-dock-body ppt-es">
-      <div className="ppt-es-scopebar">
-        <span className="ppt-muted">应用范围（覆盖各页现有元素）：</span>
-        <select className="ppt-sel" value={scope} onChange={(e: any) => setScope(e.target.value)}>
-          <option value="all">更新全部页</option>
-          <option value="missing">仅补缺失页</option>
-          <option value="current">仅当前页</option>
-        </select>
-        <span className="ppt-muted">第 {index + 1} / {slideCount} 页</span>
-        <span className="ppt-muted" style={{ marginLeft: "auto" }}>元素属性即配置；样式用标准 CSS（对齐 PPTX）</span>
-      </div>
-
-      {row("header", "页眉", header, setHeader)}
-      {row("footer", "页脚", footer, setFooter)}
-      <div className="ppt-es-row">
-        <b className="ppt-es-lbl">样式</b>
-        <label className="ppt-muted">字号 <input className="ppt-lib-input ppt-es-num" value={fontSize} onChange={(e: any) => setFontSize(e.target.value)} /> px</label>
-        <label className="ppt-muted">颜色 <input className="ppt-lib-input ppt-es-num" value={color} onChange={(e: any) => setColor(e.target.value)} /></label>
-        <label className="ppt-muted">不透明度 <input className="ppt-lib-input ppt-es-num" value={opacity} onChange={(e: any) => setOpacity(e.target.value)} /></label>
-        <button className="ppt-btn primary" disabled={busy} onClick={applyHeaderFooter}>应用页眉页脚</button>
-        <button className="ppt-btn" disabled={busy} onClick={() => clearCurrent(["header", "footer"], "已清除本页页眉页脚")}>清除本页页眉页脚</button>
-      </div>
-
-      <div className="ppt-es-row">
-        <b className="ppt-es-lbl">页码</b>
-        <label className="ppt-muted"><input type="checkbox" checked={pageEnabled} onChange={(e: any) => setPageEnabled(!!e.target.checked)} /> 启用</label>
-        <select className="ppt-sel" value={PAGE_FORMATS.some(([f]) => f === pageFormat) ? pageFormat : "__custom__"} onChange={(e: any) => { if (e.target.value !== "__custom__") setPageFormat(e.target.value); }}>
-          {PAGE_FORMATS.map(([f, l]) => <option key={f} value={f}>{l}（{f}）</option>)}
-          <option value="__custom__">自定义…</option>
-        </select>
-        <input className="ppt-lib-input ppt-es-in" value={pageFormat} onChange={(e: any) => setPageFormat(e.target.value)} title="变量：{n} {total} {subtotal}，可写 {n:2} 零填充" />
-        <select className="ppt-sel" value={pageSlot} onChange={(e: any) => setPageSlot(e.target.value)} title="页码位置">
-          {["footer-left", "footer-center", "footer-right", "header-left", "header-center", "header-right"].map((s) => (
-            <option key={s} value={s}>{s.replace("footer-", "页脚").replace("header-", "页眉").replace("left", "左").replace("center", "中").replace("right", "右")}</option>
-          ))}
-        </select>
-        <label className="ppt-muted">起始 <input className="ppt-lib-input ppt-es-num" value={pageStart} placeholder="自动" onChange={(e: any) => setPageStart(e.target.value)} /></label>
-        <label className="ppt-muted" title="第 1 页不显示页码且不计入总数"><input type="checkbox" checked={skipFirst} onChange={(e: any) => setSkipFirst(!!e.target.checked)} /> 封面不参与页码</label>
-        <button className="ppt-btn primary" disabled={busy} onClick={applyPageNumber}>应用页码</button>
-        <label className="ppt-muted">本页模式
-          <select className="ppt-sel" value={pageMode} onChange={(e: any) => { setPageMode(e.target.value); applyPageMode(e.target.value); }}>
-            <option value="normal">正常</option>
-            <option value="hold">沿用上页号</option>
-            <option value="skip">跳过且不计入</option>
+      <div className="ppt-es-head">
+        <label className="ppt-es-scope">应用范围
+          <select className="ppt-sel" value={scope} onChange={(e: any) => setScope(e.target.value)}>
+            <option value="all">更新全部页</option>
+            <option value="missing">仅补缺失页</option>
+            <option value="current">仅当前页</option>
           </select>
         </label>
+        <span className="ppt-es-meta">第 {index + 1} / {slideCount} 页</span>
+        <span className="ppt-es-note">填好内容点对应「应用」；应用范围会覆盖各页现有元素</span>
       </div>
+      {msg ? <div className="ppt-msg ppt-es-banner">{msg}</div> : null}
+      {err ? <div className="ppt-msg err ppt-es-banner">{err}</div> : null}
 
-      <div className="ppt-es-row">
-        <b className="ppt-es-lbl">背景</b>
-        <select className="ppt-sel" value={bg.preset} onChange={(e: any) => setBg({ ...bg, preset: e.target.value })}>
-          {BG_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-        </select>
-        <label className="ppt-muted">底色 <input className="ppt-lib-input ppt-es-num" value={bg.color} onChange={(e: any) => setBg({ ...bg, color: e.target.value })} /></label>
-        <label className="ppt-muted">强调 <input className="ppt-lib-input ppt-es-num" value={bg.accent} onChange={(e: any) => setBg({ ...bg, accent: e.target.value })} /></label>
-        <label className="ppt-muted">角度 <input className="ppt-lib-input ppt-es-num" value={bg.angle} onChange={(e: any) => setBg({ ...bg, angle: e.target.value })} /></label>
-        {bg.preset === "image" ? (
-          <>
-            <input className="ppt-lib-input ppt-es-in" placeholder="图片 URL 或上传后的相对路径" value={bg.image} onChange={(e: any) => setBg({ ...bg, image: e.target.value })} />
-            <button className="ppt-btn" disabled={busy} onClick={() => fileRef.current?.click()}>上传图片…</button>
-            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" style={{ display: "none" }}
-              onChange={(e: any) => { const f = e.target.files?.[0]; if (f) void uploadImage(f); e.target.value = ""; }} />
-          </>
-        ) : null}
-        <button className="ppt-btn primary" disabled={busy} onClick={() => applyBackground(false)}>应用背景</button>
-        <button className="ppt-btn" disabled={busy} onClick={() => applyBackground(true)}>移除本页背景</button>
+      <div className="ppt-es-cards">
+        <section className="ppt-es-card">
+          <div className="ppt-es-cardhd"><span>页眉 / 页脚</span><span className="ppt-es-note">变量 {"{title}"} {"{date}"}</span></div>
+          {hfInputs("header", header, setHeader)}
+          {hfInputs("footer", footer, setFooter)}
+          <div className="ppt-es-fieldrow">
+            <span className="ppt-es-k">样式</span>
+            <label className="ppt-es-inline">字号
+              <input type="number" min={8} max={200} step={1} className="ppt-lib-input ppt-es-num" placeholder="24" value={fontSize} onChange={(e: any) => setFontSize(e.target.value)} />px
+            </label>
+            <span className="ppt-es-inline" title="默认跟随当前幻灯片文字颜色；取消勾选可自选">
+              颜色
+              <input type="color" value={pickerColor(color || "#111111", "#111111")} disabled={!color}
+                onChange={(e: any) => setColor(e.target.value)} aria-label="页眉页脚文字颜色" />
+              <code className="ppt-es-hex">{color || "跟随"}</code>
+              <label className="ppt-es-check">
+                <input type="checkbox" checked={!color} onChange={(e: any) => setColor(e.target.checked ? "" : pickerColor(color || "#111111", "#111111"))} /> 跟随幻灯片
+              </label>
+            </span>
+            <label className="ppt-es-inline">不透明度
+              <input type="number" min={0} max={1} step={0.05} className="ppt-lib-input ppt-es-num" placeholder="0.62" value={opacity} onChange={(e: any) => setOpacity(e.target.value)} />
+            </label>
+          </div>
+          <div className="ppt-es-actions">
+            <button className="ppt-btn primary" disabled={busy} onClick={applyHeaderFooter}>应用页眉页脚</button>
+            <button className="ppt-btn" disabled={busy} onClick={() => clearCurrent(["header", "footer"], "已清除本页页眉页脚")}>清除本页页眉页脚</button>
+          </div>
+        </section>
+
+        <section className="ppt-es-card">
+          <div className="ppt-es-cardhd"><span>页码</span><span className="ppt-es-note">{"{n}"} {"{total}"} {"{subtotal}"}</span></div>
+          <div className="ppt-es-fieldrow">
+            <label className="ppt-es-check" title="勾选后点击「应用页码」写入/保留页码；取消并应用则移除">
+              <input type="checkbox" checked={pageEnabled} onChange={(e: any) => setPageEnabled(!!e.target.checked)} /> 启用页码
+            </label>
+            <select className="ppt-sel ppt-es-grow" value={PAGE_FORMATS.some(([f]) => f === pageFormat) ? pageFormat : "__custom__"} onChange={(e: any) => { if (e.target.value !== "__custom__") setPageFormat(e.target.value); }} aria-label="页码格式">
+              {PAGE_FORMATS.map(([f, l]) => <option key={f} value={f}>{l}（{f}）</option>)}
+              <option value="__custom__">自定义…</option>
+            </select>
+          </div>
+          <div className="ppt-es-fieldrow">
+            <span className="ppt-es-k">格式</span>
+            <input className="ppt-lib-input ppt-es-grow" value={pageFormat} onChange={(e: any) => setPageFormat(e.target.value)} title="变量：{n} {total} {subtotal}，可写 {n:2} 零填充" />
+            <select className="ppt-sel" value={pageSlot} onChange={(e: any) => setPageSlot(e.target.value)} title="页码位置" aria-label="页码位置">
+              {["footer-left", "footer-center", "footer-right", "header-left", "header-center", "header-right"].map((s) => (
+                <option key={s} value={s}>{s.replace("footer-", "页脚").replace("header-", "页眉").replace("left", "左").replace("center", "中").replace("right", "右")}</option>
+              ))}
+            </select>
+          </div>
+          <div className="ppt-es-fieldrow">
+            <label className="ppt-es-inline">起始
+              <input type="number" min={0} step={1} className="ppt-lib-input ppt-es-num" value={pageStart} placeholder="自动" onChange={(e: any) => setPageStart(e.target.value)} />
+            </label>
+            <label className="ppt-es-check" title="第 1 页不显示页码且不计入总数">
+              <input type="checkbox" checked={skipFirst} onChange={(e: any) => setSkipFirst(!!e.target.checked)} /> 封面不参与页码
+            </label>
+            <label className="ppt-es-inline">本页模式
+              <select className="ppt-sel" value={pageMode} onChange={(e: any) => { setPageMode(e.target.value); applyPageMode(e.target.value); }}>
+                <option value="normal">正常</option>
+                <option value="hold">沿用上页号</option>
+                <option value="skip">跳过且不计入</option>
+              </select>
+            </label>
+          </div>
+          <div className="ppt-es-actions">
+            <button className="ppt-btn primary" disabled={busy} onClick={applyPageNumber}>应用页码</button>
+          </div>
+        </section>
+
+        <section className="ppt-es-card">
+          <div className="ppt-es-cardhd"><span>背景样式</span><span className="ppt-es-note">不设置 = 保留本页原背景</span></div>
+          <div className="ppt-es-fieldrow">
+            <select className="ppt-sel" value={bg.preset} onChange={(e: any) => setBg({ ...bg, preset: e.target.value })} aria-label="背景预设">
+              {BG_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </select>
+            <label className="ppt-es-inline">底色
+              <input type="color" value={pickerColor(bg.color, "#ffffff")} onChange={(e: any) => setBg({ ...bg, color: e.target.value })} aria-label="背景底色" />
+              <code className="ppt-es-hex">{bg.color}</code>
+            </label>
+            <label className="ppt-es-inline">强调色
+              <input type="color" value={pickerColor(bg.accent, "#1e2bfa")} onChange={(e: any) => setBg({ ...bg, accent: e.target.value })} aria-label="背景强调色" />
+              <code className="ppt-es-hex">{bg.accent}</code>
+            </label>
+            <label className="ppt-es-inline">角度
+              <input type="number" min={0} max={360} step={5} className="ppt-lib-input ppt-es-num" value={bg.angle} onChange={(e: any) => setBg({ ...bg, angle: e.target.value })} />°
+            </label>
+          </div>
+          {bg.preset === "image" ? (
+            <div className="ppt-es-fieldrow">
+              <span className="ppt-es-k">图片</span>
+              <input className="ppt-lib-input ppt-es-grow" placeholder="图片 URL 或上传后的相对路径" value={bg.image} onChange={(e: any) => setBg({ ...bg, image: e.target.value })} />
+              <button className="ppt-btn" disabled={busy} onClick={() => fileRef.current?.click()}>上传…</button>
+              <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" style={{ display: "none" }}
+                onChange={(e: any) => { const f = e.target.files?.[0]; if (f) void uploadImage(f); e.target.value = ""; }} />
+            </div>
+          ) : null}
+          <div className="ppt-es-actions">
+            <button className="ppt-btn primary" disabled={busy} onClick={() => applyBackground(false)}>应用背景</button>
+            <button className="ppt-btn" disabled={busy} onClick={() => applyBackground(true)}>移除本页背景</button>
+          </div>
+        </section>
       </div>
-
-      {msg ? <div className="ppt-msg">{msg}</div> : null}
-      {err ? <div className="ppt-msg err">{err}</div> : null}
     </div>
   );
 }
