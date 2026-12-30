@@ -89,3 +89,20 @@ test("a taken or malformed id, a closed connection and a body that is no change 
   connection.abort();
   assert.equal((await PATCH(ask("PATCH", id(3), {}))).status, 404);
 });
+
+test("a basePath deployment opens inner routes with basePath-prefixed channel URLs", async () => {
+  const connection = new AbortController();
+  const hub = "abcdef0123456789abcdef0123456789";
+  const request = new NextRequest(`http://127.0.0.1:30141/dev/api/streams?id=${hub}`, {
+    method: "POST",
+    body: JSON.stringify({ open: [{ channel: 1, url: "/dev/api/terminal/events?t=basepath-probe" }] }),
+    headers: { "Content-Type": "application/json" },
+    signal: connection.signal,
+    nextConfig: { basePath: "/dev" },
+  });
+  const response = await POST(request);
+  assert.equal(response.status, 200);
+  const read = drain(response);
+  await until(read, /c:1\ndata: \{"type":"missing","id":"basepath-probe"\}\n\n/);
+  connection.abort();
+});

@@ -156,6 +156,10 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
 
   if (!eventConnectionRef.current) {
     eventConnectionRef.current = new AgentEventConnection({
+      // Fork transport boundary: page events, running, terminal and file watches ride
+      // aiti-event-bus topics; the per-session agent stream keeps its own transport
+      // (commit 36a7dff930) and upstream's shared hub now multiplexes it across tabs.
+      // openEventStream prefixes basePath for both the hub and plain-EventSource paths.
       createSource: (sid, since) => trackEventSource(
         "agent",
         openEventStream(`/api/agent/${encodeURIComponent(sid)}/events?holder=${encodeURIComponent(pageId())}&outputDeltas=1&deferImages=1${since ? `&since=${encodeURIComponent(since)}` : ""}`),

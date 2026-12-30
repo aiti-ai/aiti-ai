@@ -14,8 +14,6 @@ import { isHiddenCustomMessage } from "./message-display.ts";
 import { oneShotCacheRetention } from "./one-shot-request.ts";
 
 const TITLE_TIMEOUT_MS = 90_000;
-// Consumed by the fork's core auto-name path (lib/session-auto-name.ts).
-export const TITLE_MAX_TOKENS = 256;
 const MAX_TITLE_LENGTH = 80;
 
 // Per-message caps. A title needs what the user asked for (every user turn,

@@ -21,6 +21,12 @@ async function answer(url: string, request: NextRequest, signal: AbortSignal): P
   headers.delete("content-type");
   const innerUrl = new URL(url, request.nextUrl.origin);
   if (innerUrl.origin !== request.nextUrl.origin) return new Response(null, { status: 404 });
+  // Base-path deployments: a hub channel URL may carry the app's basePath (needed by
+  // the plain-EventSource fallback); inner route handlers match root-relative paths.
+  const basePath = (request.nextUrl.basePath || "").replace(/\/+$/, "");
+  if (basePath && (innerUrl.pathname === basePath || innerUrl.pathname.startsWith(`${basePath}/`))) {
+    innerUrl.pathname = innerUrl.pathname.slice(basePath.length) || "/";
+  }
   const inner = new NextRequest(innerUrl, { headers, signal });
   const segments = inner.nextUrl.pathname.split("/").slice(1).map(decodeURIComponent);
   const [api, area, ...rest] = segments;

@@ -1,3 +1,4 @@
+import { apiUrl } from "./base-path.ts";
 import { PAGE_ALIVE_MS, PAGE_TAKEN_CHARS } from "./stream-hub-wire.ts";
 import type { StreamHubPageMessage, StreamHubWorkerMessage } from "./stream-hub-worker.ts";
 
@@ -229,9 +230,12 @@ let streams: SharedStreams | null = null;
 
 /** Opens an event stream of pi-web's own routes that `/api/streams` carries (app/api/streams/route.ts). */
 export function openEventStream(url: string): EventStream {
-  if (typeof SharedWorker === "undefined") return new EventSource(url);
+  // The plain-EventSource fallback cannot rely on the hub request's apiUrl() wrapper, and the
+  // hub server strips the basePath from inner URLs: normalize once here for both paths.
+  const target = apiUrl(url);
+  if (typeof SharedWorker === "undefined") return new EventSource(target);
   streams ??= new SharedStreams();
-  return streams.open(url) as unknown as EventStream;
+  return streams.open(target) as unknown as EventStream;
 }
 
 /** Whether this page's streams share one connection with the browser's other tabs. */
