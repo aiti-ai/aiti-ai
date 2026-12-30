@@ -25,12 +25,16 @@ const GRID = [
   box("g", 0, 2), box("h", 1, 2),
 ];
 
-test("grid: Left/Right move within the row and clamp at row edges", () => {
+test("grid: Left/Right move within the row and cross row edges continuously", () => {
   assert.equal(nextActiveId(GRID, "a", "ArrowRight"), "b");
   assert.equal(nextActiveId(GRID, "b", "ArrowRight"), "c");
-  assert.equal(nextActiveId(GRID, "c", "ArrowRight"), "c");
+  assert.equal(nextActiveId(GRID, "c", "ArrowRight"), "d"); // row end -> next row start
+  assert.equal(nextActiveId(GRID, "f", "ArrowRight"), "g");
   assert.equal(nextActiveId(GRID, "b", "ArrowLeft"), "a");
+  assert.equal(nextActiveId(GRID, "d", "ArrowLeft"), "c"); // row start -> previous row end
+  assert.equal(nextActiveId(GRID, "g", "ArrowLeft"), "f");
   assert.equal(nextActiveId(GRID, "a", "ArrowLeft"), "a");
+  assert.equal(nextActiveId(GRID, "h", "ArrowRight"), "h");
   assert.equal(nextActiveId(GRID, "e", "ArrowRight"), "f");
 });
 

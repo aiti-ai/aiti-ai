@@ -4,10 +4,11 @@
  * Kept JSX-free so node --test exercises grid navigation, Escape layering and
  * type-to-search rules without a DOM. Arrow navigation uses the measured item
  * boxes: Up/Down walk one visual row (nearest horizontal position), Left/Right
- * walk within the row. At the first row ArrowUp behaves like ArrowLeft; at the
- * last row ArrowDown behaves like ArrowRight (a single-row grid therefore uses
- * Up/Down as Left/Right too). PageUp/PageDown/Home/End follow the row-major
- * visual order.
+ * walk within the row and cross to the previous row's end / next row's start at
+ * row edges (row-major order, clamped at the overall ends). At the first row
+ * ArrowUp behaves like ArrowLeft; at the last row ArrowDown behaves like
+ * ArrowRight (a single-row grid therefore uses Up/Down as Left/Right too).
+ * PageUp/PageDown/Home/End follow the row-major visual order.
  */
 import { nextListIndex } from "@aiti-ai/ext-shared/list-nav";
 
@@ -105,18 +106,16 @@ export function nextActiveId(
 
   const current = flat[currentIndex];
   let rowIndex = 0;
-  let colIndex = 0;
   for (let r = 0; r < rows.length; r += 1) {
-    const c = rows[r].findIndex((item) => item.id === current.id);
-    if (c >= 0) {
+    if (rows[r].some((item) => item.id === current.id)) {
       rowIndex = r;
-      colIndex = c;
       break;
     }
   }
-  const row = rows[rowIndex];
-  const moveLeft = (): string => row[Math.max(0, colIndex - 1)]?.id ?? current.id;
-  const moveRight = (): string => row[Math.min(row.length - 1, colIndex + 1)]?.id ?? current.id;
+  // Row-major neighbours: Left at a row start crosses to the previous row's end,
+  // Right at a row end crosses to the next row's start (clamped at the ends).
+  const moveLeft = (): string => flat[Math.max(0, currentIndex - 1)]?.id ?? current.id;
+  const moveRight = (): string => flat[Math.min(flat.length - 1, currentIndex + 1)]?.id ?? current.id;
 
   if (key === "ArrowLeft") return moveLeft();
   if (key === "ArrowRight") return moveRight();
