@@ -198,6 +198,7 @@
     "os:allow-locale",
     "os:allow-os-type",
     "os:allow-platform",
-    "os:allow-version"
+    "os:allow-version",
+    "allow-app-home"
   ]
 }
