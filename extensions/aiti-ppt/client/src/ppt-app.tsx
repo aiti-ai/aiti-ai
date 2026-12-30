@@ -26,7 +26,9 @@ import { WebEditorModal } from "./web-editor";
 import type { WebEditUi, WebEditConflict, WebHistUi } from "./web-editor";
 import { PageSetupPanel } from "./page-setup";
 import { slideSpans, slideHiddenFlags, extractSlideForEdit, replaceSlideHtml, insertSlideHtml, duplicateSlideHtml, deleteSlideHtml, setSlideHidden, blankSlideHtml, conflictPromptLang, buildConflictMergePrompt } from "./web-edit-utils";
-import { normalizeLeftPanel, LEFT_PANEL_KEY, slideTitleFromPath, workspaceNameFromPath, thumbVisibleRange, buildAiInstructionMessage, formatDeckTime, detectImportKind, type LeftPanelMode } from "./ppt-ui-utils";
+import { normalizeLeftPanel, LEFT_PANEL_KEY, slideTitleFromPath, workspaceNameFromPath, thumbVisibleRange, buildAiInstructionMessage, buildWebEditorAiMessage, formatDeckTime, detectImportKind, type LeftPanelMode } from "./ppt-ui-utils";
+import { PptAiComposer } from "./ai-composer";
+import type { ComposerImage } from "./ai-composer-utils";
 
 const API = "/api/extensions/aiti-ppt";
 
@@ -493,7 +495,7 @@ html.dark .ppt-pubbox { color-scheme: dark; }
 .ppt-hidden-badge { position: absolute; top: 22px; right: 22px; background: rgba(15,23,42,.72); color: #fff; font-size: 11px; padding: 2px 9px; border-radius: 999px; pointer-events: none; z-index: 2; }
 .ppt-btn.danger { color: #fff; background: #dc2626; border-color: #dc2626; }
 .ppt-btn.danger:hover { background: #b91c1c; }
-.ppt-wemask { position: fixed; inset: 0; z-index: 2147483500; background: rgba(15,23,42,.45); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+.ppt-wemask { position: fixed; inset: 0; z-index: 2147480000; background: rgba(15,23,42,.45); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
 .ppt-webox { position: relative; width: min(1360px, 96vw); height: min(900px, 94vh); background: var(--bg, #fff); color: var(--text, #1a1a1a); border: 1px solid var(--border, #e0e0e0); border-radius: 12px; box-shadow: 0 24px 80px rgba(0,0,0,.35); display: flex; flex-direction: column; overflow: hidden; font-size: 13px; }
 .ppt-wehead { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--border, #e0e0e0); background: var(--bg-panel, #f5f5f5); flex-shrink: 0; flex-wrap: wrap; }
 .ppt-wehead b { font-size: 14px; }
@@ -536,6 +538,8 @@ html.dark .ppt-pubbox { color-scheme: dark; }
   .ppt-webox { width: 100vw; height: 100vh; height: 100dvh; border-radius: 0; }
   .ppt-wehead { padding: 8px 10px; gap: 6px; }
   .ppt-wehead .ppt-wegroups { border-right: none; padding-right: 0; }
+  .ppt-weai { padding: 6px 8px 8px; }
+  .ppt-weai .ppt-ac-hint { display: none; }
 }
 `;
 
@@ -718,9 +722,47 @@ const CSS_V2 = `
 
 /* AI command bar */
 .ppt-ai { flex: 0 0 auto; min-height: 58px; background: var(--bg-panel, #f5f5f5); border-top: 1px solid var(--border, #e0e0e0); display: flex; align-items: center; padding: 8px 14px; z-index: 15; }
-.ppt-ai-inner { width: 100%; max-width: 1480px; margin: 0 auto; display: flex; align-items: center; gap: 8px; }
+.ppt-ai-inner { width: 100%; max-width: 1480px; margin: 0 auto; display: flex; align-items: flex-end; gap: 8px; }
+.ppt-ai-inner > .ppt-ai-mark, .ppt-ai-inner > .ppt-ai-scope { margin-bottom: 6px; }
 .ppt-ai-mark { display: inline-flex; align-items: center; gap: 5px; color: var(--accent, #245bce); font-weight: 700; font-size: 12px; flex: 0 0 auto; padding: 0 2px; }
 .ppt-ai-scope { height: 32px; border-radius: 8px; border: 1px solid var(--border, #e0e0e0); background: var(--bg, #fff); color: var(--text-muted, #666); font-size: 11.5px; padding: 0 6px; max-width: 150px; flex: 0 0 auto; outline: none; }
+/* Shared AI composer (main bottom bar + web editor footer) */
+.ppt-ac { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ppt-ac.drag { outline: 1.5px dashed var(--accent, #245bce); outline-offset: 2px; border-radius: 10px; }
+.ppt-ac-header { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.ppt-ac-header .ppt-ai-scope { height: 26px; font-size: 11px; }
+.ppt-ac-hint { font-size: 11px; color: var(--text-dim, #888); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ppt-ac-box { position: relative; display: flex; flex-direction: column; border: 1px solid var(--border, #e0e0e0); border-radius: 10px; background: var(--bg, #fff); transition: border-color .12s ease, box-shadow .12s ease; }
+.ppt-ac-box:focus-within { border-color: var(--accent, #245bce); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #245bce) 20%, transparent); }
+.ppt-ac.drag .ppt-ac-box { border-color: var(--accent, #245bce); }
+.ppt-ac-images { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 9px 0; }
+.ppt-ac-thumb { position: relative; display: inline-flex; }
+.ppt-ac-thumb img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border, #e0e0e0); background: var(--bg-panel, #f5f5f5); cursor: zoom-in; display: block; }
+.ppt-ac-thumb-x { position: absolute; top: -5px; right: -5px; width: 16px; height: 16px; padding: 0; border: 1px solid var(--border, #d0d0d0); border-radius: 50%; background: var(--bg, #fff); color: var(--text-muted, #666); display: inline-flex; align-items: center; justify-content: center; line-height: 1; cursor: pointer; }
+.ppt-ac-line { display: flex; align-items: flex-end; gap: 4px; padding: 3px 6px 4px 0; flex-wrap: nowrap; }
+.ppt-ac-ta { flex: 1 1 0; min-width: 80px; width: auto; min-height: 36px; max-height: 120px; resize: none; border: none; outline: none; background: transparent; color: var(--text, #1a1a1a); font-family: inherit; font-size: 12.5px; line-height: 1.5; padding: 8px 4px 8px 10px; box-sizing: border-box; overflow-y: hidden; }
+.ppt-ac-ta::placeholder { color: var(--text-dim, #888); }
+.ppt-ac-ta:disabled { opacity: .6; cursor: not-allowed; }
+.ppt-ac-tools { display: inline-flex; align-items: center; gap: 1px; flex: 0 0 auto; margin-left: auto; padding-bottom: 3px; }
+.ppt-ac-voice { display: inline-flex; align-items: center; }
+.ppt-ac-btn { width: 26px; height: 26px; border: none; border-radius: 6px; background: transparent; color: var(--text-muted, #666); display: inline-flex; align-items: center; justify-content: center; padding: 0; cursor: pointer; flex: 0 0 auto; }
+.ppt-ac-btn:hover:not(:disabled) { background: var(--bg-hover, #eeeeee); color: var(--text, #1a1a1a); }
+.ppt-ac-btn:disabled { opacity: .4; cursor: not-allowed; }
+.ppt-ac-btn.danger:hover:not(:disabled) { color: var(--danger, #b71c1c); background: color-mix(in srgb, var(--danger, #b71c1c) 10%, transparent); }
+.ppt-ac-btn:focus-visible, .ppt-ac-send:focus-visible, .ppt-ac-thumb-x:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent, #245bce) 55%, transparent); outline-offset: 1px; }
+.ppt-ac-send { height: 28px; margin-left: 3px; padding: 0 11px; border-radius: 8px; border: 1px solid transparent; background: var(--accent, #245bce); color: var(--accent-contrast, #fff); display: inline-flex; align-items: center; gap: 5px; font-family: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.ppt-ac-send:hover:not(:disabled) { background: var(--accent-hover, #1d4ed8); }
+.ppt-ac-send:disabled { opacity: .5; cursor: not-allowed; }
+.ppt-ac-notice { padding: 0 3px; font-size: 11px; line-height: 1.45; color: var(--text-muted, #666); word-break: break-word; }
+.ppt-ac-notice.err { color: var(--danger, #b71c1c); }
+.ppt-ac-reason { padding: 0 3px; font-size: 11px; line-height: 1.45; color: var(--warn, #b45309); }
+.ppt-ac-drop { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; border-radius: 10px; background: color-mix(in srgb, var(--accent, #245bce) 8%, var(--bg, #fff)); color: var(--accent, #245bce); font-size: 11.5px; font-weight: 600; pointer-events: none; }
+.ppt-ac-lightbox { position: fixed; inset: 0; z-index: 2147483100; background: rgba(0, 0, 0, .82); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
+.ppt-ac-lightbox img { max-width: 92vw; max-height: 92vh; object-fit: contain; border-radius: 6px; cursor: default; }
+.ppt-ac-lightbox-x { position: absolute; top: 12px; right: 16px; width: 30px; height: 30px; border: none; border-radius: 50%; background: rgba(255, 255, 255, .12); color: #fff; font-size: 18px; line-height: 30px; padding: 0; cursor: pointer; }
+.ppt-weai { position: relative; z-index: 2; flex: 0 0 auto; padding: 8px 12px 9px; border-top: 1px solid var(--border, #e0e0e0); background: var(--bg-panel, #f5f5f5); }
+.ppt-weai .ppt-ac { gap: 4px; }
+.ppt-weai-notice { position: absolute; top: 56px; right: 14px; z-index: 13; padding: 6px 12px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--ok, #15803d) 40%, var(--border, #e0e0e0)); background: var(--bg, #fff); color: var(--ok, #15803d); font-size: 12px; font-weight: 600; box-shadow: 0 6px 20px rgba(0, 0, 0, .15); pointer-events: none; }
 .ppt-ai-input { flex: 1; min-width: 0; height: 36px; max-height: 92px; resize: none; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border, #e0e0e0); background: var(--bg, #fff); color: var(--text, #1a1a1a); outline: none; font-size: 12.5px; line-height: 1.5; font-family: inherit; box-sizing: border-box; }
 .ppt-ai-input::placeholder { color: var(--text-dim, #888); }
 .ppt-ai-input:focus { border-color: var(--accent, #245bce); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #245bce) 20%, transparent); }
@@ -812,6 +854,7 @@ const CSS_V2 = `
   .ppt-ai-mark { display: none; }
   .ppt-ai { padding: 6px 10px; }
   .ppt-ai-scope { max-width: 96px; }
+  .ppt-ai-inner > .ppt-ai-scope { margin-bottom: 5px; }
   .ppt-framewrap { padding: 14px; }
   .ppt-dlg { width: min(560px, calc(100% - 16px)); }
   .ppt-dlg.wide { width: min(660px, calc(100% - 16px)); }
@@ -828,6 +871,7 @@ const CSS_V2 = `
   .ppt-head .ppt-x { padding: 4px 4px; }
   .ppt-ai-scope { max-width: 78px; font-size: 10.5px; }
   .ppt-ai-send { padding: 0 9px; font-size: 11.5px; }
+  .ppt-ac-send { padding: 0 9px; font-size: 11.5px; }
   .ppt-pagepop { width: min(300px, 94%); }
 }
 @container (max-width: 500px) {
@@ -838,6 +882,16 @@ const CSS_V2 = `
   .ppt-head > .ppt-menuhost .ppt-hbtn { padding: 0 5px; }
   .ppt-v2-spacer { min-width: 0; }
   .ppt-ai-inner { gap: 5px; }
+  .ppt-ac-line { flex-wrap: wrap; }
+  .ppt-ac-ta { flex-basis: 100%; min-width: 0; padding: 7px 10px 2px; }
+  .ppt-ac-tools { width: 100%; margin-left: 0; padding: 0 4px 5px; }
+}
+@media (max-width: 640px) {
+  .ppt-ac-line { flex-wrap: wrap; }
+  .ppt-ac-ta { flex-basis: 100%; min-width: 0; padding: 7px 10px 2px; }
+  .ppt-ac-tools { width: 100%; margin-left: 0; padding: 0 4px 5px; }
+  .ppt-ac-header { gap: 6px; }
+  .ppt-weai .ppt-ai-scope { max-width: 140px; }
 }
 @container (max-width: 380px) {
   .ppt-ai-scope { display: none; }
@@ -877,6 +931,11 @@ const CSS_V2 = `
   .ppt-ai-mark { display: none; }
   .ppt-ai-scope { max-width: 104px; }
   .ppt-ai-send { padding: 0 11px; }
+  .ppt-weai .ppt-ai-mark { display: inline-flex; }
+  .ppt-weai .ppt-ai-scope { max-width: 140px; }
+  .ppt-ai { align-items: flex-start; }
+  .ppt-ai-inner { align-items: flex-start; }
+  .ppt-ai-inner > .ppt-ai-scope { margin-top: 4px; margin-bottom: 0; }
   .ppt-pane { width: 100%; flex-basis: 100%; position: absolute; inset: 0; z-index: 30; border-left: none; }
   .ppt-pane-head { height: 46px; flex-basis: 46px; }
   .ppt-dlg-mask { padding: 8px; }
@@ -885,6 +944,11 @@ const CSS_V2 = `
   .ppt-stage-banners { top: 6px; font-size: 11.5px; }
   .ppt-toasts { bottom: 62px; width: calc(100% - 16px); }
   .ppt-thumb-item { height: auto; }
+}
+@media (max-width: 760px) {
+  .ppt-weai { padding: 6px 8px 8px; }
+  .ppt-weai .ppt-ac-hint { display: none; }
+  .ppt-weai-notice { top: 48px; right: 8px; }
 }
 `;
 
@@ -1499,7 +1563,6 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   const [result, setResult] = useState<ExportResult | null>(null);
   const [error, setError] = useState("");
   const [template, setTemplate] = useState<{ name: string; base64?: string; sourcePath?: string; sourceUrl?: string } | null>(null);
-  const [aiText, setAiText] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
   const [aiScope, setAiScope] = useState<"deck" | "page">("deck");
   const [wsPopOpen, setWsPopOpen] = useState(false);
@@ -1527,7 +1590,6 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   const thumbSigRef = useRef("");
   const slideBaseWRef = useRef(1920);
   const railListRef = useRef<HTMLDivElement | null>(null);
-  const aiInputRef = useRef<HTMLTextAreaElement | null>(null);
   const importFileRef = useRef<HTMLInputElement | null>(null);
   const saveCurrentRef = useRef<() => void>(() => {});
   const [deckPath, setDeckPath] = useState(String(filePath || ""));
@@ -1687,6 +1749,11 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   const webExportWaitersRef = useRef<Map<string, (html: string) => void>>(new Map());
   const webMsgHandlerRef = useRef<((ev: MessageEvent) => void) | null>(null);
   const webSseHandlerRef = useRef<((d: any) => Promise<void>) | null>(null);
+  const [webAiScope, setWebAiScope] = useState<"deck" | "page">("page");
+  const [webAiPending, setWebAiPending] = useState(false);
+  const webAiPendingRef = useRef(false);
+  const [webAiNotice, setWebAiNotice] = useState("");
+  const webAiNoticeTimerRef = useRef<any>(null);
   const [pageDelConfirm, setPageDelConfirm] = useState(false);
   const [pageOpBusy, setPageOpBusy] = useState(false);
   const [webHist, setWebHist] = useState<WebHistUi>({ open: false, loading: false, error: "", entries: [], confirmId: "", busy: false, msg: "" });
@@ -2869,9 +2936,10 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   }
 
   /** Hand the instruction to the chat agent (same outlet as the user's input). */
-  async function sendToAi() {
-    const instruction = aiText.trim();
-    if (!instruction) return;
+  async function sendToAi(payload: { text: string; images: ComposerImage[] }): Promise<{ ok: boolean; error?: string }> {
+    const instruction = payload.text.trim();
+    const images = payload.images || [];
+    if (!instruction && images.length === 0) return { ok: false, error: "请输入修改要求" };
     setAiBusy(true);
     setError("");
     try {
@@ -2881,17 +2949,19 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
         scope: aiScope,
         current,
         total: slideCount,
-        instruction,
+        instruction: instruction || "请根据我附上的图片修改演示文稿。",
         filePath: target,
         html,
       });
-      sendChatMessage(message, "followUp");
-      setAiText("");
-      if (aiInputRef.current) aiInputRef.current.style.height = "36px";
+      const sent = sendChatMessage(message, "followUp", images);
+      if (!sent) return { ok: false, error: "未找到可发送的会话输入框" };
       pushToast("ok", aiScope === "page" ? `已发给 AI（仅第 ${current + 1} 页），修改会自动同步到预览` : "已发给 AI（整份演示），修改会自动同步到预览");
+      return { ok: true };
     } catch (e) {
-      setError("AI 发送失败：" + ((e as Error).message || e));
-      pushToast("err", "AI 发送失败：" + ((e as Error).message || e));
+      const msg = "AI 发送失败：" + ((e as Error).message || e);
+      setError(msg);
+      pushToast("err", msg);
+      return { ok: false, error: msg };
     } finally {
       setAiBusy(false);
     }
@@ -2910,7 +2980,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
         try {
           const d = JSON.parse(ev.data);
           if (!d || !d.ok) return;
-          if (webEditOpenRef.current && webSessionRef.current && lazyRef.current && lazyRef.current.path === p) {
+          const webSession = webSessionRef.current;
+          if (webEditOpenRef.current && webSession && ((lazyRef.current && lazyRef.current.path === p) || (webSession.mode === "full" && webSession.path === p))) {
             void webSseHandlerRef.current?.(d);
             return;
           }
@@ -2971,6 +3042,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   useEffect(() => () => {
     for (const tm of toastTimersRef.current.values()) clearTimeout(tm);
     toastTimersRef.current.clear();
+    if (webAiNoticeTimerRef.current) clearTimeout(webAiNoticeTimerRef.current);
   }, []);
 
   useEffect(() => {
@@ -4648,6 +4720,28 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     });
   }
 
+  function clearWebAiPending(): void {
+    if (!webAiPendingRef.current) return;
+    webAiPendingRef.current = false;
+    setWebAiPending(false);
+  }
+
+  function flashWebAiNotice(textValue: string): void {
+    setWebAiNotice(textValue);
+    if (webAiNoticeTimerRef.current) clearTimeout(webAiNoticeTimerRef.current);
+    webAiNoticeTimerRef.current = setTimeout(() => {
+      webAiNoticeTimerRef.current = null;
+      setWebAiNotice("");
+    }, 4500);
+  }
+
+  function resetWebAiState(): void {
+    clearWebAiPending();
+    setWebAiScope("page");
+    setWebAiNotice("");
+    if (webAiNoticeTimerRef.current) { clearTimeout(webAiNoticeTimerRef.current); webAiNoticeTimerRef.current = null; }
+  }
+
   function postToEditor(msg: Record<string, unknown>): boolean {
     const w = webEditorIframeRef.current?.contentWindow;
     if (!w) return false;
@@ -4728,6 +4822,36 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     patchWebEdit({ index: s.index, slideCount: s.slideCount, hidden: !!(v.hidden || [])[s.index], conflict: null, locked: false, statusKind: "syncing", statusText: label });
   }
 
+  function applyWebEditReloadFull(html: string, ex: any, mtime: number, label: string) {
+    const s = webSessionRef.current;
+    if (!s) return;
+    s.baseHtml = String(ex.html || "");
+    s.stagedHtml = s.baseHtml;
+    s.savedHtml = s.baseHtml;
+    s.css = String(ex.css || "");
+    s.slideCount = Number(ex.slideCount) || s.slideCount;
+    s.hiddenFlags = Array.isArray(ex.hiddenFlags) ? ex.hiddenFlags : s.hiddenFlags;
+    s.index = Math.max(0, Math.min(Math.max(0, s.slideCount - 1), s.index));
+    s.pending = false;
+    s.conflict = null;
+    s.locked = false;
+    s.aiMergePending = false;
+    s.memoryOnly = false;
+    s.baseMtimeMs = mtime;
+    s.lastSavedMtime = mtime;
+    s.pendingReloadLabel = label;
+    htmlRef.current = html;
+    setHtml(html);
+    setDirty(false);
+    postToEditor({ type: "reload", payload: { html: ex.html, css: ex.css, varsCss: "", index: s.index, slideCount: s.slideCount, hash: "" } });
+    slideIndexRef.current = s.index;
+    setSlideIndex(s.index);
+    const nextSrc = { index: s.index, html: s.baseHtml, dirty: false, msg: "" };
+    slideSrcRef.current = nextSrc;
+    setSlideSrc(nextSrc);
+    patchWebEdit({ index: s.index, slideCount: s.slideCount, hidden: !!s.hiddenFlags[s.index], conflict: null, locked: false, statusKind: "syncing", statusText: label });
+  }
+
   async function loadWebEditPage(index: number, opts?: { label?: string }) {
     const s = webSessionRef.current;
     if (!s) return;
@@ -4790,6 +4914,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     s.conflict = c;
     s.locked = true;
     s.aiMergePending = false;
+    clearWebAiPending();
     patchWebEdit({ conflict: c, locked: true, statusKind: "conflict", statusText: "保存冲突" });
   }
 
@@ -5013,17 +5138,58 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
 
   async function handleWebEditSse(d: any) {
     const s = webSessionRef.current;
-    const lz = lazyRef.current;
-    if (!s || !lz) return;
+    if (!s) return;
     const mtime = Number(d.mtimeMs) || 0;
     if (mtime && s.lastSavedMtime && Math.abs(mtime - s.lastSavedMtime) < 0.5) return;
     if (s.activeSave) { try { await s.activeSave; } catch { /* ignore */ } }
     if (webSessionRef.current !== s) return;
     if (s.lastSavedMtime && mtime && Math.abs(mtime - s.lastSavedMtime) < 0.5) return;
+    const markAiApplied = (applied: boolean): string | null => {
+      if (!webAiPendingRef.current) return null;
+      clearWebAiPending();
+      flashWebAiNotice(applied ? "AI 修改已应用" : "AI 已返回，内容无变化");
+      return (applied ? "AI 修改已应用" : "AI 已返回，内容无变化") + " " + fmtClock();
+    };
+    const lz = lazyRef.current;
+    if (!lz) {
+      if (s.mode !== "full") return;
+      if (s.locked) return;
+      if (s.pending || s.saving) {
+        const fresh = await requestEditorExport();
+        if (fresh) { s.stagedHtml = fresh; s.pending = true; }
+        await flushWebEditSave();
+        return;
+      }
+      const path = String(s.path || deckPathRef.current || "");
+      if (!path) return;
+      try {
+        const rr = await fetch(apiUrl(API + "/deck/read"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path }) });
+        const rd = await rr.json().catch(() => null);
+        if (!rd || !rd.ok) return;
+        const cur = webSessionRef.current;
+        if (cur !== s || s.locked) return;
+        const fresh = String(rd.html || "");
+        const ex = extractSlideForEdit(fresh, s.index);
+        if (!ex) return;
+        const nextMtime = Number(rd.mtime) || mtime || Date.now();
+        if (ex.html === s.baseHtml && ex.css === s.css) {
+          s.lastSavedMtime = nextMtime;
+          const unchangedLabel = markAiApplied(false);
+          patchWebEdit(unchangedLabel
+            ? { index: s.index, slideCount: ex.slideCount, hidden: !!ex.hiddenFlags[s.index], statusKind: "saved", statusText: unchangedLabel }
+            : { index: s.index, slideCount: ex.slideCount, hidden: !!ex.hiddenFlags[s.index] });
+          return;
+        }
+        const label = markAiApplied(true) || ("已同步外部修改 " + fmtClock());
+        applyWebEditReloadFull(fresh, ex, nextMtime, label);
+      } catch { /* ignore malformed frame */ }
+      return;
+    }
     const mr = await fetch(apiUrl(API + "/deck/manifest"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: lz.path }) });
     const md = await mr.json().catch(() => null);
     const cur = lazyRef.current;
     if (!md || !md.ok || !cur || cur.path !== lz.path) return;
+    if (webSessionRef.current !== s) return;
     cur.manifest = md;
     setLazy({ ...cur, manifest: md });
     applyManifestNarrations(md);
@@ -5059,10 +5225,53 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     const v = await fetchVisual(s.index);
     if (!v) return;
     if (v.hash === s.baseHash && v.css === s.css) {
-      patchWebEdit({ index: s.index, slideCount: v.slideCount, hidden: !!v.hidden?.[s.index] });
+      const unchangedLabel = markAiApplied(false);
+      patchWebEdit(unchangedLabel
+        ? { index: s.index, slideCount: v.slideCount, hidden: !!v.hidden?.[s.index], statusKind: "saved", statusText: unchangedLabel }
+        : { index: s.index, slideCount: v.slideCount, hidden: !!v.hidden?.[s.index] });
       return;
     }
-    applyWebEditReload(v, "已同步外部修改 " + fmtClock());
+    const label = markAiApplied(true) || ("已同步外部修改 " + fmtClock());
+    applyWebEditReload(v, label);
+  }
+
+  async function sendWebEditAi(payload: { text: string; images: ComposerImage[] }): Promise<{ ok: boolean; error?: string }> {
+    const s = webSessionRef.current;
+    if (!s) return { ok: false, error: "编辑页未打开" };
+    if (s.locked || s.conflict) return { ok: false, error: "请先处理保存冲突，再让 AI 修改" };
+    if (webEditRef.current?.statusKind === "ai") return { ok: false, error: "AI 正在合并冲突，请稍候" };
+    const instruction = payload.text.trim();
+    const images = payload.images || [];
+    if (!instruction && images.length === 0) return { ok: false, error: "请输入修改要求" };
+    const initialPath = String(s.path || deckPathRef.current || "");
+    if (!initialPath) return { ok: false, error: "请先保存为 .ppt.html 文件，再让 AI 修改" };
+    try {
+      // Save pending visual edits first so the agent starts from the exact current page.
+      await webEditSaveNow();
+      const cur = webSessionRef.current;
+      if (!cur) return { ok: false, error: "编辑页已关闭" };
+      if (cur.conflict || cur.locked) return { ok: false, error: "保存冲突未解决，未发送给 AI" };
+      if (cur.pending) {
+        const saved = await flushWebEditSave();
+        if (!saved || cur.conflict || cur.locked) return { ok: false, error: "当前页保存失败，未发送给 AI" };
+      }
+      const path = String(cur.path || deckPathRef.current || "");
+      if (!path) return { ok: false, error: "请先保存为 .ppt.html 文件，再让 AI 修改" };
+      const message = buildWebEditorAiMessage({
+        scope: webAiScope,
+        current: cur.index,
+        total: cur.slideCount,
+        instruction: instruction || "请根据我附上的图片修改演示文稿。",
+        filePath: path,
+      });
+      const sent = sendChatMessage(message, "followUp", images);
+      if (!sent) return { ok: false, error: "未找到可发送的会话输入框" };
+      webAiPendingRef.current = true;
+      setWebAiPending(true);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: "AI 发送失败：" + ((e as Error)?.message || e) };
+    }
   }
 
   function patchWebHist(patch: Partial<WebHistUi>) {
@@ -5172,6 +5381,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     }
     webEditorReadyRef.current = false;
     webEditOpenRef.current = true;
+    resetWebAiState();
     const ui: WebEditUi = { open: true, index: idx, slideCount: count, hidden: !!hid[idx], statusKind: "loading", statusText: "加载中…", conflict: null, locked: false, confirm: null };
     webEditRef.current = ui;
     setWebEdit(ui);
@@ -5181,6 +5391,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     const lz = lazyRef.current;
     webEditOpenRef.current = false;
     webSessionRef.current = null;
+    resetWebAiState();
     webEditorReadyRef.current = false;
     webEditRef.current = null;
     setWebEdit(null);
@@ -5566,6 +5777,18 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   };
 
   const activeDeckPath = lazy?.path || deckPath || "";
+  const aiAttachCwd = cwd || wsDir || "";
+  const webEditCanUseAi = !!lazy || !!deckPath;
+  const webEditAiDisabled = !webEdit || webEdit.locked || webEdit.statusKind === "loading" || webEdit.statusKind === "ai" || !!webEdit.conflict || !webEditCanUseAi;
+  const webEditAiReason = !webEdit
+    ? ""
+    : !webEditCanUseAi
+      ? "请先保存为 .ppt.html 文件，再让 AI 修改"
+      : (webEdit.conflict || webEdit.locked)
+        ? (webEdit.statusKind === "ai" ? "AI 正在合并冲突，请稍候" : "请先处理保存冲突，再让 AI 修改")
+        : webEdit.statusKind === "loading"
+          ? "编辑器加载中…"
+          : "";
   const docTitle = slideTitleFromPath(activeDeckPath, "未命名演示");
   const wsDisplayName = workspaceNameFromPath(wsDir || cwd, "工作区");
   const briefs = lazy?.manifest.textBriefs || [];
@@ -6129,27 +6352,14 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                   <option value="deck">整份演示</option>
                   <option value="page">当前页 · 第 {current + 1} 页</option>
                 </select>
-                <textarea
-                  ref={aiInputRef}
-                  className="ppt-ai-input"
-                  rows={1}
-                  value={aiText}
-                  placeholder={slideCount ? "告诉 AI 怎么改，例如：精简本页文字、换成蓝色主题、给第 3 页加个对比表" : "打开或新建演示后，可让 AI 帮你修改"}
+                <PptAiComposer
+                  surface="aiti-ppt-main"
+                  cwd={aiAttachCwd}
+                  busy={aiBusy}
                   disabled={!slideCount}
-                  onChange={(e: any) => {
-                    setAiText((e.target as HTMLTextAreaElement).value);
-                    const el = e.target as HTMLTextAreaElement;
-                    el.style.height = "auto";
-                    el.style.height = Math.min(92, el.scrollHeight) + "px";
-                  }}
-                  onKeyDown={(e: any) => {
-                    if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent && e.nativeEvent.isComposing)) {
-                      e.preventDefault();
-                      if (aiText.trim() && !aiBusy && slideCount) void sendToAi();
-                    }
-                  }}
+                  placeholder={slideCount ? "告诉 AI 怎么改，支持图片与附件" : "打开或新建演示后，可让 AI 帮你修改"}
+                  onSubmit={(text, images) => sendToAi({ text, images })}
                 />
-                <button type="button" className="ppt-ai-send" disabled={aiBusy || !aiText.trim() || !slideCount} onClick={() => void sendToAi()}>{aiBusy ? "发送中…" : "发给 AI"}</button>
               </div>
             </div>
           </div>
@@ -6905,6 +7115,33 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
         onAskRestore={(id: string) => { askRestoreHistory(id); }}
         onConfirmRestore={() => { void confirmRestoreHistory(); }}
         onCancelRestore={() => { cancelRestoreHistory(); }}
+        aiNotice={webAiNotice}
+        footer={
+          <PptAiComposer
+            surface="aiti-ppt-editor"
+            cwd={aiAttachCwd}
+            disabled={webEditAiDisabled}
+            disabledReason={webEditAiReason}
+            placeholder="告诉 AI 怎么改，支持粘贴截图或上传附件"
+            header={
+              <>
+                <span className="ppt-ai-mark"><Ic name="sparkles" size={14} />AI</span>
+                <select
+                  className="ppt-ai-scope"
+                  aria-label="AI 修改范围"
+                  title="AI 修改范围"
+                  value={webAiScope}
+                  onChange={(e: any) => setWebAiScope((e.target as HTMLSelectElement).value as "deck" | "page")}
+                >
+                  <option value="page">当前页 · 第 {webEdit.index + 1} 页</option>
+                  <option value="deck">整份演示</option>
+                </select>
+                <span className="ppt-ac-hint">{webAiPending ? "AI 修改中，保存后会自动应用到画布…" : "AI 改完会自动同步到编辑画布"}</span>
+              </>
+            }
+            onSubmit={(text, images) => sendWebEditAi({ text, images })}
+          />
+        }
       />
     ) : null}
     </>

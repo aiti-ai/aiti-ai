@@ -68,6 +68,22 @@ export function buildAiInstructionMessage(params: {
   return `[aiti-ppt] 调整演示文稿\n${context}\n范围：${scope}\n要求：${params.instruction}\n\n如果有文件路径，请直接编辑并保存该文件，完成后回复 done；否则请返回完整的新 HTML。`;
 }
 
+/** Chat message for the web editor's bottom AI composer (page/deck scope + file path). */
+export function buildWebEditorAiMessage(params: {
+  scope: "deck" | "page";
+  current: number;
+  total: number;
+  instruction: string;
+  filePath?: string | null;
+  html?: string;
+}): string {
+  const context = params.filePath
+    ? `文件：${params.filePath}`
+    : `HTML：\n\`\`\`html\n${String(params.html || "").slice(0, 120000)}\n\`\`\``;
+  const scope = aiScopeLabel(params.scope, params.current, params.total);
+  return `[aiti-ppt] 网页编辑调整\n${context}\n范围：${scope}\n要求：${params.instruction}\n\n请直接编辑并保存该文件（网页编辑页会自动同步显示最新内容，无需重启或刷新）；如果无文件路径，请返回完整的新 HTML。`;
+}
+
 /** Format a deck mtime as a compact Chinese date label for the workspace list. */
 export function formatDeckTime(ms: unknown): string {
   const t = Number(ms);

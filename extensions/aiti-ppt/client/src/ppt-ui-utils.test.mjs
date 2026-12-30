@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   normalizeLeftPanel, slideTitleFromPath, workspaceNameFromPath, thumbVisibleRange,
-  aiScopeLabel, buildAiInstructionMessage, formatDeckTime, detectImportKind,
+  aiScopeLabel, buildAiInstructionMessage, buildWebEditorAiMessage, formatDeckTime, detectImportKind,
 } from "./ppt-ui-utils.ts";
 
 test("normalizeLeftPanel accepts only known values", () => {
@@ -39,6 +39,18 @@ test("ai scope label differs for page vs deck", () => {
   assert.match(msg, /要求：精简本页/);
   const inline = buildAiInstructionMessage({ scope: "deck", current: 0, total: 2, instruction: "换主题", html: "<html></html>" });
   assert.match(inline, /HTML：/);
+});
+
+test("web editor AI message includes path, scope and save instruction", () => {
+  const pageMsg = buildWebEditorAiMessage({ scope: "page", current: 1, total: 5, instruction: "标题加大", filePath: "/tmp/d.ppt.html" });
+  assert.match(pageMsg, /\[aiti-ppt\] 网页编辑调整/);
+  assert.match(pageMsg, /文件：\/tmp\/d\.ppt\.html/);
+  assert.match(pageMsg, /仅第 2 页/);
+  assert.match(pageMsg, /要求：标题加大/);
+  assert.match(pageMsg, /直接编辑并保存该文件/);
+  const inline = buildWebEditorAiMessage({ scope: "deck", current: 0, total: 2, instruction: "换主题", html: "<section class=\"slide\"></section>" });
+  assert.match(inline, /HTML：/);
+  assert.match(inline, /整份演示/);
 });
 
 test("formatDeckTime handles invalid/valid input", () => {

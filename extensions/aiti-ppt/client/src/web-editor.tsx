@@ -57,6 +57,8 @@ export function WebEditorModal(props: {
   onConflictReload: () => void;
   onConflictOverwrite: () => void;
   history: WebHistUi;
+  footer?: any;
+  aiNotice?: string;
   onOpenHistory: () => void;
   onCloseHistory: () => void;
   onRefreshHistory: () => void;
@@ -82,7 +84,13 @@ export function WebEditorModal(props: {
         data-modal-dialog="1"
         tabIndex={-1}
         onClick={(e: any) => e.stopPropagation()}
-        onKeyDown={(e: any) => { if (e.key === "Escape") { e.stopPropagation(); props.onClose(); } }}
+        onKeyDown={(e: any) => {
+          if (e.key !== "Escape" || e.defaultPrevented) return;
+          const target = e.target as HTMLElement | null;
+          if (target && typeof target.closest === "function" && target.closest(".ppt-ac")) return;
+          e.stopPropagation();
+          props.onClose();
+        }}
       >
         <div className="ppt-wehead">
           <b>网页编辑</b>
@@ -146,6 +154,8 @@ export function WebEditorModal(props: {
             </div>
           ) : null}
         </div>
+        {props.footer ? <div className="ppt-weai">{props.footer}</div> : null}
+        {props.aiNotice ? <div className="ppt-weai-notice" role="status">{props.aiNotice}</div> : null}
         {props.history && props.history.open ? (
           <div className="ppt-hismask" onClick={() => props.onCloseHistory()}>
             <div

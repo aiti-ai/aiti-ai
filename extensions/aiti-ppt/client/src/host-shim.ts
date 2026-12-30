@@ -69,6 +69,7 @@ export const jsxs = (...args: unknown[]) => {
 export const useState = <T>(init: T | (() => T)) => c<(...a: unknown[]) => [T, (v: T | ((prev: T) => T)) => void]>("useState")(init);
 export const useEffect = (fn: () => unknown, deps?: unknown[]) => c<(fn: () => unknown, deps?: unknown[]) => unknown>("useEffect")(fn, deps);
 export const useRef = <T>(v: T) => c<(...a: unknown[]) => { current: T }>("useRef")(v);
+export const useLayoutEffect = (fn: () => unknown, deps?: unknown[]) => c<(fn: () => unknown, deps?: unknown[]) => unknown>("useLayoutEffect")(fn, deps);
 export const useCallback = <T extends (...args: never[]) => unknown>(fn: T, deps?: unknown[]) => c<(...a: unknown[]) => T>("useCallback")(fn, deps);
 export const useMemo = <T>(fn: () => T, deps?: unknown[]) => c<(...a: unknown[]) => T>("useMemo")(fn, deps);
 
@@ -95,6 +96,12 @@ export function t(key: string, params?: Record<string, unknown>): string {
   return typeof fn === "function" ? fn(key, params) : key;
 }
 
+/** Portal helper for fixed overlays (falls back to inline rendering on an old host). */
+export function createPortal(children: unknown, container: Element): unknown {
+  const fn = (_ctx as any)?.createPortal as ((children: unknown, container: Element) => unknown) | undefined;
+  return typeof fn === "function" ? fn(children, container) : children;
+}
+
 /** Open a folder tab in the host's file panel (display-only; does not change cwd). */
 export function openFolder(path: string, name?: string): void {
   const fn = (_ctx as any)?.openFolder as ((p: string, n?: string) => unknown) | undefined;
@@ -115,6 +122,12 @@ export function openFile(path: string, name?: string): void {
 export function extSvc<T = unknown>(key: string): T | undefined {
   return (_ctx as any)?.getExtService?.(key) as T | undefined;
 }
+/** Watch cross-extension service up/down events (empty disposer on an old host). */
+export function onExtServiceChange(cb: (key: string, phase: string) => void): () => void {
+  const c = _ctx as any;
+  if (typeof c?.onExtServiceChange !== "function") return () => {};
+  return c.onExtServiceChange(cb) as () => void;
+}
 /** Materialize a lazy extension's client on demand (ctx.ensureMaterialized); null when the host lacks the capability. */
 export function ensureMaterialized(id: string): Promise<unknown> | null {
   const fn = (_ctx as any)?.ensureMaterialized as ((extId: string) => unknown) | undefined;
@@ -122,9 +135,13 @@ export function ensureMaterialized(id: string): Promise<unknown> | null {
 }
 
 // ---------- Chat bridge (same outlet as the user's own input) ----------
-/** sendChatMessage(text, mode?): send text to the active chat composer; false when no chat input is mounted. */
-export function sendChatMessage(text: string, mode: "steer" | "followUp" = "followUp"): boolean {
-  const fn = _ctx?.sendChatMessage as ((text: string, mode: string) => void) | undefined;
+/** sendChatMessage(text, mode?, images?): send through the active chat composer pipeline. */
+export function sendChatMessage(
+  text: string,
+  mode: "steer" | "followUp" = "followUp",
+  images?: Array<{ data: string; mimeType: string }>,
+): boolean {
+  const fn = _ctx?.sendChatMessage as ((text: string, mode: string, images?: Array<{ data: string; mimeType: string }>) => void) | undefined;
   if (typeof fn !== "function") return false;
-  try { fn(text, mode); return true; } catch { return false; }
+  try { fn(text, mode, images && images.length > 0 ? images : undefined); return true; } catch { return false; }
 }
