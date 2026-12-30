@@ -5,6 +5,7 @@ import { createJiti } from "jiti";
 const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
 const { handleGlobalEscape, isNewSessionShortcut, registerAbortHandler } = await jiti.import("./useKeyboardShortcuts.ts");
 const { DEFAULT_INTERRUPT_KEYS, setInterruptKeys } = await jiti.import("@/lib/interrupt-key");
+const { cancelStopConfirm, setStopConfirmMode } = await jiti.import("@/lib/stop-confirm.ts");
 
 function keydown(key, { tagName = "BUTTON", defaultPrevented = false } = {}) {
   return {
@@ -18,17 +19,34 @@ function keydown(key, { tagName = "BUTTON", defaultPrevented = false } = {}) {
 test("Escape stops a running agent when nothing else took the key", (t) => {
   let stopped = 0;
   registerAbortHandler(() => { stopped += 1; });
-  t.after(() => registerAbortHandler(null));
+  t.after(() => { registerAbortHandler(null); cancelStopConfirm(); });
 
-  const event = keydown("Escape");
-  assert.equal(handleGlobalEscape(event), true);
-  assert.equal(stopped, 1);
-  assert.equal(event.defaultPrevented, true);
-  // Focus on the page itself, as after a click on nothing in particular.
+  // The double-press confirm (default on): the first press opens the window.
+  const first = keydown("Escape");
+  assert.equal(handleGlobalEscape(first), true);
+  assert.equal(stopped, 0);
+  assert.equal(first.defaultPrevented, true);
+  // The second press inside the window stops.
   assert.equal(handleGlobalEscape(keydown("Escape", { tagName: "BODY" })), true);
-  assert.equal(stopped, 2);
+  assert.equal(stopped, 1);
+  // Another key (Enter) is no stop and closes a pending window.
   assert.equal(handleGlobalEscape(keydown("Enter")), false);
+  assert.equal(stopped, 1);
+  // With the window closed again, Esc asks once more before stopping.
+  assert.equal(handleGlobalEscape(keydown("Escape")), true);
+  assert.equal(stopped, 1);
+  assert.equal(handleGlobalEscape(keydown("Escape")), true);
   assert.equal(stopped, 2);
+});
+
+test("single mode (Settings > Chat off) stops on the first press", (t) => {
+  let stopped = 0;
+  registerAbortHandler(() => { stopped += 1; });
+  t.after(() => { registerAbortHandler(null); cancelStopConfirm(); setStopConfirmMode("double"); });
+
+  setStopConfirmMode("single");
+  assert.equal(handleGlobalEscape(keydown("Escape")), true);
+  assert.equal(stopped, 1);
 });
 
 test("an Escape something nearer already handled does not stop the agent too", (t) => {
@@ -47,13 +65,17 @@ test("an Escape something nearer already handled does not stop the agent too", (
 test("pi's app.interrupt decides which key stops the agent (#2280)", (t) => {
   let stopped = 0;
   registerAbortHandler(() => { stopped += 1; });
-  t.after(() => { registerAbortHandler(null); setInterruptKeys(DEFAULT_INTERRUPT_KEYS); });
+  t.after(() => { registerAbortHandler(null); cancelStopConfirm(); setInterruptKeys(DEFAULT_INTERRUPT_KEYS); });
 
   setInterruptKeys(["ctrl+shift+x"]);
   const escape = keydown("Escape");
   assert.equal(handleGlobalEscape(escape), false);
   assert.equal(escape.defaultPrevented, false);
+  // The rebound key asks first, then stops on the second press.
   assert.equal(handleGlobalEscape({ ...keydown("X"), ctrlKey: true, shiftKey: true }), true);
+  assert.equal(stopped, 0);
+  assert.equal(handleGlobalEscape({ ...keydown("X"), ctrlKey: true, shiftKey: true }), true);
+  assert.equal(stopped, 1);
   assert.equal(handleGlobalEscape({ ...keydown("X", { tagName: "TEXTAREA" }), ctrlKey: true, shiftKey: true }), false);
   assert.equal(stopped, 1);
 

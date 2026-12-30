@@ -52,6 +52,7 @@ export const zhTWLocale: LocalePlugin = {
     "settings.themePine": "松夜",
     "settings.themeSystem": "跟隨系統",
     "settings.thinkingExpandedDefault": "預設展開思考區塊",
+    "settings.stopConfirmDoublePress": "停止前需再按一次停止鍵",
     "settings.chat": "對話",
     "settings.startup": "啟動",
     "bootResume.title": "開機繼續",
@@ -1301,6 +1302,8 @@ export const zhTWLocale: LocalePlugin = {
     "chat.dismissCompactError": "關閉壓縮錯誤",
     "chat.stopAgent": "停止 Agent",
     "chat.stop": "停止",
+    "chat.stopConfirmHint": "再按一次停止",
+
     "chat.stopping": "停止中…",
     "chat.disableSound": "關閉完成提示音",
     "chat.enableSound": "開啟完成提示音",

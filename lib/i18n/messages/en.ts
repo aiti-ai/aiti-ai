@@ -90,6 +90,7 @@ export const enMessages = {
   "settings.themePine": "Pine",
   "settings.themeSystem": "System",
   "settings.thinkingExpandedDefault": "Expand thinking blocks by default",
+  "settings.stopConfirmDoublePress": "Require pressing the stop key twice",
   "settings.chat": "Chat",
   "settings.startup": "Startup",
   "bootResume.title": "Resume on startup",
@@ -1399,6 +1400,8 @@ export const enMessages = {
   "export.revealDir": "Reveal folder",
   "chat.stopAgent": "Stop agent",
   "chat.stop": "Stop",
+  "chat.stopConfirmHint": "Press again to stop",
+
   "chat.stopping": "Stopping…",
   "chat.disableSound": "Disable completion sound",
   "chat.enableSound": "Enable completion sound",

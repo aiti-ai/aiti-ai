@@ -53,6 +53,7 @@ export const arLocale: LocalePlugin = {
     "settings.themeZenburn": "Zenburn",
     "settings.themeSystem": "حسب النظام",
     "settings.thinkingExpandedDefault": "توسيع كتل التفكير افتراضيًا",
+    "settings.stopConfirmDoublePress": "يتطلب الضغط على مفتاح الإيقاف مرة أخرى قبل التوقف",
     "settings.chat": "المحادثة",
     "settings.enterSendMode": "مفتاح الإرسال",
     "settings.enterSendModeEnter": "Enter",
@@ -963,6 +964,8 @@ export const arLocale: LocalePlugin = {
     "chat.dismissCompactError": "إغلاق خطأ الضغط",
     "chat.stopAgent": "إيقاف Agent",
     "chat.stop": "إيقاف",
+    "chat.stopConfirmHint": "اضغط مرة أخرى للإيقاف",
+
     "chat.disableSound": "تعطيل صوت الاكتمال",
     "chat.enableSound": "تفعيل صوت الاكتمال",
     "chat.thinkingUseDefault": "استخدام الافتراضي في pi",

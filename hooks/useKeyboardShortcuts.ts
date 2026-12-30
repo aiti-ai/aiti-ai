@@ -5,6 +5,7 @@ import { installCoreKeybindings } from "../lib/ext/keybindings-core.ts";
 import { registerRuntimeKeybinding } from "../lib/ext/keybindings-runtime.ts";
 import { apiUrl } from "@/lib/base-path";
 import { interruptKeySpec, isInterruptKey, setInterruptKeys } from "@/lib/interrupt-key";
+import { cancelStopConfirm, isStopConfirmArmed, pressStopKey } from "../lib/stop-confirm.ts";
 
 // ---------------------------------------------------------------------------
 // Module-level registry — ChatWindow registers the abort handler here so that
@@ -29,9 +30,14 @@ export function registerAbortHandler(handler: (() => void) | null): void {
  * already (`defaultPrevented`), it was something nearer's: Settings, a menu or
  * a viewer that closed on it. Those listen on `document` or below and run before
  * the registry's window listener, and closing them must not stop a run as well.
+ * With the double-press confirm on (Settings > Chat), the first press opens the
+ * confirm window instead of stopping; a second press inside it stops.
  * Returns whether it stopped the agent.
  */
 export function handleGlobalEscape(event: KeyboardEvent): boolean {
+  // A non-stop key closes the double-press stop window. Only stop keys reach
+  // here through the registry, but the guard keeps the rule in one place.
+  if (isStopConfirmArmed() && !isInterruptKey(event)) cancelStopConfirm();
   if (event.defaultPrevented || !globalAbortHandler || !isInterruptKey(event)) return false;
 
   const tag = (event.target as HTMLElement | null)?.tagName;
@@ -39,6 +45,7 @@ export function handleGlobalEscape(event: KeyboardEvent): boolean {
   if (tag === "TEXTAREA" || tag === "INPUT") return false;
 
   event.preventDefault();
+  if (!pressStopKey()) return true;
   globalAbortHandler();
   return true;
 }

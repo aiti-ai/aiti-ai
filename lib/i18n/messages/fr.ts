@@ -53,6 +53,7 @@ export const frLocale: LocalePlugin = {
     "settings.themeZenburn": "Zenburn",
     "settings.themeSystem": "Système",
     "settings.thinkingExpandedDefault": "Développer les blocs de réflexion par défaut",
+    "settings.stopConfirmDoublePress": "Exiger un second appui sur la touche d'arrêt",
     "settings.chat": "Discussion",
     "settings.enterSendMode": "Touche d'envoi",
     "settings.enterSendModeEnter": "Entrée",
@@ -963,6 +964,8 @@ export const frLocale: LocalePlugin = {
     "chat.dismissCompactError": "Ignorer l'erreur de compactage",
     "chat.stopAgent": "Arrêter l'agent",
     "chat.stop": "Arrêter",
+    "chat.stopConfirmHint": "Appuyez à nouveau pour arrêter",
+
     "chat.disableSound": "Désactiver le son de complétion",
     "chat.enableSound": "Activer le son de complétion",
     "chat.thinkingUseDefault": "Utiliser le raisonnement par défaut de pi",

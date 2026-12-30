@@ -54,6 +54,7 @@ export const ruLocale: LocalePlugin = {
     "settings.themeZenburn": "Zenburn",
     "settings.themeSystem": "Системная",
     "settings.thinkingExpandedDefault": "Раскрывать блоки рассуждения по умолчанию",
+    "settings.stopConfirmDoublePress": "Требовать повторное нажатие клавиши остановки",
     "settings.chat": "Чат",
     "settings.startup": "Запуск",
     "bootResume.title": "Продолжить при запуске",
@@ -980,6 +981,8 @@ export const ruLocale: LocalePlugin = {
     "chat.dismissCompactError": "Скрыть ошибку сжатия",
     "chat.stopAgent": "Остановить агента",
     "chat.stop": "Стоп",
+    "chat.stopConfirmHint": "Нажмите ещё раз, чтобы остановить",
+
     "chat.disableSound": "Выключить звук завершения",
     "chat.enableSound": "Включить звук завершения",
     "chat.thinkingUseDefault": "По умолчанию pi",

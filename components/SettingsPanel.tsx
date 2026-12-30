@@ -18,6 +18,7 @@ import {
   useChatAppearance,
 } from "@/hooks/useChatAppearance";
 import { useEnterSendMode, setEnterSendMode } from "@/hooks/useEnterSendMode";
+import { setStopConfirmMode, useStopConfirmMode } from "@/hooks/useStopConfirm";
 import { setNotificationPreference, useNotificationPreferences } from "@/hooks/useNotificationPreferences";
 import { useFilesPlacement, setFilesPlacement } from "@/hooks/useFilesPlacement";
 import { apiUrl, withBasePath } from "@/lib/base-path";
@@ -100,6 +101,7 @@ function GeneralSettings({ sessionId, onSessionReloaded }: Pick<Props, "sessionI
   const { width: chatContentWidth, setWidth: setChatContentWidth, fontSize, setFontSize } = useChatAppearance();
   const { panelUiScale, setPanelUiScale } = usePanelScale();
   const enterSendMode = useEnterSendMode();
+  const stopConfirmMode = useStopConfirmMode();
   const filesPlacement = useFilesPlacement();
   const [shellSettings, setShellSettings] = useState<ToolSettingsResponse | null>(null);
   const [shellSaving, setShellSaving] = useState(false);
@@ -410,6 +412,14 @@ function GeneralSettings({ sessionId, onSessionReloaded }: Pick<Props, "sessionI
                 <span className="settings-send-mode-label">{t("settings.enterSendModeCtrlEnter")}</span>
               </label>
             </div>
+          </div>
+          <div className="settings-chat-option settings-chat-switch-option">
+            <span>{t("settings.stopConfirmDoublePress")}</span>
+            <ConfigSwitch
+              checked={stopConfirmMode === "double"}
+              label={t("settings.stopConfirmDoublePress")}
+              onChange={(enabled) => setStopConfirmMode(enabled ? "double" : "single")}
+            />
           </div>
           {QUEUE_MODE_SETTINGS.map(([key, heading]) => (
             <div key={key} className="settings-chat-option settings-chat-switch-option" role="radiogroup" aria-label={t(heading)}>

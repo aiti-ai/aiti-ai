@@ -88,6 +88,7 @@ export const koLocale: LocalePlugin = {
     "settings.themePine": "파인",
     "settings.themeSystem": "시스템 설정",
     "settings.thinkingExpandedDefault": "사고 블록을 기본적으로 펼치기",
+    "settings.stopConfirmDoublePress": "중지 전에 중지 키를 한 번 더 누르기",
     "settings.chat": "채팅",
     "settings.startup": "시작",
     "bootResume.title": "시작 시 계속",
@@ -1395,6 +1396,8 @@ export const koLocale: LocalePlugin = {
     "export.revealDir": "Reveal folder",
     "chat.stopAgent": "에이전트 중지",
     "chat.stop": "중지",
+    "chat.stopConfirmHint": "다시 누르면 중지",
+
     "chat.stopping": "Stopping…",
     "chat.disableSound": "완료 알림음 끄기",
     "chat.enableSound": "완료 알림음 켜기",

@@ -78,6 +78,8 @@ import { DismissButton } from "./DismissButton.tsx";
 import { TaskListPanel, type SessionTask } from "./TaskListPanel.tsx";
 import { useIsMobile, useIsCompact, useIsCoarsePointer } from "@/hooks/useIsMobile";
 import { useEnterSendMode } from "@/hooks/useEnterSendMode";
+import { useStopConfirmArmed, useStopConfirmMode } from "@/hooks/useStopConfirm";
+import { cancelStopConfirm, pressStopKey } from "@/lib/stop-confirm";
 // Upstream's composer menu state (opens on the token, clamps the selection):
 // the fork's keydown keeps its own imperative structure but derives the slash/@
 // menu state from this hook instead of paired useStates.
@@ -2039,6 +2041,17 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (fileNoticeTimerRef.current) clearTimeout(fileNoticeTimerRef.current);
     fileNoticeTimerRef.current = setTimeout(() => setFileNotice(null), 3000);
   }, []);
+
+  // Double-press stop confirm (Settings > Chat): the first press of the stop
+  // key opens a short window (the hint above the composer), the second one
+  // inside it stops the run.
+  const stopConfirmArmed = useStopConfirmArmed();
+  const stopConfirmDouble = useStopConfirmMode() === "double";
+  // A run that ended (any stop path) or an unmount closes the confirm window.
+  useEffect(() => {
+    if (!isStreaming) cancelStopConfirm();
+    return cancelStopConfirm;
+  }, [isStreaming]);
 
   // P3 takeover detection: an actual item in the queuePanel slot (extension
   // materialized and feature on) → hide the core fallback banner; the extension
@@ -4151,6 +4164,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
       const nativeEvent = e.nativeEvent;
+      // Any other key closes the double-press stop window: Esc pressed after
+      // typing is a first press again, never a stop.
+      if (!isInterruptKey(nativeEvent)) cancelStopConfirm();
       const enterKey = e.key === "Enter" && !e.shiftKey && !e.repeat;
       // Fork (ada119b4): WeChat-style send — on a phone the bare Enter sends
       // (the soft keyboard shows a Send key via enterKeyHint="send"), there is
@@ -4410,9 +4426,18 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
       // The key pi's `app.interrupt` names (Esc by default; upstream #2280) stops the
       // agent when no slash/@/history menu or IME composition is active
       // (upstream #1870: not while an extension's dialog, panel or waiting web card
-      // holds the person — that UI owns the key, as in pi's TUI).
+      // holds the person — that UI owns the key, as in pi's TUI). With the
+      // double-press confirm on (Settings > Chat), the first press opens the
+      // confirm window instead; a second press inside it stops the run.
       if (isInterruptKey(nativeEvent) && !isComposing && !extensionUiWaiting && isStreaming && onAbort) {
         e.preventDefault();
+        if (stopConfirmDouble && !stopConfirmArmed) {
+          // Opens the confirm window. A false return means the window was in
+          // fact already armed (a stale closure against a faster second
+          // press): fall through and stop for real.
+          if (!pressStopKey()) return;
+        }
+        cancelStopConfirm();
         onAbort();
         return;
       }
@@ -4465,7 +4490,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
       }
     },
-    [isMobile, enterSendMode, isStreaming, onSteer, onFollowUp, onAbort, onScrollTranscript, extensionUiOpen, extensionUiWaiting, argumentCompletions, argumentCompletionIndex, applyArgumentCompletion, onGetArgumentCompletions, slashCommands, invalidateArgumentCompletion, closeSlashMenu, closeAtMenu, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, applyHistoryNav, navigateRecalled, handleRecallOne, queuedMessages, value, aiInputPalette, setAtActiveIndex, setSlashActiveIndex]
+    [isMobile, enterSendMode, isStreaming, onSteer, onFollowUp, onAbort, onScrollTranscript, extensionUiOpen, extensionUiWaiting, stopConfirmDouble, argumentCompletions, argumentCompletionIndex, applyArgumentCompletion, onGetArgumentCompletions, slashCommands, invalidateArgumentCompletion, closeSlashMenu, closeAtMenu, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, applyHistoryNav, navigateRecalled, handleRecallOne, queuedMessages, value, aiInputPalette, setAtActiveIndex, setSlashActiveIndex]
   );
 
   // onInput only measures height (upstream semantics) — never reuse resizeTextarea
@@ -5064,6 +5089,22 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   : <><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" /></>}
               </svg>
               {fileNotice.text}
+            </span>
+          </div>
+        )}
+        {/* Double-press stop confirm (Settings > Chat): the window is open, the
+            next press of the stop key stops the run; any other key or the 2s
+            window closing dismisses it. */}
+        {stopConfirmArmed && (
+          <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 6 }}>
+            <span style={{
+              display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11,
+              color: "var(--danger)", whiteSpace: "nowrap",
+            }}>
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" style={{ flexShrink: 0 }}>
+                <rect x="1.5" y="1.5" width="7" height="7" rx="1.5" fill="currentColor" />
+              </svg>
+              {t("chat.stopConfirmHint")}
             </span>
           </div>
         )}

@@ -84,6 +84,8 @@ function keyState(overrides) {
     canSteer: Boolean(old.onSteer), canFollowUp: Boolean(old.onFollowUp), canAbort: Boolean(old.onAbort),
     canScrollTranscript: Boolean(old.onScrollTranscript), draftScrolls: () => old.draftScrolls,
     argumentCompletionOwnsEscape: () => false,
+    stopConfirmDouble: old.stopConfirmDouble,
+    stopConfirmArmed: old.stopConfirmArmed,
     argumentCompletions: { open: true, index: old.argumentCompletionIndex, items: old.argumentCompletions },
     history: { open: old.historyMenuOpen, index: old.historyActiveIndex, items: old.inputHistory },
     slash: { open: old.slashMenuOpen && old.slashQuery !== null, selected: old.displayedSlashCommands[old.slashActiveIndex] },
@@ -218,6 +220,8 @@ test("streaming Enter queues a follow-up; Alt+Enter is the exact inverse (steer 
       COMPOSITION_END_ENTER_GRACE_MS: 100,
       isMobile: false, isStreaming: true, enterSendMode: "enter",
       isInterruptKey: (event) => event.key === "Escape",
+      stopConfirmArmed: false, stopConfirmDouble: false,
+      pressStopKey() {}, cancelStopConfirm() {},
       isComposingRef: { current: false }, lastCompositionEndAtRef: { current: 0 },
       recalledRef: { current: false }, historyNavIndexRef: { current: 0 },
       valueRef: { current: "typed text" }, isExactSlashCommand: () => false,
@@ -469,6 +473,27 @@ test("an empty menu can be dismissed but leaves the caret keys alone; IME owns i
   assert.equal(composerKeyAction({ key: "Escape" }, hash).type, "closeHash");
 });
 
+test("the double-press stop confirm: a first press asks, the second stops (Settings > Chat)", () => {
+  const base = { isStreaming: true, onAbort() {} };
+  // Confirm on, window closed: the first press opens the window instead of stopping.
+  assert.equal(composerKeyAction(
+    { key: "Escape", isInterrupt: true },
+    keyState({ ...base, stopConfirmDouble: true, stopConfirmArmed: false }),
+  ).type, "abortConfirm");
+  // Confirm on, window open: the second press stops for real.
+  assert.equal(composerKeyAction(
+    { key: "Escape", isInterrupt: true },
+    keyState({ ...base, stopConfirmDouble: true, stopConfirmArmed: true }),
+  ).type, "abort");
+  // Confirm off (the fields absent, as in every older caller): the first press stops.
+  assert.equal(composerKeyAction({ key: "Escape", isInterrupt: true }, keyState(base)).type, "abort");
+  // The confirm never steals a press a menu owns: an open history still closes on Esc.
+  assert.equal(composerKeyAction(
+    { key: "Escape", isInterrupt: true },
+    keyState({ ...base, stopConfirmDouble: true, stopConfirmArmed: true, historyMenuOpen: true }),
+  ).type, "closeHistory");
+});
+
 test("file mention arrows wrap around the match list", () => {
   const source = ts.createSourceFile("ChatInput.tsx", readSourceSync(new URL("./ChatInput.tsx", import.meta.url)), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   function findHandler(node) {
@@ -488,6 +513,8 @@ test("file mention arrows wrap around the match list", () => {
       COMPOSITION_END_ENTER_GRACE_MS: 100,
       isMobile: false, isStreaming: false, enterSendMode: "enter",
       isComposingRef: { current: false }, lastCompositionEndAtRef: { current: 0 },
+      isInterruptKey: (event) => event.key === "Escape",
+      stopConfirmArmed: false, stopConfirmDouble: false, pressStopKey() {}, cancelStopConfirm() {},
       extensionUiOpen: false,
       historyMenuOpen: false, inputHistory: [], historyActiveIndex: 0,
       slashMenuOpen: false, slashQuery: null, displayedSlashCommands: [], slashActiveIndex: 0,

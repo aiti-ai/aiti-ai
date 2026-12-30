@@ -50,6 +50,10 @@ export interface ComposerKeyState {
   draftScrolls: () => boolean;
   /** Asked only on Esc: an argument completion (results shown or a request under way) takes it. */
   argumentCompletionOwnsEscape: () => boolean;
+  /** The double-press stop confirm is on (Settings > Chat). Absent (older callers) means off. */
+  stopConfirmDouble?: boolean;
+  /** The confirm window is open: the next stop-key press stops for real. */
+  stopConfirmArmed?: boolean;
   /** The argument completions shown for the caret where it is now. */
   argumentCompletions: ComposerListMenu;
   history: ComposerListMenu;
@@ -89,6 +93,8 @@ export type ComposerKeyAction =
   /** A page of the transcript, as pi's fullscreen TUI does while its editor has the keys (#2351). */
   | { type: "scrollTranscript"; direction: "up" | "down" }
   | { type: "abort" }
+  /** The stop key with the double-press confirm on and its window not open: the press opens the window. */
+  | { type: "abortConfirm" }
   | { type: "send" }
   | { type: "queue"; mode: "steer" | "followup" };
 
@@ -191,8 +197,11 @@ export function composerKeyAction(event: ComposerKeyEvent, state: ComposerKeySta
   }
 
   // Esc stops the agent when no menu or IME composition is active and no
-  // extension UI waits on the person.
+  // extension UI waits on the person. With the double-press confirm on
+  // (Settings > Chat), a press while the window is closed opens the window
+  // instead; a press while it is open stops for real.
   if (event.isInterrupt && !isComposing && state.isStreaming && state.canAbort && !state.extensionUiWaiting) {
+    if (state.stopConfirmDouble && !state.stopConfirmArmed) return { type: "abortConfirm" };
     return { type: "abort" };
   }
 

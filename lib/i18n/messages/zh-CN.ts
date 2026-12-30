@@ -90,6 +90,7 @@ export const zhCNLocale: LocalePlugin = {
     "settings.themePine": "松夜",
     "settings.themeSystem": "跟随系统",
     "settings.thinkingExpandedDefault": "默认展开思考块",
+    "settings.stopConfirmDoublePress": "停止前需再按一次停止键",
     "settings.chat": "对话",
     "settings.startup": "启动",
     "bootResume.title": "开机继续",
@@ -1438,6 +1439,8 @@ export const zhCNLocale: LocalePlugin = {
     "export.revealDir": "定位到文件夹",
     "chat.stopAgent": "停止 Agent",
     "chat.stop": "停止",
+    "chat.stopConfirmHint": "再按一次停止",
+
     "chat.stopping": "停止中…",
     "chat.disableSound": "关闭完成提示音",
     "chat.enableSound": "开启完成提示音",
