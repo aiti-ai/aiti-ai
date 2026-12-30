@@ -1,6 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { DefaultPackageManager, getAgentDir, type LoadExtensionsResult, type SettingsManager } from "@earendil-works/pi-coding-agent";
-import { dump as stringifyYaml } from "js-yaml";
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { parseFrontmatter } from "./frontmatter.ts";
@@ -8,6 +7,7 @@ import { parseNpmSource } from "./npm-source.ts";
 import { writePrivateFileAtomicSync } from "./atomic-file.ts";
 import { isExistingPathWithinRoots } from "./path-security.ts";
 import { getProjectTrustStatus } from "./project-trust.ts";
+import { profileFileText } from "./subagent-frontmatter.ts";
 import { disabledBuiltInSubagents } from "./subagent-settings.ts";
 import { PRESET_READ_ONLY } from "./tool-presets.ts";
 import type { SessionEntry, SubagentSessionStatus } from "./types.ts";
@@ -332,10 +332,7 @@ function parseExtensionToolSelectors(value: unknown): string[] {
 }
 
 /** Read existing frontmatter without allowing malformed metadata to be overwritten. */
-function readStoredFrontmatter(filePath: string, baseDir: string): Record<string, unknown> {
-  const safePath = resolveWithin(baseDir, filePath);
-  if (!existsSync(safePath)) return {};
-  const source = readFileSync(safePath, "utf8");
+function readStoredFrontmatter(source: string): Record<string, unknown> {
   const { data } = parseFrontmatter(source);
   if (data) return data;
   if (FRONTMATTER_OPEN_RE.test(source)) {
@@ -598,7 +595,8 @@ export function saveSubagentProfile(
     throw new Error("Agent profile directory is outside the project root");
   }
   const filePath = resolveWithin(dir, join(dir, `${name}.md`));
-  const stored = readStoredFrontmatter(filePath, dir);
+  const source = existsSync(filePath) ? readFileSync(filePath, "utf8") : "";
+  const stored = readStoredFrontmatter(source);
   const mcp = requestedMcp ?? parseMcp(stored.mcp);
   const managed: Record<string, unknown> = {
     description,
@@ -637,8 +635,7 @@ export function saveSubagentProfile(
   for (const [key, value] of Object.entries(unmanagedFrontmatter(stored))) {
     if (!(key in frontmatter)) frontmatter[key] = value;
   }
-  const yaml = stringifyYaml(frontmatter, { noRefs: true, lineWidth: 1000 }).trimEnd();
-  writePrivateFileAtomicSync(filePath, `---\n${yaml}\n---\n\n${systemPrompt}\n`);
+  writePrivateFileAtomicSync(filePath, profileFileText(source, frontmatter, systemPrompt));
   return {
     ...profile,
     name,

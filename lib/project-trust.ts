@@ -221,11 +221,14 @@ function somethingAt(path: string): boolean {
 export function hasTrustRelevantEntries(cwd: string, home: string = process.env.HOME || homedir()): boolean {
   const folder = realPathOrResolved(cwd);
   if (hasOwnTrustEntries(folder)) return true;
-  const userSkills = join(realPathOrResolved(home), ".agents", "skills");
+  const homeFolder = realPathOrResolved(home);
+  const userSkills = join(homeFolder, ".agents", "skills");
   for (let current = folder; ; current = dirname(current)) {
     const skills = join(current, ".agents", "skills");
     if (!samePath(skills, userSkills) && somethingAt(skills)) return true;
-    if (dirname(current) === current) return false;
+    // Stop at the user's home folder (or the filesystem root): its own
+    // .agents/skills is skipped, and ancestors above it are outside the project.
+    if (samePath(current, homeFolder) || dirname(current) === current) return false;
   }
 }
 

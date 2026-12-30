@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { resolveSessionPath, openSessionManager, buildSessionContext, branchHolds, preferDiskHistory, readSessionHeader } from "@/lib/session-reader";
 import { externalColdReadEnabled, hasExternalHistoryService, isExternalCompositeId, readExternalColdHistory } from "@/lib/external-cold-read";
-import { getRpcSession } from "@/lib/rpc-manager";
+import { getRpcSession, getLiveRpcSession, getStartingSessionManager } from "@/lib/rpc-manager";
 import { resolveAttachBySessionId, attachIfBridged, handleModelToClient, resolveAnySession, resolveExternalCompositeSession } from "@/lib/session";
 import { buildExternalPagedContext } from "@/lib/external-session-paging";
-import { attachTranscriptNotices, readSessionTranscriptNotices } from "@/lib/transcript-notices-server";
+import { attachTranscriptNotices, readSessionTranscriptNoticesOf } from "@/lib/transcript-notices-server";
 import { waitSessionReady } from "@/lib/session/ready";
 
 type MsgHandle = {
@@ -131,13 +131,15 @@ export async function GET(
     }
     const rpc = getRpcSession(id);
     const liveRpc = rpc?.isAlive() ? rpc : undefined;
-    const filePath = liveRpc ? null : await resolveSessionPath(id);
+    // Taken before any await: the start may register its wrapper meanwhile.
+    const startingSm = liveRpc ? undefined : getStartingSessionManager(id);
+    const filePath = liveRpc || startingSm ? null : await resolveSessionPath(id);
     // Attach sessions (including empty sessions / files not yet on disk): socket first --
     // context is returned via the bridge's get_messages plus the model snapshotted at
     // connect time; otherwise (outside the local index) go through the external backend
     // handle / 404.
     let attachHandle: MsgHandle | undefined;
-    if (!liveRpc && !filePath) {
+    if (!liveRpc && !startingSm && !filePath) {
       attachHandle = await resolveAttachBySessionId(id);
     }
     if (attachHandle) {
@@ -148,7 +150,7 @@ export async function GET(
     // External backend sessions (provider handles like zcode:... / composite-id cold
     // recovery): no local file, no bridge attach -- this used to 404 outright, making
     // upward paging in the frontend loadContext unavailable for external sessions.
-    if (!liveRpc && !filePath) {
+    if (!liveRpc && !startingSm && !filePath) {
       const wrapped = resolveAnySession(id)?.isAlive() ? resolveAnySession(id)
         : await resolveExternalCompositeSession(id).catch(() => undefined);
       if (wrapped?.isAlive()) {
@@ -158,22 +160,18 @@ export async function GET(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
-    const sm = liveRpc?.inner.sessionManager ?? openSessionManager(filePath!);
+    const sm = liveRpc?.inner.sessionManager ?? startingSm ?? openSessionManager(filePath!);
     // `before` is the oldest entry already on the client; fetch its ancestors
     // only (excludeLeaf) so prepending the page does not duplicate `before`.
     const entries = sm.getEntries();
     // Without a leaf, pi's own, as the full read walks from: the reply names it.
     const branchLeafId = leafId ?? sm.getLeafId();
     // A hit on another branch: no page, rather than the whole branch searched for it.
-    if (through && !branchHolds(entries, before ?? branchLeafId, through)) {
+    const getEntry = (entryId: string) => sm.getEntry(entryId);
+    if (through && !branchHolds(entries, before ?? branchLeafId, through, getEntry)) {
       return NextResponse.json({ context: null, tail, before: before ?? null, leafId: branchLeafId });
     }
-    const transcriptNotices = readSessionTranscriptNotices({
-      entries: entries,
-      cwd: sm.getHeader()?.cwd ?? "",
-      leafId: branchLeafId,
-      models: liveRpc?.inner.modelRuntime,
-    });
+    const transcriptNotices = readSessionTranscriptNoticesOf(sm, entries, liveRpc?.inner.modelRuntime, branchLeafId);
     const context = attachTranscriptNotices(buildSessionContext(entries, before ?? branchLeafId, {
       deferThinking,
       deferToolResultImages,
@@ -182,6 +180,7 @@ export async function GET(
       excludeLeaf: Boolean(before),
       through,
       sessionId: id,
+      getEntry,
     }), transcriptNotices);
     // Display-consistency overlay: same semantics as the detail route (8857674) -- while
     // the wrapper is alive, model/thinkingLevel come from the real in-process state. The

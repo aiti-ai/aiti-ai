@@ -56,16 +56,22 @@ export async function checkModelOrder(page) {
   };
   try {
     await openSettingsSection(page, "Models");
-    // Only an opened provider lists its models (#2389); another shows how many it has.
-    // The panel opens on the account provider the last check left it on, so none is open yet.
+    // Every provider lists its models until it is folded (#2389); then it shows how many it has.
+    // The panel opens on the account provider the last check left it on.
     const relayRow = settings.locator(".models-sidebar-provider-item").first();
     await relayRow.waitFor();
-    assert.deepEqual(await labels(), []);
+    assert.deepEqual(await labels(), ["Zulu", "alpha", "Model 10", "Model 2", "keep-last"]);
     await relayRow.click();
     await backToList();
-    assert.deepEqual(await labels(), ["Zulu", "alpha", "Model 10", "Model 2"]);
     const other = settings.locator(".models-sidebar-provider").filter({ hasText: "order-other" });
     const fold = other.getByRole("button", { expanded: false });
+    await other.getByRole("button", { expanded: true }).click();
+    // The fold is kept when Settings opens again.
+    await settings.getByRole("button", { name: "Close", exact: true }).click();
+    await settings.waitFor({ state: "detached" });
+    await openSettingsSection(page, "Models");
+    await relayRow.waitFor();
+    assert.deepEqual(await labels(), ["Zulu", "alpha", "Model 10", "Model 2"]);
     assert.equal(await other.innerText(), "order-other\n1");
     assert.equal(await relayRow.getAttribute("aria-current"), "page");
     // The chevron only folds: the selection stays, and a phone stays on the list.

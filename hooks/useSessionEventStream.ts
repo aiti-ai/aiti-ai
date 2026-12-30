@@ -11,6 +11,7 @@ import {
 import { AGENT_EVENT_HEARTBEAT_MS } from "@/lib/agent-event-wire";
 import type { DebugClientLease, DebugClientSession, DebugEventConnectionSnapshot, DebugStreamCloseReason } from "@/lib/debug-types";
 import { pageId, peekPageId, trackEventSource } from "@/lib/page-debug";
+import { openEventStream } from "@/lib/shared-event-source";
 import { HIDDEN_PAGE_GRACE_MS } from "@/hooks/usePageHidden";
 
 // A session's event stream in the page, and the lease that keeps the session
@@ -155,9 +156,13 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
 
   if (!eventConnectionRef.current) {
     eventConnectionRef.current = new AgentEventConnection({
+      // Fork transport boundary: page events, running, terminal and file watches ride
+      // aiti-event-bus topics; the per-session agent stream keeps its own transport
+      // (commit 36a7dff930) and upstream's shared hub now multiplexes it across tabs.
+      // openEventStream prefixes basePath for both the hub and plain-EventSource paths.
       createSource: (sid, since) => trackEventSource(
         "agent",
-        new EventSource(apiUrl(`/api/agent/${encodeURIComponent(sid)}/events?holder=${encodeURIComponent(pageId())}&outputDeltas=1&deferImages=1${since ? `&since=${encodeURIComponent(since)}` : ""}`)),
+        openEventStream(`/api/agent/${encodeURIComponent(sid)}/events?holder=${encodeURIComponent(pageId())}&outputDeltas=1&deferImages=1${since ? `&since=${encodeURIComponent(since)}` : ""}`),
         sid,
       ),
       // The wire boundary: the stream's JSON is the server's `AgentWireEvent`.

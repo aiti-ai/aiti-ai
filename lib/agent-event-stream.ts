@@ -3,7 +3,7 @@ import {
   isEventIncludedInSnapshot,
   toClientAgentEvent,
 } from "./agent-event-wire.ts";
-import type { AgentWireEvent, AnnouncedMessage, PiWebAgentEvent, ServerAgentEvent, ToolExecutionUpdateWireEvent } from "./agent-events.ts";
+import type { AgentWireEvent, AnnouncedMessage, ClientMessageUpdateEvent, PiWebAgentEvent, ServerAgentEvent, ToolExecutionUpdateWireEvent } from "./agent-events.ts";
 import type { DebugEventStream } from "./debug-types.ts";
 import { errorMessage } from "./errors.ts";
 import { ToolOutputEncoder } from "./tool-output-delta.ts";
@@ -19,11 +19,11 @@ export interface AgentEventStreamSession {
   isAlive?(): boolean;
   isExtensionShutdownRequested?(): boolean;
   /**
-   * An extension's custom footer and header as they are now, `null` lines for none. Only their
-   * changes are events, so every opening stream is told them: its page may show ones from before
-   * it lost the stream, or from the wrapper this one replaced.
+   * The extensions' footer, header, status items and widgets as they are now, `null` or empty for
+   * none. Only their changes are events, so every opening stream is told them: its page may show
+   * ones from before it lost the stream, or from the wrapper this one replaced.
    */
-  extensionFrameEvents?(): ServerAgentEvent[];
+  extensionDisplayEvents?(): ServerAgentEvent[];
   onEvent(listener: (event: ServerAgentEvent, seq?: number) => void): () => void;
   /**
    * Replays the events after `since` that this stream missed while its transport was down, to
@@ -67,6 +67,38 @@ let lastBackpressureLogAt = 0;
  * inside the window reaches the client as one event per tool call.
  */
 export const TOOL_UPDATE_COALESCE_MS = 150;
+
+/**
+ * How long a reply's text, thinking or tool-call deltas gather before they go out as one.
+ * A provider sends a delta per few tokens (a hundred or more a second on a fast model), and
+ * each was its own write, `JSON.parse` and render in the page. 33 ms is two frames at 60 Hz:
+ * text still moves 30 times a second, which reads as smooth, while a fast reply sends a few
+ * times fewer events. The first delta after a quiet window or any other event goes at once,
+ * so the first token is never held back.
+ */
+export const DELTA_COALESCE_MS = 33;
+
+type DeltaEvent = ClientMessageUpdateEvent & {
+  assistantMessageEvent: Extract<ClientMessageUpdateEvent["assistantMessageEvent"], { delta: string }>;
+};
+
+/** A `*_delta` the stream may join with the next one of the same block. */
+function asDeltaEvent(event: AgentWireEvent): DeltaEvent | null {
+  if (event.type !== "message_update") return null;
+  const update = event.assistantMessageEvent;
+  return (update.type === "text_delta" || update.type === "thinking_delta" || update.type === "toolcall_delta")
+    && typeof update.delta === "string" && typeof update.contentIndex === "number"
+    ? event as DeltaEvent
+    : null;
+}
+
+/** Two deltas of one block as one: the page's reducer appends `delta`, nothing else. */
+function joinDeltas(first: DeltaEvent, next: DeltaEvent): DeltaEvent | null {
+  const a = first.assistantMessageEvent;
+  const b = next.assistantMessageEvent;
+  if (a.type !== b.type || a.contentIndex !== b.contentIndex) return null;
+  return { type: "message_update", assistantMessageEvent: { ...a, ...b, delta: a.delta + b.delta } };
+}
 
 /**
  * Whether a later event repairs this one if it is dropped. A `*_delta` only
@@ -283,6 +315,9 @@ export function createAgentEventStream(
       const pendingToolUpdates = new Map<string, { event: ToolExecutionUpdateWireEvent; seq?: number }>();
       let toolUpdateTimer: ReturnType<typeof setTimeout> | null = null;
       const toolOutputs = outputDeltas ? new ToolOutputEncoder() : null;
+      // Deltas gathered while the window since the last one sent is open (DELTA_COALESCE_MS).
+      let pendingDelta: { delta: DeltaEvent; seq?: number } | null = null;
+      let deltaTimer: ReturnType<typeof setTimeout> | null = null;
 
       // "error": hard-terminate the response (SSE client sees a broken
       // stream and reconnects). Used on process shutdown: a plain close() is
@@ -294,13 +329,17 @@ export function createAgentEventStream(
       // "true": graceful close after we finished writing a final event.
       const cleanup = (closeController: boolean | "error", reason?: Error) => {
         if (closed) return;
+        // A graceful end still delivers the deltas gathered for it.
+        if (closeController === true) flushDelta();
         closed = true;
         activeStreamClosers.delete(cleanup);
         streamInfos.delete(cleanup);
         if (heartbeat !== null) clearInterval(heartbeat);
         if (toolUpdateTimer !== null) clearTimeout(toolUpdateTimer);
+        if (deltaTimer !== null) clearTimeout(deltaTimer);
         pendingToolUpdates.clear();
         releaseLease();
+        pendingDelta = null;
         unsubscribe?.();
         unsubscribe = null;
         if (abortHandler) req.signal.removeEventListener("abort", abortHandler);
@@ -361,13 +400,49 @@ export function createAgentEventStream(
           return false;
         }
       };
-      // Everything the stream carries goes through here, as the `AgentWireEvent` the page
-      // parses. `seq` is the session's delivery sequence, written as the SSE `id:` line so a
-      // reconnecting page can resume: it reports the last id it applied, the stream replays
-      // what came after it. Frames the stream makes up (connected, heartbeats) carry none.
-      const encode = (data: AgentWireEvent, options?: { droppable?: boolean; seq?: number }) => {
+      // Frame writer: the `AgentWireEvent` the page parses plus the fork's SSE `id:` line when the
+      // session's delivery story assigns one (resume after transport loss).
+      const enqueueEvent = (data: AgentWireEvent, options?: { droppable?: boolean; seq?: number }) => {
         const id = options?.seq === undefined ? "" : `id: ${options.seq}\n`;
         return enqueueText(`${id}data: ${JSON.stringify(data)}\n\n`, options);
+      };
+      const flushDelta = () => {
+        if (pendingDelta === null) return;
+        const { delta, seq } = pendingDelta;
+        pendingDelta = null;
+        enqueueEvent(delta, { droppable: true, seq });
+      };
+      // The window ends with what gathered in it; a window that gathered nothing lets the next
+      // delta go at once.
+      const endDeltaWindow = () => {
+        deltaTimer = null;
+        if (pendingDelta === null) return;
+        flushDelta();
+        deltaTimer = setTimeout(endDeltaWindow, DELTA_COALESCE_MS);
+      };
+      const sendDelta = (delta: DeltaEvent, seq?: number) => {
+        if (deltaTimer === null) {
+          enqueueEvent(delta, { droppable: true, seq });
+          deltaTimer = setTimeout(endDeltaWindow, DELTA_COALESCE_MS);
+          return;
+        }
+        const joined = pendingDelta ? joinDeltas(pendingDelta.delta, delta) : null;
+        if (joined) {
+          pendingDelta = { delta: joined, seq: seq ?? pendingDelta!.seq };
+          return;
+        }
+        flushDelta();
+        pendingDelta = { delta, seq };
+      };
+      // Everything the stream carries goes through here, as the `AgentWireEvent` the page parses.
+      // Gathered deltas go first, so no event overtakes them, and the next delta starts a window.
+      const encode = (data: AgentWireEvent, options?: { droppable?: boolean; seq?: number }) => {
+        flushDelta();
+        if (deltaTimer !== null) {
+          clearTimeout(deltaTimer);
+          deltaTimer = null;
+        }
+        return enqueueEvent(data, options);
       };
       // The events this stream writes itself. The session's own are relayed through
       // toClientAgentEvent() (`forwardEvent`).
@@ -395,7 +470,9 @@ export function createAgentEventStream(
           pendingToolUpdates.clear();
         }
         toolOutputs?.settle(clientEvent);
-        encode(clientEvent, { droppable: isDroppableEvent(clientEvent), seq });
+        const delta = asDeltaEvent(clientEvent);
+        if (delta) sendDelta(delta, seq);
+        else encode(clientEvent, { droppable: isDroppableEvent(clientEvent), seq });
       };
       const forwardEvent = (event: ServerAgentEvent, snapshot: unknown, seq?: number) => {
         if (isEventIncludedInSnapshot(event, snapshot)) return;
@@ -512,7 +589,7 @@ export function createAgentEventStream(
             )),
           });
           info.connectedAt = Date.now();
-          for (const event of session.extensionFrameEvents?.() ?? []) forwardEvent(event, snapshot);
+          for (const event of session.extensionDisplayEvents?.() ?? []) forwardEvent(event, snapshot);
           // [Root-cause fix for duplicated first characters] Events in the buffer (arriving between
           // listener installation and snapshot publication) are already fully reflected in the snapshot
           // (a clone of the live partialMessage): pi applies deltas to partialMessage before emitting

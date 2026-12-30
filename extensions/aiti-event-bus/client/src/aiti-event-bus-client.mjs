@@ -289,7 +289,14 @@ function ensureBroker(ctx) {
     // 新连接：白名单由 hello 流程重发，旧的重试作废（防与新连接的 pushSubscription 竞态）
     if (b.subRetryTimer) { clearTimeout(b.subRetryTimer); b.subRetryTimer = null; }
     try { b.es?.close(); } catch { /* noop */ }
-    const es = new EventSource(b.url);
+    // Unified host transport (scheme A): when the host exposes openEventStream, the
+    // bus SSE rides the page's shared /api/streams SharedWorker hub with the agent
+    // streams; an older host without the method keeps the direct EventSource.
+    let es = null;
+    try {
+      if (typeof b.hostCtx?.openEventStream === "function") es = b.hostCtx.openEventStream(b.url);
+    } catch { /* fall through to direct EventSource */ }
+    if (!es) es = new EventSource(b.url);
     b.es = es;
     b.setConn(null); // 新连接对象：等 hello
     startHeartbeat(b);

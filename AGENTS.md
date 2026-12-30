@@ -63,6 +63,18 @@ Avoid unnecessary secondary labels and descriptions. Let the layout do the expla
 
 Fix a bug at its cause, reasoning from first principles and established best practice. Do not patch over the symptom.
 
+## Performance
+
+Cost follows what changed, not how much there is. Sessions reach thousands of steps, with dozens of projects and runs at once. Before adding work to an event, a poll or a render, ask:
+
+- Does one more message or row recompute or re-render the old ones?
+- Does one change send the whole list or text again?
+- Does it run while the page is hidden, the panel is closed or nobody listens, without needing to?
+- Is the same file or response read twice?
+- What stops it at 100 times the size: a cap, a page, an expiry?
+
+Measure before and after, on a production build with long sessions. Where data is small or the action rare, just recompute: a cache or a delta can disagree with its source.
+
 ---
 
 ## API Routes
@@ -161,6 +173,8 @@ app/api/
   push/subscribe/route.ts          POST register a push subscription
   app-update/route.ts              GET current vs latest published pi-web version
   web-plugins/route.ts             GET ?session=&cwd= the session's web card tools | &tool= one card's module | ?session=&request= an open command card's module (ADR 0008)
+  web-plugins/channel/route.ts     GET binary channel between a command's card and its extension (ADR 0008)
+  streams/route.ts                 GET one shared worker stream connection (lib/stream-hub.ts)
   extensions/[...path]/route.ts    GET/POST/PUT/DELETE/PATCH extension api dispatch + assets (behind the security gates)
   extensions/manifest/route.ts     GET client manifest (UI metadata + clientUrl + i18n)
   extensions/client-bundle/route.ts GET ?rev= eager extension client bundle (one request, many extensions)
@@ -180,7 +194,7 @@ app/api/
 
 ## Topic Notes
 
-Design decisions and traps live in `docs/agents/`, one note per area. Read every note whose files a change touches before making it. Add new notes to the area's file, not here.
+Design decisions and traps live in `docs/agents/`, one note per area; the reasons behind the larger ones in `docs/adr/`. Before changing a file, search the notes for its name without folder or extension (for a route, its area, such as `api/files`) and read the sections that name it:
 
 - [sessions.md](docs/agents/sessions.md): AgentSession lifecycle, `!` commands, fork and branching, session file reads and rewrites, SSE reconnect and running state, history caches, queue persistence and recovery, the Debug panel. Files: `lib/rpc-manager.ts`, `lib/queue-store.ts`, `lib/agent-session-wrapper.ts`, `lib/extension-ui-host.ts`, `lib/extension-frame.ts`, `lib/rpc-session-lifecycle.ts`, `lib/startup-issues.ts`, `lib/session-reader.ts`, `lib/session-fork*.ts`, `lib/session-file-write.ts`, `lib/session-delete.ts`, `lib/normalize.ts`, `lib/types.ts`, `lib/image-content.ts`, `lib/history-image-response.ts`, `lib/idle-message-read.ts`, `lib/session-view-cache.ts`, `lib/session-view-prefetch.ts`, `lib/highlight-queue.ts`, `hooks/useAgentSession.ts`, `hooks/useExtensionUi.ts`, `lib/custom-ui-input.ts`, `hooks/useSessionEventStream.ts`, `lib/agent-event-connection.ts`, `app/api/agent/**`, `app/api/sessions/**`, `components/BranchNavigator.tsx`, `lib/entry-labels.ts`, `components/EntryLabel.tsx`, `lib/debug-*.ts`, `lib/chat-toolbar-feed.ts`, `lib/agent-events.ts`, `app/debug-panel.css`, `app/session-info.css`, `lib/stream-client.ts`, `lib/page-stream-registry.ts`, `lib/page-debug.ts`, `lib/file-watch-registry.ts`, `components/DebugPanel.tsx`, `components/debug-panel-state.ts`.
 - [chat-transcript.md](docs/agents/chat-transcript.md): the chat transcript's rendering (messages, tool cards and their SSE events, Markdown, code, math, diagrams, notices, streaming, turn grouping, row performance) and the composer's focus and auto-grow. Files: `components/MessageView.tsx`, `lib/message-display.ts`, `lib/message-keys.ts`, `lib/patch.ts`, `components/FileViewer.tsx` (diffs), `lib/file-viewer-source.ts`, `components/MarkdownBody.tsx`, `lib/markdown.ts`, `lib/markdown-blocks.ts`, `lib/streaming-message.ts`, `hooks/useStreamingSelector.ts`, `hooks/useSkipOffscreenRows.ts`, `hooks/useFoldInPlace.ts`, `lib/scroll-parent.ts`, `lib/turn-duration.ts`, `lib/tool-clock.ts`, `lib/step-start.ts`, `lib/tool-fields.ts`, `lib/tool-result-display.ts`, `components/MermaidBlock.tsx`, `components/HighlightedText.tsx`, `components/SvgBlock.tsx`, `lib/prism-languages.ts`, `lib/prism-language-table.ts`, `hooks/usePrismLanguages.ts`, `components/CodemodeToolView.tsx`, `components/ExpandableBlock.tsx`, `components/ExtensionStatusBar.tsx`, `components/ExtensionWidgets.tsx`, `components/CustomUiKeyInput.tsx`, `hooks/useTerminalColumns.ts`, `lib/extension-ui-theme.ts`, `components/AnsiText.tsx`, `lib/transcript-notices*.ts`, `lib/notice-queue.ts`, `hooks/useNoticeQueue.ts`, `components/TranscriptNotices.tsx`, `app/api/notices/**`, `lib/draft-store.ts`, `components/ChatWindow.tsx`, `lib/chat-lazy-load.ts`, `lib/chat-drop.ts`, `hooks/useTranscriptScroll.ts`, `components/ChatInput.tsx`, `lib/composer-*.ts`, `hooks/useTokenMenu.ts`, `lib/file-fuzzy.ts`, `lib/at-path.ts`, `hooks/useDebouncedQuery.ts`.
@@ -255,7 +269,7 @@ Location: `~/.pi/agent/sessions/<encoded-cwd>/<timestamp>_<uuid>.jsonl`
 
 Status text, icon strokes and borders use `--danger` / `--warning` / `--success` (Tailwind: `text-danger`, …), never a literal red, amber or green: each theme's value is readable on its background, and on a diff line's tint over it. A background under white text keeps its own color, since a light token there would not read. `app/status-color-contrast.test.mjs` checks both: the contrast per theme, and that no component sets a status color literally.
 
-<!-- BEGIN:nextjs-agent-rules -->
+No section does not mean no rule. When only a note's `Files:` line names the file, read that note's headings; with no hit at all (some lists use globs, and some files are in none), pick the note by topic below and read its headings. Read a whole note when you rework its area. Add new notes to the area's file, not here.
 
 ## This is NOT the Next.js you know
 

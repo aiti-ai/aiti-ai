@@ -1,9 +1,10 @@
 # Service-manager selection (aiti-updater register flow)
 
+Files: `extensions/aiti-updater/index.ts`, `extensions/service-tunnels/client/src/tabs/SvcManagerCard.tsx`, `extensions/service-tunnels/server/i18n.ts`; the executing runtime (`service-tunnels/lib/plugins/win-service.js`, `service-tunnels/lib/svc-host.js`, `service-tunnels/lib/plugins/index.js`) ships inside that npm package.
+
+
 Design decision record for how the aiti-updater register flow picks and keeps
 the Windows service manager. The decisions and traps below are the record.
-
-Files: `extensions/aiti-updater/index.ts`, `extensions/service-tunnels/client/src/tabs/SvcManagerCard.tsx`, `extensions/service-tunnels/server/i18n.ts`; the executing runtime (`service-tunnels/lib/plugins/win-service.js`, `service-tunnels/lib/svc-host.js`, `service-tunnels/lib/plugins/index.js`) ships inside that npm package.
 
 ## Decisions
 

@@ -42,7 +42,6 @@ import { listProviders, type SessionProvider } from "./session/providers.ts";
 import {
   buildTitleTranscript,
   generateSessionTitleFromTranscript,
-  TITLE_MAX_TOKENS,
   type GeneratedSessionTitle,
   type TitleInvocator,
 } from "./session-title.ts";
@@ -173,7 +172,6 @@ async function invokeTitleModel(
   const base = {
     system,
     messages: [{ role: "user" as const, content: userText }],
-    maxTokens: TITLE_MAX_TOKENS,
     reasoning: "off",
     sessionId,
     caller: "core-auto-name",

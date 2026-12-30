@@ -31,7 +31,8 @@ async function candidates(): Promise<string[]> {
 async function loadCore(): Promise<CoreLike> {
   if (corePromise) return corePromise;
   corePromise = (async () => {
-    try { return (await import("@aiti-ai/secret-vault-core")) as CoreLike; } catch { /* source checkout */ }
+    const optionalCore = "@aiti-ai/secret-vault-core";
+    try { return (await import(optionalCore)) as CoreLike; } catch { /* source checkout */ }
     for (const file of await candidates()) {
       if (!existsSync(file)) continue;
       return (await import(pathToFileURL(file).href)) as CoreLike;

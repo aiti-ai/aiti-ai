@@ -41,8 +41,8 @@ test("adds collapse without replacing cancel", () => {
 test("renders extension confirmation and options as markdown", () => {
   assert.match(source, /import \{ MarkdownBody \} from "\.\/MarkdownBody(?:\.tsx?)?"/);
     // 合并适配：合并后的消息先 stripAnsi
-  assert.match(dialogSource, /<MarkdownBody>\{stripAnsi\(request\.message\)\}<\/MarkdownBody>/);
-  assert.match(dialogSource, /role="button"[\s\S]*?data-extension-option[\s\S]*?<div inert>[\s\S]*?<MarkdownBody>\{stripAnsi\(option\)\}<\/MarkdownBody>/);
+  assert.match(dialogSource, /<MarkdownBody(?: sessionId=\{sessionId\})?>\{stripAnsi\(request\.message\)\}<\/MarkdownBody>/);
+  assert.match(dialogSource, /role="button"[\s\S]*?data-extension-option[\s\S]*?<div inert>[\s\S]*?<MarkdownBody(?: sessionId=\{sessionId\})?>\{stripAnsi\(option\)\}<\/MarkdownBody>/);
   assert.match(dialogSource, /ref=\{index === 0 \? focusFirstOption : undefined\}/);
 });
 
@@ -50,7 +50,7 @@ test("preserves title newlines like pi's TUI and keeps long titles from hiding t
   const header = dialogSource.slice(dialogSource.indexOf('role="dialog"'), dialogSource.indexOf("{request.method === \"confirm\""));
   // Merge adaptation: the title is MarkdownBody now (keepTextLayout keeps pi's line
   // breaks and indents; .extension-dialog-title in globals.css restores pre-wrap).
-  assert.match(header, /<MarkdownBody className="extension-dialog-title" keepTextLayout>\{stripAnsi\(request\.title\)\}<\/MarkdownBody>/);
+  assert.match(header, /<MarkdownBody className="extension-dialog-title" keepTextLayout(?: sessionId=\{sessionId\})?>\{stripAnsi\(request\.title\)\}<\/MarkdownBody>/);
   // cap on the header never resolves and a non-shrinkable header grows to its full text
   // height, pushing the option list and the footer past the dialog's overflow edge (#890).
   // The cap has to be viewport-based and the header has to be allowed to shrink and scroll.
@@ -111,7 +111,7 @@ test("fits dialogs to their code blocks and lets the user maximize them (#947)",
 test("shows a custom panel's lines whole instead of scrolling when they are wider than 920px (#947)", () => {
   // The extension wraps its lines to the width it asked for, so the panel only has to be
   // as wide as the widest of them, capped to the content region.
-  assert.match(customSource, /width: card \? "min\(920px, 100%\)" : "max-content",\s+minWidth: "min\(920px, 100%\)"/);
+  assert.match(customSource, /width: (?:fullscreen \? "100%" : )?card \? "min\(920px, 100%\)" : "max-content",\s+minWidth: (?:fullscreen \? 0 : )?"min\(920px, 100%\)"/);
   assert.doesNotMatch(customSource.slice(0, customSource.indexOf("\n}\n")), /toggleFull|extensionMaximize/);
 });
 

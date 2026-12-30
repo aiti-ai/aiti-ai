@@ -349,6 +349,19 @@ test("opens markdown images in the shared image preview", () => {
   assert.match(remoteHtml, /<img[^>]+src="https:\/\/example\.com\/logo\.png"/);
 });
 
+test("local media carries the session id so files outside the allowed roots authorize (fork ticket channel)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("./MarkdownBody.tsx", import.meta.url), "utf8");
+  // The path never enters a URL: LocalImage / LocalMedia exchange a ticket whose GET carries sessionId.
+  assert.match(source, /buildTicketUrl\(filePath, "read", sessionId \? \{ sessionId \} : \{\}\)/);
+  assert.match(source, /<LocalImage\s+filePath=\{filePath\}[\s\S]*?sessionId=\{sessionId\}/);
+  assert.match(source, /<LocalMedia filePath=\{mediaFilePath\}[\s\S]*?sessionId=\{sessionId\}/);
+  const sessionId = "01a2c0cd-bc59-7230-88b7-dd75a3f59e93";
+  const html = renderMarkdown("![ide](/tmp/abm-78022-76006-ide/ide-01.png)\n\n![clip](/tmp/abm-78022-76006-ide/clip.mp4)", { sessionId });
+  assert.doesNotMatch(html, /src="\/api\/files\//);
+  assert.match(html, /<video (?=[^>]*controls="")(?=[^>]*preload="metadata")[^>]*>/);
+});
+
 test("shows an image at a Windows drive path through the file API (#2159)", () => {
   for (const withHandler of [true, false]) {
     const props = withHandler ? { cwd: "D:/repro" } : { cwd: "D:/repro", onOpenFile: undefined };
@@ -485,9 +498,8 @@ test("keeps a custom message's text layout as pi's TUI does", () => {
 
   // Markdown still renders, and each paragraph counts its own lines.
   assert.match(layout("# Title\n\ntext\n\n\n  more\n    lines"), /<h1>Title<\/h1>\n<p>text<\/p>\n<p> {2}more<br\/> {4}lines<\/p>/);
-  // Merge note: the fork's CodeBlock renders the block as one text node (not
-  // upstream's per-line spans), so the preserved indent follows a newline.
-  assert.match(layout("    code\n      block"), /markdown-code-block[\s\S]*code\n {2}block</);
+  // The block's lines are rendered through the row renderer: strip tags to read the preserved indent.
+  assert.match(layout("    code\n      block").replace(/<[^>]+>/g, ""), /code\n {2}block/);
   assert.match(layout("<b>hi</b>\nnext"), /&lt;b&gt;hi&lt;\/b&gt;<br\/>next/);
   // A list's or a quote's own prefix is not an indent.
   assert.match(layout("- a\n  b\n- c"), /<li>a<br\/>b<\/li>/);
@@ -563,7 +575,7 @@ test("shows a user message's HTML as the text typed, like pi's TUI", () => {
   // Markdown around it still renders; code keeps its own text; assistant text keeps rendering HTML.
   const mixed = renderMarkdown("**bold** <u>x</u> [link](https://example.com) `<b>`\n\n```html\n<p>code</p>\n```", { keepLineBreaks: true });
   assert.match(mixed, /<strong>bold<\/strong> &lt;u&gt;x&lt;\/u&gt; <a href="https:\/\/example\.com"[^>]*>link<\/a> <code[^>]*>&lt;b&gt;<\/code>/);
-  assert.match(mixed, /&lt;p&gt;code&lt;\/p&gt;/);
+  assert.match(mixed.replace(/<[^>]+>/g, ""), /&lt;p&gt;code&lt;\/p&gt;/);
   assert.match(renderMarkdown("normal <kbd>Ctrl</kbd>"), /<kbd>Ctrl<\/kbd>/);
 });
 
@@ -679,7 +691,7 @@ test("closed diagram fences preview while a reply streams, without turning Prism
     // plain fallback, so what is pinned here is the streaming chunk path being gone, not token classes.
     const finished = renderMarkdown(streamingReply.replace('<svg xmlns="http://www.w3.org/2000/svg"><rect', '<svg xmlns="http://www.w3.org/2000/svg"/>\n```'), { isStreaming: false });
     assert.doesNotMatch(finished, /markdown-code-stream-chunk/);
-    assert.match(finished, /const finishedCode = 1;/);
+    assert.match(finished.replace(/<[^>]+>/g, ""), /const finishedCode = 1;/);
     assert.match(finished, /data-diagram="mermaid"/);
     assert.doesNotMatch(finished, /mermaid-block-loading/);
   } finally {

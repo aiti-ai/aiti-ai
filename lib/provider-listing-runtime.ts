@@ -1,7 +1,7 @@
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ProviderCredentialType, ProviderListingInput } from "@/lib/provider-listing";
-import { isRecord } from "./is-record";
-import { readModelsConfig } from "./models-config-store";
+import { isRecord } from "./is-record.ts";
+import { readModelsConfig } from "./models-config-store.ts";
 
 /** The providers whose models.json entry sets an `apiKey`: a literal, a `!command` or a variable. */
 function providersWithModelsJsonKey(): Set<string> {

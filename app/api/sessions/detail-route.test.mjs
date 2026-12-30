@@ -27,8 +27,8 @@ test("detail route parses ?tail: default 50, NaN-safe, capped at 1000", () => {
   assert.match(routeSrc, /Number\.isFinite\(rawTail\) && rawTail > 0 \? Math\.min\(rawTail, 1000\) : 50/);
   assert.match(routeSrc, /buildSessionContext\(entries(?: as never)?, leafId, \{[^}]*tail,[^}]*sessionId: id[^}]*\}\)/);
   // Merge note (#1469): stats aggregate the side chat's own entries, not the inherited history.
-  assert.match(routeSrc, /const ownEntries = sideOwnEntries\(entries\) as typeof entries/);
-  assert.match(routeSrc, /computeSessionStats\(ownEntries(?: as unknown as SessionEntry\[\])?\)/);
+  assert.match(routeSrc, /const ownEntries = sideOwnEntries\(entries\);/);
+  assert.match(routeSrc, /compute(?:Live)?SessionStats\((?:sm|ownEntries)(?: as unknown as SessionEntry\[\])?\)/);
   assert.match(routeSrc, /messageCount: stats\.totalMessages/);
   assert.match(routeSrc, /stats,/);
 });
@@ -116,6 +116,10 @@ test("detail route ?fresh=1 returns disk content when an idle wrapper holds stal
     inner: {
       sessionManager: {
         getEntries: () => [memoryEntry],
+        getEntry: (entryId) => entryId === memoryEntry.id ? memoryEntry : undefined,
+        getLabel: () => undefined,
+        getEntryCount: () => 1,
+        getLeafEntry: () => memoryEntry,
         getLeafId: () => memoryEntry.id,
         getTree: () => [],
         getSessionName: () => undefined,

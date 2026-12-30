@@ -14,7 +14,17 @@ import type { ExtensionUiContextLike, ToolInfo } from "./pi-types.ts";
 import type { BlockingExtensionUiRequest, ExtensionUiRequest, ExtensionUiResponse, ExtensionWidgetItem, NestedToolCall, WebCardOnRequest } from "./types.ts";
 import { extensionUiTheme } from "./extension-ui-theme.ts";
 import { createGitBranchSource, ExtensionFrameSlot, gitBranchSourceReady, prepareGitBranchSource, type ExtensionFrameFactory, type GitBranchSource } from "./extension-frame.ts";
-import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, MAX_CUSTOM_UI_COLUMNS, MIN_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal.ts";
+import {
+  createHeadlessCustomUiTui,
+  DEFAULT_CUSTOM_UI_COLUMNS,
+  DEFAULT_CUSTOM_UI_ROWS,
+  MAX_CUSTOM_UI_COLUMNS,
+  MAX_FULLSCREEN_CUSTOM_UI_COLUMNS,
+  MAX_FULLSCREEN_CUSTOM_UI_ROWS,
+  MIN_CUSTOM_UI_COLUMNS,
+  MIN_FULLSCREEN_CUSTOM_UI_ROWS,
+  type HeadlessCustomUiTui,
+} from "./custom-ui-terminal.ts";
 import {
   rememberWebCards,
   resolveWebCardModule,
@@ -25,6 +35,7 @@ import {
   type WebCardModuleRef,
   type WebCardPlacement,
 } from "./web-plugins.ts";
+import { WebCardChannels, type WebCardConnect } from "./web-card-channel.ts";
 import { WEB_CARD_MAX_MESSAGE_CHARS } from "./web-card-shell.ts";
 import { type McpCommandCandidate } from "./mcp-command.ts";
 
@@ -62,6 +73,10 @@ type ActiveCustomUi = {
   width: number;
   /** The columns the page's panel holds, once it said: the component renders to the narrower. */
   pageColumns?: number;
+  /** The rows the page's panel holds, once it said. Only a fullscreen custom UI is told them. */
+  pageRows?: number;
+  /** It asked for the whole terminal (`isFullscreenOverlay()`): the page gives it the whole chat area. */
+  fullscreen: boolean;
   resolve: (value: unknown) => void;
   settled: boolean;
   /** Its card stays in a right-panel tab: the session is idle beside it, and Stop leaves it. */
@@ -96,6 +111,7 @@ type CustomUiClaim =
     placement: WebCardPlacement;
     props?: () => unknown;
     onMessage?: (message: unknown) => void;
+    onConnect?: WebCardConnect;
     /** The last props sent, as JSON: a render whose props failed keeps showing these. */
     propsJson?: string;
   };
@@ -115,10 +131,23 @@ function firstLine(text: string): string {
 }
 
 /** The `overlayOptions` of pi's `custom()`: an object, or a function that returns one. */
-function overlayOptionsOf(options: unknown): { width?: unknown; nonCapturing?: unknown } {
+function overlayOptionsOf(options: unknown): { width?: unknown; maxHeight?: unknown; nonCapturing?: unknown } {
   const given = (options as { overlayOptions?: unknown } | null | undefined)?.overlayOptions;
   const resolved: unknown = typeof given === "function" ? given() : given;
   return resolved && typeof resolved === "object" ? resolved : {};
+}
+
+/**
+ * Whether a `custom()` asks for the whole terminal: an overlay that takes the keys, `"100%"` wide and
+ * `"100%"` tall at most. pi's TUI gives it the screen; the page gives it the whole chat area, where
+ * the panel's "terminal" is that area: its columns and rows are what the area holds. Any other size
+ * (a number, a smaller percentage) stays the usual panel, as before.
+ */
+function isFullscreenOverlay(options: unknown, overlay: { width?: unknown; maxHeight?: unknown; nonCapturing?: unknown }): boolean {
+  return Boolean((options as { overlay?: unknown } | null | undefined)?.overlay)
+    && overlay.nonCapturing !== true
+    && overlay.width === "100%"
+    && overlay.maxHeight === "100%";
 }
 
 /** An extension's dialog on a wrapper already disposed, which no page can answer. */
@@ -132,9 +161,13 @@ export interface ExtensionUiHostOptions {
   cwd(): string;
   /** Sends an event to the session's streams. */
   emit(event: PiWebAgentEvent): void;
+  /** Whether any stream listens: a footer or header nobody sees is drawn only when read. */
+  isWatched?(): boolean;
   /** False once the session is closed: a request then fails at once. */
   isAlive(): boolean;
   getAllTools(): ToolInfo[];
+  /** The extensions the session loaded. */
+  extensionPaths?(): string[];
   /** The tool a running call belongs to, for a tool card's claim. */
   toolNameOfCall(toolCallId: string): string | undefined;
   /** The running call another tool made under this id, for the same claim. */
@@ -159,6 +192,21 @@ export interface ExtensionUiHostOptions {
 /** A footer or header is drawn again this long after the session last moved, at most once. */
 const EXTENSION_FRAME_RENDER_DELAY_MS = 100;
 
+/** A session's last status items, with the extensions loaded when they were set. */
+type RememberedStatuses = { extensionPaths: string[]; statuses: Map<string, string>; tracksExtensions: boolean };
+
+const MAX_REMEMBERED_STATUS_SESSIONS = 500;
+
+declare global {
+  var __piWebExtensionStatusesBySession: Map<string, RememberedStatuses> | undefined;
+}
+
+/** Status items by session id, kept in this process for the session's next runtime (#2423). */
+function rememberedStatuses(): Map<string, RememberedStatuses> {
+  globalThis.__piWebExtensionStatusesBySession ??= new Map();
+  return globalThis.__piWebExtensionStatusesBySession;
+}
+
 export class ExtensionUiHost {
   readonly pendingUiResponses = new Map<string, PendingUiResponse>();
   readonly pendingUiRequests = new Map<string, ExtensionUiRequest>();
@@ -167,6 +215,13 @@ export class ExtensionUiHost {
   private claimingCustomUiId: string | null = null;
   /** Custom requests a web card answers (ADR 0008), by request id. */
   private claimedCustomUis = new Map<string, CustomUiClaim>();
+  /** The binary channels the pages' cards have open to their extensions. */
+  private readonly cardChannels = new WebCardChannels((id, error) => this.options.emit({
+    type: "extension_error",
+    extensionPath: `custom-ui:${id}`,
+    event: "web_card_channel",
+    error: error instanceof Error ? error.message : String(error),
+  }));
   private extensionUiAbortController = new AbortController();
   /** Requests whose countdown waits for a page to receive them, by request id. */
   private readonly pendingDeadlines = new Map<string, () => void>();
@@ -178,6 +233,8 @@ export class ExtensionUiHost {
   private readonly footerSlot = this.createFrameSlot("footer");
   private readonly headerSlot = this.createFrameSlot("header");
   private frameRenderTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The session moved while no stream listened: the footer and header are drawn when next read. */
+  private framesStale = false;
   /** The branch a footer reads; started with the first footer, gone with the session. */
   private gitBranchSource: GitBranchSource | null = null;
   private gitBranchSourceStarted = false;
@@ -187,6 +244,41 @@ export class ExtensionUiHost {
 
   constructor(private readonly options: ExtensionUiHostOptions) {
     options.webPlugins?.onClaim((claim) => this.claimCustomUiForWebCard(claim));
+    this.restoreExtensionStatuses();
+  }
+
+  /**
+   * An item does not say whose it is, and only its extension clears it. So items come back only
+   * while every extension loaded then still is: not after one was removed, nor in Chat only.
+   */
+  private restoreExtensionStatuses(): void {
+    const remembered = rememberedStatuses().get(this.options.sessionId());
+    if (!remembered) return;
+    if (remembered.tracksExtensions && remembered.extensionPaths.length === 0) return;
+    const loaded = new Set(this.options.extensionPaths?.());
+    if (!remembered.extensionPaths.every((path) => loaded.has(path))) return;
+    for (const [key, text] of remembered.statuses) this.extensionStatuses.set(key, text);
+  }
+
+  private rememberExtensionStatuses(): void {
+    // A timer of a closed runtime must not overwrite what the next one shows.
+    if (!this.options.isAlive()) return;
+    const remembered = rememberedStatuses();
+    const sessionId = this.options.sessionId();
+    remembered.delete(sessionId);
+    if (this.extensionStatuses.size === 0) return;
+    remembered.set(sessionId, {
+      extensionPaths: this.options.extensionPaths?.() ?? [],
+      statuses: new Map(this.extensionStatuses),
+      tracksExtensions: typeof this.options.extensionPaths === "function",
+    });
+    if (remembered.size > MAX_REMEMBERED_STATUS_SESSIONS) remembered.delete(remembered.keys().next().value as string);
+  }
+
+  /** A reload starts without items: each extension sets its own again. */
+  resetExtensionStatusesForReload(): void {
+    this.extensionStatuses.clear();
+    this.rememberExtensionStatuses();
   }
 
   /** Every open extension dialog and custom overlay gets the answer a closed one gets. */
@@ -222,10 +314,12 @@ export class ExtensionUiHost {
   }
 
   getExtensionFooter(): string[] | null {
+    this.renderStaleExtensionFrames();
     return this.footerSlot.getLines();
   }
 
   getExtensionHeader(): string[] | null {
+    this.renderStaleExtensionFrames();
     return this.headerSlot.getLines();
   }
 
@@ -300,18 +394,35 @@ export class ExtensionUiHost {
   }
 
   /**
-   * The footer and header as a page that just opened its stream must show them. Both, always,
-   * `null` for none: the page may hold one this wrapper never had, from the wrapper this one
-   * replaced (another page switched the session to Chat only), or one removed while it was away.
+   * The footer, header, status items and widgets as a page that just opened its stream must show
+   * them. All, always, `null` or empty for none: the page may hold one this wrapper never had,
+   * from the wrapper this one replaced (another page switched the session to Chat only), or one
+   * removed while it was away. And opening the stream is what starts a closed session's runtime,
+   * so the state the page read first knew of none.
    */
-  extensionFrameEvents(): [
+  extensionDisplayEvents(): [
     Extract<PiWebAgentEvent, { type: "extension_footer" }>,
     Extract<PiWebAgentEvent, { type: "extension_header" }>,
+    Extract<PiWebAgentEvent, { type: "extension_displays" }>,
   ] {
+    this.renderStaleExtensionFrames();
     return [
       { type: "extension_footer", lines: this.footerSlot.getLines() },
       { type: "extension_header", lines: this.headerSlot.getLines() },
+      { type: "extension_displays", extensionStatuses: this.getExtensionStatuses(), extensionWidgets: this.getExtensionWidgets() },
     ];
+  }
+
+  /**
+   * Draws now what a session nobody watched skipped. Called before a stream subscribes, so the
+   * lines it reports reach no one twice, and before any read of them.
+   */
+  renderStaleExtensionFrames(): void {
+    if (!this.framesStale) return;
+    this.framesStale = false;
+    if (!this.options.isAlive() || this.framesDisposed) return;
+    this.footerSlot.render();
+    this.headerSlot.render();
   }
 
   /**
@@ -322,9 +433,20 @@ export class ExtensionUiHost {
   scheduleExtensionFrameRender(): void {
     if (this.frameRenderTimer || this.framesDisposed) return;
     if (!this.footerSlot.active && !this.headerSlot.active) return;
+    // A footer may walk the whole branch as it draws (pi's custom-footer example sums its usage),
+    // ten times a second in a run: a background run or subagent nobody watches skips it.
+    if (this.options.isWatched?.() === false) {
+      this.framesStale = true;
+      return;
+    }
     this.frameRenderTimer = setTimeout(() => {
       this.frameRenderTimer = null;
       if (!this.options.isAlive() || this.framesDisposed) return;
+      if (this.options.isWatched?.() === false) {
+        this.framesStale = true;
+        return;
+      }
+      this.framesStale = false;
       this.footerSlot.render();
       this.headerSlot.render();
     }, EXTENSION_FRAME_RENDER_DELAY_MS);
@@ -581,24 +703,41 @@ export class ExtensionUiHost {
       : DEFAULT_CUSTOM_UI_COLUMNS;
   }
 
-  /** As pi's TUI clamps an overlay to its terminal: the asked width, at most what the page holds. */
+  /**
+   * As pi's TUI clamps an overlay to its terminal: the asked width, at most what the page holds. A
+   * fullscreen one asked for all of it.
+   */
   private customUiRenderWidth(custom: ActiveCustomUi): number {
+    if (custom.fullscreen) return custom.pageColumns ?? custom.width;
     return custom.pageColumns === undefined ? custom.width : Math.min(custom.width, custom.pageColumns);
   }
 
+  /** The rows the component is told it has: the page's panel holds them for a fullscreen one, else the default. */
+  private customUiRows(custom: ActiveCustomUi): number {
+    return custom.fullscreen ? custom.pageRows ?? DEFAULT_CUSTOM_UI_ROWS : DEFAULT_CUSTOM_UI_ROWS;
+  }
+
   /**
-   * The page's panel holds `columns` terminal cells: an open custom UI renders again to fit, as
-   * pi's TUI renders again when its terminal is resized.
+   * The page's panel holds `columns` terminal cells, and `rows` of them when it is a fullscreen one
+   * (the rows of a panel that grows with its lines are no size): an open custom UI renders again to
+   * fit, as pi's TUI renders again when its terminal is resized.
    */
-  resizeCustomUi(id: unknown, columns: unknown): void {
+  resizeCustomUi(id: unknown, columns: unknown, rows?: unknown): void {
     if (typeof id !== "string" || typeof columns !== "number" || !Number.isFinite(columns)) return;
     const custom = this.activeCustomUis.get(id);
     if (!custom || custom.settled) return;
-    const pageColumns = Math.max(MIN_CUSTOM_UI_COLUMNS, Math.min(MAX_CUSTOM_UI_COLUMNS, Math.floor(columns)));
-    if (custom.pageColumns === pageColumns) return;
-    const before = this.customUiRenderWidth(custom);
+    const maxColumns = custom.fullscreen ? MAX_FULLSCREEN_CUSTOM_UI_COLUMNS : MAX_CUSTOM_UI_COLUMNS;
+    const pageColumns = Math.max(MIN_CUSTOM_UI_COLUMNS, Math.min(maxColumns, Math.floor(columns)));
+    const pageRows = custom.fullscreen && typeof rows === "number" && Number.isFinite(rows)
+      ? Math.max(MIN_FULLSCREEN_CUSTOM_UI_ROWS, Math.min(MAX_FULLSCREEN_CUSTOM_UI_ROWS, Math.floor(rows)))
+      : custom.pageRows;
+    if (custom.pageColumns === pageColumns && custom.pageRows === pageRows) return;
+    const before = [this.customUiRenderWidth(custom), this.customUiRows(custom)];
     custom.pageColumns = pageColumns;
-    if (this.customUiRenderWidth(custom) !== before) this.emitCustomUiRender(id, custom);
+    custom.pageRows = pageRows;
+    if (this.customUiRenderWidth(custom) !== before[0] || this.customUiRows(custom) !== before[1]) {
+      this.emitCustomUiRender(id, custom);
+    }
   }
 
   private emitCustomUiRender(id: string, custom: ActiveCustomUi): void {
@@ -616,6 +755,7 @@ export class ExtensionUiHost {
       method: "custom",
       lines,
       ...(custom.besideRun ? { besideRun: true } : {}),
+      ...(custom.fullscreen ? { fullscreen: true } : {}),
       ...(claim ? { webCard: this.webCardForRequest(id, claim) } : {}),
     };
     this.pendingUiRequests.set(id, event);
@@ -692,6 +832,7 @@ export class ExtensionUiHost {
       placement: claim.placement,
       ...(claim.props ? { props: claim.props } : {}),
       ...(claim.onMessage ? { onMessage: claim.onMessage } : {}),
+      ...(claim.onConnect ? { onConnect: claim.onConnect } : {}),
     });
   }
 
@@ -699,6 +840,21 @@ export class ExtensionUiHost {
   getCustomUiCardModule(id: string): WebCardModuleRef | null {
     const claim = this.claimedCustomUis.get(id);
     return claim && "card" in claim && this.activeCustomUis.has(id) ? claim.card : null;
+  }
+
+  /**
+   * Opens a page's binary channel to the extension whose card asks for one: the bytes that go
+   * down, or null when the request is over or its extension takes none.
+   */
+  connectCardChannel(id: string, channelId: string, signal: AbortSignal): ReadableStream<Uint8Array> | null {
+    const claim = this.claimedCustomUis.get(id);
+    if (!claim || !("card" in claim) || !claim.onConnect || !this.activeCustomUis.has(id)) return null;
+    return this.cardChannels.connect(id, channelId, claim.onConnect, signal);
+  }
+
+  /** One POST of a page's channel (`WebCardChannels.receive`). */
+  takeCardChannelInput(id: string, channelId: string, seq: number, body: Uint8Array): Promise<"taken" | "lost" | "gone"> {
+    return this.cardChannels.receive(id, channelId, seq, body);
   }
 
   /** What the page hands a custom UI, one at a time and in its order (`lib/custom-ui-input.ts`). */
@@ -752,6 +908,7 @@ export class ExtensionUiHost {
     this.activeCustomUis.delete(id);
     this.pendingUiRequests.delete(id);
     this.claimedCustomUis.delete(id);
+    this.cardChannels.closeRequest(id);
     try {
       custom.component.dispose?.();
     } catch {
@@ -797,6 +954,7 @@ export class ExtensionUiHost {
     const id = randomUUID();
     const overlay = overlayOptionsOf(options);
     const width = this.getCustomUiWidth(overlay.width);
+    const fullscreen = isFullscreenOverlay(options, overlay);
     // pi's TUI leaves the keys to the editor beside a `nonCapturing` overlay.
     const besideRun = this.options.isCommandsOwnUi()
       || (Boolean((options as { overlay?: unknown } | null | undefined)?.overlay) && overlay.nonCapturing === true);
@@ -813,6 +971,10 @@ export class ExtensionUiHost {
         () => {
           const custom = this.activeCustomUis.get(id);
           return custom ? this.customUiRenderWidth(custom) : width;
+        },
+        () => {
+          const custom = this.activeCustomUis.get(id);
+          return custom ? this.customUiRows(custom) : DEFAULT_CUSTOM_UI_ROWS;
         },
       );
       const finish = (value: T) => {
@@ -869,6 +1031,7 @@ export class ExtensionUiHost {
             inPanel,
             blockedMessage: customUiBlockedMessage(options),
             besideRun,
+            fullscreen,
           };
           this.activeCustomUis.set(id, custom);
           if (inPanel) {
@@ -1028,6 +1191,7 @@ export class ExtensionUiHost {
       setStatus: (key, text) => {
         if (text === undefined) this.extensionStatuses.delete(key);
         else this.extensionStatuses.set(key, text);
+        this.rememberExtensionStatuses();
         this.options.emit({
           type: "extension_ui_request",
           id: randomUUID(),

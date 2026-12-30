@@ -23,7 +23,7 @@ interface Props {
   onRevealHistory: () => void;
   /** Turns of the branch the server has not sent yet: numbers continue from it (#791). */
   turnsBefore: number;
-  /** ChatWindow's getTurnAnchors() over `messages`: the minimap groups and reads refs as it renders. */
+  /** ChatWindow's getTurnAnchors() over `messages`: the minimap groups as it renders. */
   turnAnchors: readonly boolean[];
   /** Each message's entry labels, index for index with `messages`. */
   messageLabels?: readonly (readonly string[] | undefined)[];

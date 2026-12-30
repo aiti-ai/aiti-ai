@@ -8,7 +8,7 @@ import {
   type TerminalTheme,
   type TerminalThemePreference,
 } from "@/lib/terminal-theme";
-import { useTheme } from "./useTheme";
+import { useTheme } from "./useTheme.ts";
 
 function readStoredPreference(): TerminalThemePreference {
   try {

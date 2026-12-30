@@ -46,7 +46,8 @@ import { queryProviderQuotaSnapshot } from "./session/provider-quota.ts";
 import { cacheSessionPath, getLatestModelChange, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, openSessionManager, readLatestSessionEntryId, readSessionHeaderAsync, resolveSessionPath } from "./session-reader.ts";
 import { expandSessionReferences, resolveSessionReferenceForSend } from "./session-reference.ts";
 
-import { computeLiveSessionTotalActiveMs } from "./session-timing.ts";
+import { computeLiveSessionTotalActiveMs, computeSessionTotalActiveMs } from "./session-timing.ts";
+import { memoBySessionState } from "./session-entry-fold.ts";
 
 import { getProjectTrustStatus } from "./project-trust.ts";
 
@@ -90,7 +91,7 @@ import { mcpPromptPreparation, type McpCommandCandidate } from "./mcp-command.ts
 
 import { AGENT_EVENT_REPLAY_MAX_AGE_MS, isNestedToolExecutionEvent, liveToolExecutionEvent, parallelToolCallIds } from "./agent-event-wire.ts";
 import { collectStartupIssues, extensionErrorMessage, limitStartupNotices, type StartupIssue } from "./startup-issues.ts";
-import { collectLiveAssistantNotices, readNoticeSettings, shownNotices, withSessionPrices } from "./transcript-notices-server.ts";
+import { collectLiveSessionNotices, readNoticeSettings, shownNotices } from "./transcript-notices-server.ts";
 import { readSessionToolSelection } from "./session-tool-selection.ts";
 import { isThinkingLevel } from "./thinking-levels.ts";
 import { writeUnflushedSession } from "./session-file-write.ts";
@@ -550,6 +551,8 @@ export function registerRpcWrapper(wrapper: AgentSessionWrapper): void {
   if (!wrapper.isChatOnly()) wrapper.beginExtensionBinding();
 }
 
+const contextUsageBySession = new WeakMap<object, { key: readonly unknown[]; value: ReturnType<AgentSessionLike["getContextUsage"]> }>();
+
 export class AgentSessionWrapper {
   /** Capability declaration for the local-session state surface (§4-A4): the state
    *  route merges it so the client knows this backend answers get_usage (via the
@@ -753,10 +756,12 @@ export class AgentSessionWrapper {
         return new Set(models.map((model) => model.provider)).size;
       },
       emit: (event) => this.emit(event as AgentEvent),
+      isWatched: () => this.listeners.size > 0,
       // A timed request's countdown starts when a page receives it, not while nobody listens.
       subscriberCount: () => this.listeners.size,
       isAlive: () => this._alive,
       getAllTools: () => this.inner.getAllTools(),
+      extensionPaths: () => (this.inner.resourceLoader?.getExtensions?.()?.extensions ?? []).map(({ path }) => path),
       toolNameOfCall: (toolCallId) => {
         const start = this.activeToolEvents.get(toolCallId)?.start as { toolName?: unknown } | undefined;
         return typeof start?.toolName === "string" ? start.toolName : undefined;
@@ -1534,9 +1539,9 @@ export class AgentSessionWrapper {
       && Array.isArray(content) && content.some((block) => isRecord(block) && block.type === "image");
     if (role !== "user" && !imageResult) return;
     queueMicrotask(() => {
-      const branch = this.inner.sessionManager.getBranch() as unknown as SessionEntry[];
-      for (let i = branch.length - 1; i >= 0; i--) {
-        const entry = branch[i];
+      // From the leaf, where pi has just appended it: the whole branch is as long as the session.
+      const manager = this.inner.sessionManager;
+      for (let entry = manager.getLeafEntry(); entry; entry = entry.parentId ? manager.getEntry(entry.parentId) : undefined) {
         if (entry.type !== "message" || (entry as SessionMessageEntry).message !== message) continue;
         this.emit(imageResult
           ? { type: "tool_result_entry", entryId: entry.id, toolCallId }
@@ -1559,13 +1564,7 @@ export class AgentSessionWrapper {
       const settings = readNoticeSettings(manager.getCwd());
       // The only two kinds a reply carries.
       if (!settings.cacheMisses && !settings.reasoningDrops) return event;
-      const entries = manager.getEntries() as unknown as SessionEntry[];
-      const notices = shownNotices(collectLiveAssistantNotices(
-        entries,
-        manager.getBranch() as unknown as SessionEntry[],
-        message,
-        withSessionPrices(entries, this.inner.modelRuntime),
-      ), settings);
+      const notices = shownNotices(collectLiveSessionNotices(manager, message, this.inner.modelRuntime), settings);
       return notices.length > 0 ? { ...event, transcriptNotices: notices } : event;
     } catch (error) {
       console.warn("[pi-web] transcript notices failed:", error instanceof Error ? error.message : error);
@@ -2409,9 +2408,9 @@ export class AgentSessionWrapper {
     cacheSessionPath(this.inner.sessionId, sessionFile);
   }
 
-  /** What an opening event stream sends right after `connected`: the footer and header there are now. */
-  extensionFrameEvents(): ServerAgentEvent[] {
-    return this.ui.extensionFrameEvents();
+  /** What an opening event stream sends right after `connected`: the extensions' footer, header, status items and widgets there are now. */
+  extensionDisplayEvents(): ServerAgentEvent[] {
+    return this.ui.extensionDisplayEvents();
   }
 
   onEvent(listener: EventListener): () => void {
@@ -2419,6 +2418,8 @@ export class AgentSessionWrapper {
       listener({ type: "session_ended", sessionId: this.sessionId });
       return () => {};
     }
+    // Before the listener joins: lines a skipped draw reports now went to no one before.
+    this.ui.renderStaleExtensionFrames();
     this.listeners.add(listener);
     // Replay pending events: a single listener throwing must not break the
     // "pushed ⇒ returns an off function" pairing (the old implementation left
@@ -3023,7 +3024,19 @@ export class AgentSessionWrapper {
 
       case "get_state": {
         const model = this.inner.model;
-        const contextUsage = this.inner.getContextUsage();
+        // pi projects and estimates the whole branch for it (4 ms at 20k entries, 19 ms at 60k), and
+        // this read runs on every poll and after every model step. It reads only the entries, the leaf
+        // and the model whose limits apply (pi's `_limitsModel()`: the routed one, else `model`).
+        const limitsModel = this.inner.routedModel?.model ?? model;
+        const managerForMemo = this.inner.sessionManager as { getEntryCount?: unknown; getLeafEntry?: unknown };
+        const contextUsage = typeof managerForMemo.getEntryCount === "function" && typeof managerForMemo.getLeafEntry === "function"
+          ? memoBySessionState(
+            this.inner.sessionManager,
+            contextUsageBySession,
+            [limitsModel, limitsModel?.contextWindow],
+            () => this.inner.getContextUsage(),
+          )
+          : this.inner.getContextUsage();
         return {
           sessionId: this.inner.sessionId,
           sessionFile: this.inner.sessionFile ?? "",
@@ -3084,7 +3097,9 @@ export class AgentSessionWrapper {
           // does for a snapshot: the SDK's stats carry no active time, and a panel that
           // kept a snapshot while messages streamed in showed the pre-gap value for the
           // rest of the run, however long it lasted (#1334).
-          totalActiveMs: computeLiveSessionTotalActiveMs(this.inner.sessionManager),
+          totalActiveMs: typeof (this.inner.sessionManager as { getEntryCount?: unknown }).getEntryCount === "function"
+            ? computeLiveSessionTotalActiveMs(this.inner.sessionManager)
+            : computeSessionTotalActiveMs(this.inner.sessionManager.getEntries() as never),
           // An exact prompt is projected onto each run by the inline extension. Every other
           // session reports `agent.state.systemPrompt`, which replays the transcript: that is
           // what the model actually saw, including sections a `before_agent_start` handler
@@ -4021,7 +4036,7 @@ export class AgentSessionWrapper {
         this.renewExtensionUiStop();
         const activeToolNames = this.inner.getActiveToolNames();
         await this.waitForExtensionsBound();
-        this.ui.extensionStatuses.clear();
+        this.ui.resetExtensionStatusesForReload();
         this.ui.resetExtensionWidgetsForReload();
         this.ui.resetExtensionFrames();
         this.syncProjectTrust();
@@ -4062,7 +4077,7 @@ export class AgentSessionWrapper {
       }
 
       case "extension_ui_resize": {
-        this.ui.resizeCustomUi(command.id, command.columns);
+        this.ui.resizeCustomUi(command.id, command.columns, command.rows);
         return null;
       }
 
@@ -4477,7 +4492,7 @@ export class AgentSessionWrapper {
           } as ExtensionUiRequest as AgentEvent);
           return;
         }
-        this.ui.extensionStatuses.clear();
+        this.ui.resetExtensionStatusesForReload();
         this.ui.resetExtensionWidgetsForReload();
         this.ui.resetExtensionFrames();
         this.syncProjectTrust();
@@ -4591,4 +4606,6 @@ declare global {
   var __piStartRegisteredIds: Map<string, string> | undefined;
   var __piStartingSessionCwds: Map<string, number> | undefined;
   var __piStartingSessionIds: Set<string> | undefined;
+  /** The manager each start of a saved session builds on, until its wrapper registers. */
+  var __piStartingManagers: Map<string, SessionManager> | undefined;
 }

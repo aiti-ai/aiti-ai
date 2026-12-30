@@ -54,6 +54,8 @@ function deploymentDevOrigins(): string[] {
 }
 
 const nextConfig: NextConfig = {
+  // `next dev` would write its own blocks into AGENTS.md, which is kept by hand.
+  agentRules: false,
   // Docker image slimming switch: setting NEXT_OUTPUT_STANDALONE=1 at build time produces a .next/standalone
   // minimal dependency tree (replacing the whole node_modules; -1.4GB on the core image). Host/dev don't set
   // this env, behavior unchanged.
@@ -96,6 +98,7 @@ const nextConfig: NextConfig = {
   distDir: process.env.PI_WEB_DIST_DIR || (process.env.PI_WEB_DEV_DIST ? ".next-dev" : ".next"),
   outputFileTracingRoot: configDir,
   experimental: {
+    agentUpgrade: false,
     // proxy.ts matches /api/:path*, and Next buffers the request body whenever
     // a proxy is present, capped at 10 MB by default. The upload route accepts
     // up to 100 MB per request, so raise the buffer above that or large uploads
