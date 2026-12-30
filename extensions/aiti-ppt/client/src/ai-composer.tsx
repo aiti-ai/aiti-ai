@@ -153,11 +153,111 @@ function AcIcon({ name, size = 15 }: { name: string; size?: number }) {
     paperclip: ["M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"],
     clipboard: ["M8 2h8v4H8z", "M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"],
     send: ["M12 19V5", "m5 12 7-7 7 7"],
+    layers: ["m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z", "m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65", "m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"],
+    page: ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z", "M8 8h8", "M8 12h8", "M8 16h5"],
+    check: ["M20 6 9 17l-5-5"],
   };
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {(paths[name] || []).map((d, i) => <path key={i} d={d} />)}
     </svg>
+  );
+}
+
+/** Scope selector: desktop keeps the native select; narrow screens swap it for an icon button + popover menu. */
+export function PptScopePicker(props: {
+  scope: "deck" | "page";
+  current: number;
+  total: number;
+  onChange: (scope: "deck" | "page") => void;
+}) {
+  const { scope, current, total, onChange } = props;
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const totalSafe = Math.max(1, Number(total) || 1);
+  const curSafe = Math.max(0, Math.min(totalSafe - 1, Number(current) || 0));
+  const label = scope === "page" ? `当前页 · 第 ${curSafe + 1} 页` : "整份演示";
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (rootRef.current && target && rootRef.current.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      try { btnRef.current?.focus(); } catch { /* ignore */ }
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+
+  const pick = (next: "deck" | "page"): void => {
+    setOpen(false);
+    if (next !== scope) onChange(next);
+    requestAnimationFrame(() => { try { btnRef.current?.focus(); } catch { /* ignore */ } });
+  };
+
+  return (
+    <div className="ppt-scope-picker" ref={rootRef}>
+      <select
+        className="ppt-ai-scope"
+        aria-label="AI 修改范围"
+        title="AI 修改范围"
+        value={scope}
+        onChange={(e: any) => onChange((e.target as HTMLSelectElement).value as "deck" | "page")}
+      >
+        <option value="deck">整份演示</option>
+        <option value="page">当前页 · 第 {curSafe + 1} 页</option>
+      </select>
+      <button
+        ref={btnRef}
+        type="button"
+        className="ppt-ai-scope-icon"
+        title={`AI 修改范围：${label}`}
+        aria-label={`AI 修改范围：${label}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <AcIcon name={scope === "page" ? "page" : "layers"} size={16} />
+      </button>
+      {open ? (
+        <div className="ppt-scope-menu" role="menu" aria-label="AI 修改范围">
+          <button
+            type="button"
+            className={"ppt-scope-item" + (scope === "page" ? " on" : "")}
+            role="menuitemradio"
+            aria-checked={scope === "page"}
+            onClick={() => pick("page")}
+          >
+            <span className="ppt-scope-item-ic"><AcIcon name="page" size={15} /></span>
+            <span className="ppt-scope-item-text"><b>当前页</b><small>只改第 {curSafe + 1} 页</small></span>
+            <span className="ppt-scope-check">{scope === "page" ? <AcIcon name="check" size={14} /> : null}</span>
+          </button>
+          <button
+            type="button"
+            className={"ppt-scope-item" + (scope === "deck" ? " on" : "")}
+            role="menuitemradio"
+            aria-checked={scope === "deck"}
+            onClick={() => pick("deck")}
+          >
+            <span className="ppt-scope-item-ic"><AcIcon name="layers" size={15} /></span>
+            <span className="ppt-scope-item-text"><b>整份演示</b><small>修改全部 {totalSafe} 页</small></span>
+            <span className="ppt-scope-check">{scope === "deck" ? <AcIcon name="check" size={14} /> : null}</span>
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -600,11 +700,13 @@ export function PptAiComposer(props: PptAiComposerProps) {
               type="button"
               className="ppt-ac-send"
               disabled={!canSubmit}
+              aria-label={busyNow ? "发送中…" : uploadingNow ? "上传中…" : "发给 AI"}
               title={disabledReason && disabled ? disabledReason : "发给 AI"}
               onClick={() => { void submit(); }}
             >
               <AcIcon name="send" size={13} />
-              <span>{busyNow ? "发送中…" : uploadingNow ? "上传中…" : "发给 AI"}</span>
+              <span className="ppt-ac-send-label">{busyNow ? "发送中…" : uploadingNow ? "上传中…" : "发给 AI"}</span>
+              <span className="ppt-ac-send-short">{busyNow || uploadingNow ? "…" : "AI"}</span>
             </button>
           </div>
         </div>

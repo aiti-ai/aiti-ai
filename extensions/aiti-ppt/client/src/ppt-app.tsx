@@ -27,7 +27,7 @@ import type { WebEditUi, WebEditConflict, WebHistUi } from "./web-editor";
 import { PageSetupPanel } from "./page-setup";
 import { slideSpans, slideHiddenFlags, extractSlideForEdit, replaceSlideHtml, insertSlideHtml, duplicateSlideHtml, deleteSlideHtml, setSlideHidden, blankSlideHtml, conflictPromptLang, buildConflictMergePrompt } from "./web-edit-utils";
 import { normalizeLeftPanel, LEFT_PANEL_KEY, slideTitleFromPath, workspaceNameFromPath, thumbVisibleRange, buildAiInstructionMessage, buildWebEditorAiMessage, formatDeckTime, detectImportKind, type LeftPanelMode } from "./ppt-ui-utils";
-import { PptAiComposer } from "./ai-composer";
+import { PptAiComposer, PptScopePicker } from "./ai-composer";
 import type { ComposerImage } from "./ai-composer-utils";
 
 const API = "/api/extensions/aiti-ppt";
@@ -723,14 +723,30 @@ const CSS_V2 = `
 /* AI command bar */
 .ppt-ai { flex: 0 0 auto; min-height: 58px; background: var(--bg-panel, #f5f5f5); border-top: 1px solid var(--border, #e0e0e0); display: flex; align-items: center; padding: 8px 14px; z-index: 15; }
 .ppt-ai-inner { width: 100%; max-width: 1480px; margin: 0 auto; display: flex; align-items: flex-end; gap: 8px; }
-.ppt-ai-inner > .ppt-ai-mark, .ppt-ai-inner > .ppt-ai-scope { margin-bottom: 6px; }
+.ppt-ai-inner > .ppt-ai-mark, .ppt-ai-inner > .ppt-scope-picker { margin-bottom: 6px; }
 .ppt-ai-mark { display: inline-flex; align-items: center; gap: 5px; color: var(--accent, #245bce); font-weight: 700; font-size: 12px; flex: 0 0 auto; padding: 0 2px; }
 .ppt-ai-scope { height: 32px; border-radius: 8px; border: 1px solid var(--border, #e0e0e0); background: var(--bg, #fff); color: var(--text-muted, #666); font-size: 11.5px; padding: 0 6px; max-width: 150px; flex: 0 0 auto; outline: none; }
+/* Scope picker: desktop select + narrow-screen icon popover */
+.ppt-scope-picker { position: relative; flex: 0 0 auto; display: flex; align-items: center; }
+.ppt-ai-scope-icon { display: none; width: 32px; height: 32px; padding: 0; border: 1px solid var(--border, #e0e0e0); border-radius: 8px; background: var(--bg, #fff); color: var(--text-muted, #666); align-items: center; justify-content: center; cursor: pointer; flex: 0 0 auto; }
+.ppt-ai-scope-icon:hover { color: var(--text, #1a1a1a); background: var(--bg-hover, #eeeeee); }
+.ppt-ai-scope-icon:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent, #245bce) 55%, transparent); outline-offset: 2px; }
+.ppt-scope-menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 70; min-width: 196px; padding: 5px; display: flex; flex-direction: column; gap: 2px; background: var(--bg, #fff); color: var(--text, #1a1a1a); border: 1px solid var(--border, #e0e0e0); border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, .2); }
+.ppt-scope-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: none; border-radius: 7px; background: transparent; color: var(--text, #1a1a1a); text-align: left; font-family: inherit; cursor: pointer; }
+.ppt-scope-item:hover { background: var(--bg-hover, #eeeeee); }
+.ppt-scope-item.on { background: color-mix(in srgb, var(--accent, #245bce) 12%, transparent); color: var(--accent, #245bce); }
+.ppt-scope-item-ic { display: inline-flex; align-items: center; justify-content: center; width: 20px; flex: 0 0 auto; }
+.ppt-scope-item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ppt-scope-item-text b { font-size: 12px; font-weight: 600; line-height: 1.3; }
+.ppt-scope-item-text small { font-size: 10.5px; line-height: 1.3; color: var(--text-dim, #888); }
+.ppt-scope-item.on .ppt-scope-item-text small { color: inherit; opacity: .78; }
+.ppt-scope-check { display: inline-flex; align-items: center; justify-content: center; width: 16px; flex: 0 0 auto; }
 /* Shared AI composer (main bottom bar + web editor footer) */
 .ppt-ac { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .ppt-ac.drag { outline: 1.5px dashed var(--accent, #245bce); outline-offset: 2px; border-radius: 10px; }
 .ppt-ac-header { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .ppt-ac-header .ppt-ai-scope { height: 26px; font-size: 11px; }
+.ppt-ac-header .ppt-ai-scope-icon { width: 26px; height: 26px; border-radius: 7px; }
 .ppt-ac-hint { font-size: 11px; color: var(--text-dim, #888); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ppt-ac-box { position: relative; display: flex; flex-direction: column; border: 1px solid var(--border, #e0e0e0); border-radius: 10px; background: var(--bg, #fff); transition: border-color .12s ease, box-shadow .12s ease; }
 .ppt-ac-box:focus-within { border-color: var(--accent, #245bce); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #245bce) 20%, transparent); }
@@ -751,6 +767,7 @@ const CSS_V2 = `
 .ppt-ac-btn.danger:hover:not(:disabled) { color: var(--danger, #b71c1c); background: color-mix(in srgb, var(--danger, #b71c1c) 10%, transparent); }
 .ppt-ac-btn:focus-visible, .ppt-ac-send:focus-visible, .ppt-ac-thumb-x:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent, #245bce) 55%, transparent); outline-offset: 1px; }
 .ppt-ac-send { height: 28px; margin-left: 3px; padding: 0 11px; border-radius: 8px; border: 1px solid transparent; background: var(--accent, #245bce); color: var(--accent-contrast, #fff); display: inline-flex; align-items: center; gap: 5px; font-family: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.ppt-ac-send-short { display: none; }
 .ppt-ac-send:hover:not(:disabled) { background: var(--accent-hover, #1d4ed8); }
 .ppt-ac-send:disabled { opacity: .5; cursor: not-allowed; }
 .ppt-ac-notice { padding: 0 3px; font-size: 11px; line-height: 1.45; color: var(--text-muted, #666); word-break: break-word; }
@@ -854,7 +871,7 @@ const CSS_V2 = `
   .ppt-ai-mark { display: none; }
   .ppt-ai { padding: 6px 10px; }
   .ppt-ai-scope { max-width: 96px; }
-  .ppt-ai-inner > .ppt-ai-scope { margin-bottom: 5px; }
+  .ppt-ai-inner > .ppt-scope-picker { margin-bottom: 5px; }
   .ppt-framewrap { padding: 14px; }
   .ppt-dlg { width: min(560px, calc(100% - 16px)); }
   .ppt-dlg.wide { width: min(660px, calc(100% - 16px)); }
@@ -882,14 +899,22 @@ const CSS_V2 = `
   .ppt-head > .ppt-menuhost .ppt-hbtn { padding: 0 5px; }
   .ppt-v2-spacer { min-width: 0; }
   .ppt-ai-inner { gap: 5px; }
+  .ppt-scope-picker .ppt-ai-scope { display: none; }
+  .ppt-scope-picker .ppt-ai-scope-icon { display: inline-flex; }
   .ppt-ac-line { flex-wrap: wrap; }
   .ppt-ac-ta { flex-basis: 100%; min-width: 0; padding: 7px 10px 2px; }
   .ppt-ac-tools { width: 100%; margin-left: 0; padding: 0 4px 5px; }
+  .ppt-ac-send-label { display: none; }
+  .ppt-ac-send-short { display: inline; }
 }
 @media (max-width: 640px) {
+  .ppt-scope-picker .ppt-ai-scope { display: none; }
+  .ppt-scope-picker .ppt-ai-scope-icon { display: inline-flex; }
   .ppt-ac-line { flex-wrap: wrap; }
   .ppt-ac-ta { flex-basis: 100%; min-width: 0; padding: 7px 10px 2px; }
   .ppt-ac-tools { width: 100%; margin-left: 0; padding: 0 4px 5px; }
+  .ppt-ac-send-label { display: none; }
+  .ppt-ac-send-short { display: inline; }
   .ppt-ac-header { gap: 6px; }
   .ppt-weai .ppt-ai-scope { max-width: 140px; }
 }
@@ -935,7 +960,7 @@ const CSS_V2 = `
   .ppt-weai .ppt-ai-scope { max-width: 140px; }
   .ppt-ai { align-items: flex-start; }
   .ppt-ai-inner { align-items: flex-start; }
-  .ppt-ai-inner > .ppt-ai-scope { margin-top: 4px; margin-bottom: 0; }
+  .ppt-ai-inner > .ppt-scope-picker { margin-top: 4px; margin-bottom: 0; }
   .ppt-pane { width: 100%; flex-basis: 100%; position: absolute; inset: 0; z-index: 30; border-left: none; }
   .ppt-pane-head { height: 46px; flex-basis: 46px; }
   .ppt-dlg-mask { padding: 8px; }
@@ -6348,10 +6373,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
             <div className="ppt-ai">
               <div className="ppt-ai-inner">
                 <span className="ppt-ai-mark"><Ic name="sparkles" size={15} />AI</span>
-                <select className="ppt-ai-scope" aria-label="AI 修改范围" title="AI 修改范围" value={aiScope} onChange={(e: any) => setAiScope((e.target as HTMLSelectElement).value as "deck" | "page")}>
-                  <option value="deck">整份演示</option>
-                  <option value="page">当前页 · 第 {current + 1} 页</option>
-                </select>
+                <PptScopePicker scope={aiScope} current={current} total={slideCount} onChange={(next) => setAiScope(next)} />
                 <PptAiComposer
                   surface="aiti-ppt-main"
                   cwd={aiAttachCwd}
@@ -7126,16 +7148,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
             header={
               <>
                 <span className="ppt-ai-mark"><Ic name="sparkles" size={14} />AI</span>
-                <select
-                  className="ppt-ai-scope"
-                  aria-label="AI 修改范围"
-                  title="AI 修改范围"
-                  value={webAiScope}
-                  onChange={(e: any) => setWebAiScope((e.target as HTMLSelectElement).value as "deck" | "page")}
-                >
-                  <option value="page">当前页 · 第 {webEdit.index + 1} 页</option>
-                  <option value="deck">整份演示</option>
-                </select>
+                <PptScopePicker scope={webAiScope} current={webEdit.index} total={webEdit.slideCount} onChange={(next) => setWebAiScope(next)} />
                 <span className="ppt-ac-hint">{webAiPending ? "AI 修改中，保存后会自动应用到画布…" : "AI 改完会自动同步到编辑画布"}</span>
               </>
             }
