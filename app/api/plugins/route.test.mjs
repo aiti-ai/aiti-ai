@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import test, { after } from "node:test";
 import { createJiti } from "jiti";
 
@@ -15,9 +15,12 @@ const previousEnv = {
   USERPROFILE: process.env.USERPROFILE,
 };
 process.env.PI_CODING_AGENT_DIR = agentDir;
-// The SDK reads ~/.agents; keep the real home out of these writes.
-process.env.HOME = join(root, "home");
-process.env.USERPROFILE = join(root, "home");
+// The SDK reads ~/.agents; keep the real home out of these writes. On Windows
+// tmpdir() sits under the real home, whose .agents/skills would otherwise be
+// walked as a project ancestor: put the sandbox home at tmpdir() itself.
+const sandboxHome = process.platform === "win32" ? dirname(root) : join(root, "home");
+process.env.HOME = sandboxHome;
+process.env.USERPROFILE = sandboxHome;
 await mkdir(join(agentDir, "extensions"), { recursive: true });
 await mkdir(cwd);
 await writeFile(join(agentDir, "extensions", "rtk.ts"), "export default () => {};\n");

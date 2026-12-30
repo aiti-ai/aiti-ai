@@ -13,7 +13,7 @@ import {
 import { cwdAccessRefusal, getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import { getProjectTrustStatus } from "@/lib/project-trust";
-import { isPluginSourceCheckable, toPluginScope } from "@/lib/plugin-updates";
+import { gitSourceRef, isPluginSourceCheckable, toPluginScope } from "@/lib/plugin-updates";
 import { invalidateModelRuntimeWithExtensions } from "@/lib/model-runtime";
 import { invalidateModelsCache } from "@/lib/models-cache";
 import type {
@@ -224,21 +224,20 @@ async function setStandaloneExtensionEnabled(
   ));
   if (!resource) return false;
   const baseDir = resource.metadata.baseDir ?? (scope === "project" ? join(cwd, CONFIG_DIR_NAME) : agentDir);
-  // Forward slashes, as pi writes settings entries: path.relative returns backslashes on Windows.
-  const pattern = (resource.metadata.source === "builtin" ? resource.path : relative(baseDir, resource.path)).split(sep).join("/");
+  const pattern = resource.metadata.source === "builtin" ? resource.path : relative(baseDir, resource.path);
   const settings = scope === "project" ? settingsManager.getProjectSettings() : settingsManager.getGlobalSettings();
-  const entries = settings.extensions ?? [];
-  const samePath = (entry: string) => entry.split(sep).join("/") === pattern;
   // A plain entry is what lists a settings path; dropping it with the
   // overrides (as the TUI's user-scope toggle does) would drop the extension
   // itself, leaving nothing to switch back on. Only overrides go, as in pi's
   // project-scope override (`setProjectTopLevelOverride()`).
-  const next = entries.filter((entry) => (
-    !(entry.startsWith("!") || entry.startsWith("+") || entry.startsWith("-")) || !samePath(entry.slice(1))
+  // pi reads `/` and `\` alike on Windows: an entry left for its other spelling
+  // would still count, and a `-` wins over the `+` added here.
+  const toSlashes = (target: string) => target.split(sep).join("/");
+  const next = (settings.extensions ?? []).filter((entry) => (
+    !(entry.startsWith("!") || entry.startsWith("+") || entry.startsWith("-"))
+    || toSlashes(entry.slice(1)) !== toSlashes(pattern)
   ));
-  // Mirror the separators of the entry that lists it, so the override matches it on Windows too.
-  const listed = entries.find((entry) => !(entry.startsWith("!") || entry.startsWith("+") || entry.startsWith("-")) && samePath(entry));
-  next.push(`${enabled ? "+" : "-"}${listed ?? pattern}`);
+  next.push(`${enabled ? "+" : "-"}${pattern}`);
   if (scope === "project") settingsManager.setProjectExtensionPaths(next);
   else settingsManager.setExtensionPaths(next);
   await settingsManager.flush();
@@ -348,13 +347,7 @@ function getConfiguredVersion(source: string): string | undefined {
     return undefined;
   }
 
-  if (source.startsWith("git:") || /^[a-z]+:\/\//.test(source)) {
-    const lastAt = source.lastIndexOf("@");
-    const lastSlash = source.lastIndexOf("/");
-    const lastColon = source.lastIndexOf(":");
-    if (lastAt > Math.max(lastSlash, lastColon)) return source.slice(lastAt + 1) || undefined;
-  }
-  return undefined;
+  return source.startsWith("git:") || /^[a-z]+:\/\//.test(source) ? gitSourceRef(source) : undefined;
 }
 
 function readPackageMetadata(installedPath?: string): { packageName?: string; version?: string; description?: string } {
