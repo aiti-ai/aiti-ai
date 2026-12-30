@@ -762,6 +762,9 @@ export async function POST(req: Request) {
         }
         const invalid = validateAdapterServerPatch(fields);
         if (invalid) return mcpRefusalResponse(400, "invalid-request", invalid);
+        if (scope === "project" && isRecord(fields.auth) && typeof fields.auth.provider === "string") {
+          return mcpRefusalResponse(400, "invalid-request", "auth.provider is only allowed in user-global adapter config");
+        }
         const target = writeTarget(scope, project, agentDir, backend);
         if (target instanceof Refusal) return target.response();
         try {

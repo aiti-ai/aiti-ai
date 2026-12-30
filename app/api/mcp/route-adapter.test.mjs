@@ -346,3 +346,16 @@ test("sign-in refuses pi-mcp-adapter entries instead of using Pi's OAuth store",
   const body = await response.json();
   assert.equal(body.reason, "sign-in-not-oauth");
 });
+
+
+test("provider auth is refused in project adapter entries", async () => {
+  const refused = await post({
+    action: "update-adapter-server",
+    backend: "pi-mcp-adapter",
+    scope: "project",
+    cwd,
+    name: "demo",
+    fields: { auth: { provider: "openai" } },
+  });
+  assert.deepEqual([refused.status, refused.body.reason], [400, "invalid-request"]);
+});

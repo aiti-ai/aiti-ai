@@ -365,7 +365,7 @@ export function McpAdapterServerFieldsForm({
             <option value="oauth">oauth</option>
             <option value="bearer">bearer</option>
             <option value="none">{t("mcp.adapter.authNone")}</option>
-            <option value="provider">provider</option>
+            {server.scope !== "project" && <option value="provider">provider</option>}
           </select>
         </label>
         {draft.authMode === "provider" && (
