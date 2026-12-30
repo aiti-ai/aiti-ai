@@ -4,7 +4,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
-import { ensureBrowserExecutable } from "./browser.mjs";
+import { browserHeadlessFromEnv, ensureBrowserExecutable } from "./browser.mjs";
 
 /**
  * Minimal argv parser.
@@ -47,7 +47,7 @@ export async function launchBrowser(options = {}) {
     chromium,
     log: (m) => { try { process.stderr.write(`[ppt-deck] ${m}\n`); } catch { /* ignore */ } },
   });
-  return chromium.launch({ headless: true, ...options, executablePath });
+  return chromium.launch({ headless: browserHeadlessFromEnv(process.env), ...options, executablePath });
 }
 
 /** Launch a headless browser and open a local HTML deck. */

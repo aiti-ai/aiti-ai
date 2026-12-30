@@ -57,7 +57,10 @@ Chromium. In pi-web, choose or download a browser from **Session environment →
 Browser** (the `aiti-ui-env` dialog, user-triggered, official/npmmirror adaptive
 source). Missing browsers fail with guidance instead of downloading silently; for
 standalone CLI use run `npx playwright install chromium` once. Firefox is not
-supported by ppt-deck (auto Chromium fallback with a warning).
+supported by ppt-deck (auto Chromium fallback with a warning). Exports/previews run
+headless by default; enable **Session environment → Browser → Show browser window**
+(global or per-session) or set `AITI_BROWSER_HEADLESS=0` in the environment to watch
+the Playwright window while debugging.
 
 ## Usage
 
