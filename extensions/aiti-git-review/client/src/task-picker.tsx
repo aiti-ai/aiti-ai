@@ -54,10 +54,10 @@ function parseCommitOpts(lines: string[]): CommitOpt[] {
   for (const r of assignLanes(parseGraphRows(lines))) {
     const key = "commit:" + out.length;
     if (!r.sha) { out.push({ key, id: "", date: lastDate, subject: "", art: r }); continue; }
-    const m = /^(\d{4}-\d{2}-\d{2}) (.*)$/.exec(r.subject);
+    const m = /^(\d{4}-\d{2}-\d{2}) (.*)$/.exec(r.subject ?? "");
     const date = m ? m[1] : "";
     if (date) lastDate = date;
-    out.push({ key, id: r.sha, date: date || lastDate, subject: m ? m[2] : r.subject, art: r });
+    out.push({ key, id: r.sha, date: date || lastDate, subject: m ? m[2] : (r.subject ?? ""), art: r });
   }
   return out;
 }
