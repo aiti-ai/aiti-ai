@@ -635,10 +635,15 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }, [isNew, sessionBackend, toolPreset, permissionMode, detachNewSession, onNewSessionOptionsChange]);
   // The pad's options line follows whatever chat is on screen: report the live values
   // (primitives in the deps; the snapshot object is rebuilt every render).
+  // Backend: an existing session reports the backend it actually runs on
+  // (backendSource, e.g. "aiti-pi-agent/spawn"), so the draft pad inherits it;
+  // sessionBackend is the fresh composer's remembered pick and only describes
+  // the *next* new session, never the one being read.
   const chatModelProvider = displayModelValue?.provider ?? null;
   const chatModelId = displayModelValue?.modelId ?? null;
   const chatOptionsReportRef = useRef(onChatOptionsChange);
   chatOptionsReportRef.current = onChatOptionsChange;
+  const liveBackend = isNew ? sessionBackend : (backendSource ?? null);
   useEffect(() => {
     const report = chatOptionsReportRef.current;
     if (!report) return;
@@ -648,11 +653,11 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         : null,
       thinkingLevel: thinkingLevel ?? null,
       permissionMode: permissionMode ?? null,
-      backend: sessionBackend,
-      agentLabel: sessionBackend ?? backendSource ?? session?.agent ?? null,
+      backend: liveBackend,
+      agentLabel: liveBackend,
       toolPreset,
     });
-  }, [chatModelProvider, chatModelId, modelNames, thinkingLevel, permissionMode, sessionBackend, backendSource, session?.agent, toolPreset]);
+  }, [chatModelProvider, chatModelId, modelNames, thinkingLevel, permissionMode, liveBackend, toolPreset]);
   const reloadModels = useCallback(() => { void loadModels(); }, [loadModels]);
   // Message-image gallery: flatten the loaded transcript once per messages/entryIds change.
   // The getter stays referentially stable, so streaming transcript updates never re-render
