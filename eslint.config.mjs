@@ -63,6 +63,7 @@ const eslintConfig = [
       "dist/**", // local build output (gitignored): extension bundles, offline page assets
       "examples/*/dist/**", // demo builds (gitignored by each demo's .gitignore; eslint does not read it)
       ".docker-build-context/**", // local docker staging mirror (build.sh assembly; never in git/CI)
+      "skills/ppt-deck/vendor/**", // vendored third-party browser bundle (dom-to-pptx, MIT)
     ],
   },
   {
