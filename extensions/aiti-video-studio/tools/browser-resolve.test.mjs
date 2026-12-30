@@ -98,3 +98,16 @@ test("resolveBrowserExecutable: auto, env token/executable, bundled, Firefox fal
     );
   }
 });
+
+test("browserHeadlessFromEnv: AITI_BROWSER_HEADLESS convention (default headless)", () => {
+  for (const [name, mod] of MODULES) {
+    assert.equal(typeof mod.browserHeadlessFromEnv, "function", `${name}: browserHeadlessFromEnv exported`);
+    assert.equal(mod.browserHeadlessFromEnv({}), true, `${name}: default headless`);
+    assert.equal(mod.browserHeadlessFromEnv({ AITI_BROWSER_HEADLESS: "1" }), true);
+    assert.equal(mod.browserHeadlessFromEnv({ AITI_BROWSER_HEADLESS: "true" }), true);
+    assert.equal(mod.browserHeadlessFromEnv({ AITI_BROWSER_HEADLESS: "0" }), false);
+    assert.equal(mod.browserHeadlessFromEnv({ AITI_BROWSER_HEADLESS: "false" }), false);
+    assert.equal(mod.browserHeadlessFromEnv({ AITI_BROWSER_HEADLESS: "headed" }), false);
+    assert.equal(mod.browserHeadlessFromEnv({ AITI_BROWSER_HEADLESS: "junk" }, false), false);
+  }
+});

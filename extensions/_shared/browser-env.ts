@@ -30,13 +30,16 @@ export interface CustomBrowserEntry {
 }
 
 export interface SessionBrowserEntry {
-  browser: BrowserChoice;
+  browser?: BrowserChoice;
+  headed?: boolean;
   updatedAt: string;
 }
 
 export interface BrowserSettings {
   version: 1;
   default: BrowserChoice;
+  /** Explicit global headed-window toggle. undefined = follow startup env / default headless. */
+  headed?: boolean;
   custom: CustomBrowserEntry[];
   sessions: Record<string, SessionBrowserEntry>;
 }
@@ -46,6 +49,8 @@ export const BROWSER_ENV_KEYS = [
   "AITI_BROWSER_EXECUTABLE",
   "PLAYWRIGHT_MCP_BROWSER",
   "PLAYWRIGHT_MCP_EXECUTABLE_PATH",
+  "AITI_BROWSER_HEADLESS",
+  "PLAYWRIGHT_MCP_HEADLESS",
 ] as const;
 
 const MAX_BYTES = 1024 * 1024;
@@ -138,16 +143,21 @@ function readFile(agentDir: string): BrowserSettings {
     const validForFile = (v: unknown): v is BrowserChoice =>
       isBuiltinBrowserChoice(v) || (customIdOf(v) !== null && customIds.has(customIdOf(v) as string));
     if (validForFile(parsed.default)) out.default = parsed.default;
+    if (typeof parsed.headed === "boolean") out.headed = parsed.headed;
     const sessionsRaw = parsed.sessions;
     if (sessionsRaw && typeof sessionsRaw === "object" && !Array.isArray(sessionsRaw)) {
       for (const [id, raw] of Object.entries(sessionsRaw as Record<string, unknown>)) {
         if (!id || !raw || typeof raw !== "object") continue;
         const entry = raw as Record<string, unknown>;
-        if (!validForFile(entry.browser)) continue;
-        out.sessions[id] = {
-          browser: entry.browser,
+        const browser = validForFile(entry.browser) ? entry.browser : undefined;
+        const headed = typeof entry.headed === "boolean" ? entry.headed : undefined;
+        if (browser === undefined && headed === undefined) continue;
+        const next: SessionBrowserEntry = {
+          ...(browser !== undefined ? { browser } : {}),
+          ...(headed !== undefined ? { headed } : {}),
           updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : new Date(0).toISOString(),
         };
+        out.sessions[id] = next;
       }
     }
     pruneSessions(out);
@@ -209,27 +219,45 @@ export function nativeBrowserSessionId(value: string): string {
   return native || v;
 }
 
-/** Find the stored binding for a session id, accepting native ids and unique ":<native>" suffixes. */
-export function findSessionBrowserBinding(
+/** Find the stored binding for a session id, accepting native ids and unique ":<native>" suffixes.
+ *  An entry may carry a browser choice, a headed override, or both. */
+export function findSessionBrowserEntry(
   settings: BrowserSettings,
   sessionId?: string | null,
-): { key: string; browser: BrowserChoice; updatedAt: string } | null {
+): { key: string; browser?: BrowserChoice; headed?: boolean; updatedAt: string } | null {
   if (!sessionId) return null;
   const id = String(sessionId).trim();
   if (!id) return null;
+  const hasBinding = (entry: SessionBrowserEntry) => validBrowserChoice(entry.browser) || typeof entry.headed === "boolean";
+  const shape = (key: string, entry: SessionBrowserEntry) => ({
+    key,
+    ...(validBrowserChoice(entry.browser) ? { browser: entry.browser } : {}),
+    ...(typeof entry.headed === "boolean" ? { headed: entry.headed } : {}),
+    updatedAt: entry.updatedAt,
+  });
   const exact = settings.sessions[id];
-  if (exact && validBrowserChoice(exact.browser)) return { key: id, browser: exact.browser, updatedAt: exact.updatedAt };
+  if (exact && hasBinding(exact)) return shape(id, exact);
   const native = nativeBrowserSessionId(id);
   if (!native) return null;
   const matches = Object.entries(settings.sessions).filter(([key, entry]) =>
-    validBrowserChoice(entry.browser)
+    hasBinding(entry)
     && (key === native
       || key.endsWith(`:${native}`)
       || nativeBrowserSessionId(key) === native));
   if (!matches.length) return null;
   matches.sort((a, b) => String(b[1].updatedAt || "").localeCompare(String(a[1].updatedAt || "")));
   const [key, entry] = matches[0];
-  return { key, browser: entry.browser, updatedAt: entry.updatedAt };
+  return shape(key, entry);
+}
+
+/** Find the stored browser-choice binding for a session id (accepts native/composite aliases). */
+export function findSessionBrowserBinding(
+  settings: BrowserSettings,
+  sessionId?: string | null,
+): { key: string; browser: BrowserChoice; updatedAt: string } | null {
+  const entry = findSessionBrowserEntry(settings, sessionId);
+  if (!entry || !entry.browser || !validBrowserChoice(entry.browser)) return null;
+  return { key: entry.key, browser: entry.browser, updatedAt: entry.updatedAt };
 }
 
 /** Effective choice for a session id that may be native or composite (alias-aware). */
@@ -254,11 +282,18 @@ export function relocateSessionBrowserBinding(
   return withQueue(agentDir, () => {
     const settings = readFile(agentDir);
     if (settings.sessions[target]) return false;
-    const hit = sources.find((key) => settings.sessions[key]);
+    const hit = sources.find((key) => {
+      const entry = settings.sessions[key];
+      return !!entry && (validBrowserChoice(entry.browser) || typeof entry.headed === "boolean");
+    });
     if (!hit) return false;
     const entry = settings.sessions[hit];
     delete settings.sessions[hit];
-    settings.sessions[target] = { browser: entry.browser, updatedAt: new Date().toISOString() };
+    settings.sessions[target] = {
+      ...(validBrowserChoice(entry.browser) ? { browser: entry.browser } : {}),
+      ...(typeof entry.headed === "boolean" ? { headed: entry.headed } : {}),
+      updatedAt: new Date().toISOString(),
+    };
     writeFile(agentDir, settings);
     return true;
   });
@@ -274,6 +309,40 @@ export function effectiveBrowserChoice(
     if (entry && validBrowserChoice(entry.browser)) return { choice: entry.browser, source: "session" };
   }
   return { choice: settings.default, source: "global" };
+}
+
+
+function parseHeadlessFlag(value: unknown): boolean | null {
+  const s = String(value ?? "").trim().toLowerCase();
+  if (["1", "true", "yes", "headless"].includes(s)) return true;
+  if (["0", "false", "no", "headed"].includes(s)) return false;
+  return null;
+}
+
+/** Startup env headed override (null = not set). AITI_BROWSER_HEADLESS is headless=1/0;
+ *  PLAYWRIGHT_MCP_HEADLESS uses Playwright MCP's true/false convention. */
+export function envHeadedFromEnv(env: NodeJS.ProcessEnv = process.env): boolean | null {
+  const a = parseHeadlessFlag(env.AITI_BROWSER_HEADLESS);
+  if (a !== null) return !a;
+  const m = parseHeadlessFlag(env.PLAYWRIGHT_MCP_HEADLESS);
+  if (m !== null) return !m;
+  return null;
+}
+
+/** Effective headed-window setting: session override > global explicit > startup env > headless. */
+export function effectiveBrowserHeaded(
+  settings: BrowserSettings,
+  sessionId?: string | null,
+  opts: { env?: NodeJS.ProcessEnv } = {},
+): { headed: boolean; source: "session" | "global" | "env" | "default" } {
+  if (sessionId) {
+    const entry = findSessionBrowserEntry(settings, sessionId);
+    if (entry && typeof entry.headed === "boolean") return { headed: entry.headed, source: "session" };
+  }
+  if (typeof settings.headed === "boolean") return { headed: settings.headed, source: "global" };
+  const envHeaded = envHeadedFromEnv(opts.env ?? process.env);
+  if (envHeaded !== null) return { headed: envHeaded, source: "env" };
+  return { headed: false, source: "default" };
 }
 
 export function setGlobalBrowser(agentDir: string, value: unknown): Promise<BrowserSettings> {
@@ -296,13 +365,61 @@ export function setSessionBrowser(agentDir: string, sessionId: string, value: un
       throw new BrowserSettingsError("invalid_browser", "browser must be default, auto, msedge, chrome, chromium, firefox or custom:<id>");
     }
     const settings = readFile(agentDir);
+    const existing = settings.sessions[sessionId];
+    const headed = existing && typeof existing.headed === "boolean" ? existing.headed : undefined;
+    const updatedAt = new Date().toISOString();
     if (value === "default") {
-      delete settings.sessions[sessionId];
+      if (headed !== undefined) settings.sessions[sessionId] = { headed, updatedAt };
+      else delete settings.sessions[sessionId];
     } else {
       if (customIdOf(value) && !settings.custom.some((c) => `custom:${c.id}` === value)) {
         throw new BrowserSettingsError("unknown_custom_browser", `unknown custom browser: ${String(value)}`, 404);
       }
-      settings.sessions[sessionId] = { browser: value, updatedAt: new Date().toISOString() };
+      settings.sessions[sessionId] = { browser: value, ...(headed !== undefined ? { headed } : {}), updatedAt };
+    }
+    pruneSessions(settings);
+    writeFile(agentDir, settings);
+    return settings;
+  });
+}
+
+export function setGlobalHeaded(agentDir: string, value: unknown): Promise<BrowserSettings> {
+  return withQueue(agentDir, () => {
+    let next: boolean | undefined;
+    if (value === null || value === undefined || value === "default") next = undefined;
+    else if (typeof value === "boolean") next = value;
+    else if (value === "true") next = true;
+    else if (value === "false") next = false;
+    else throw new BrowserSettingsError("invalid_headed", "headed must be true, false or default");
+    const settings = readFile(agentDir);
+    if (next === undefined) delete settings.headed;
+    else settings.headed = next;
+    writeFile(agentDir, settings);
+    return settings;
+  });
+}
+
+export function setSessionHeaded(agentDir: string, sessionId: string, value: unknown): Promise<BrowserSettings> {
+  return withQueue(agentDir, () => {
+    if (!sessionId) throw new BrowserSettingsError("invalid_session", "session id is required");
+    let next: boolean | undefined;
+    if (value === null || value === undefined || value === "default") next = undefined;
+    else if (typeof value === "boolean") next = value;
+    else if (value === "true") next = true;
+    else if (value === "false") next = false;
+    else throw new BrowserSettingsError("invalid_headed", "headed must be true, false or default");
+    const settings = readFile(agentDir);
+    const existing = settings.sessions[sessionId];
+    const updatedAt = new Date().toISOString();
+    if (next === undefined) {
+      if (existing && validBrowserChoice(existing.browser)) settings.sessions[sessionId] = { browser: existing.browser, updatedAt };
+      else delete settings.sessions[sessionId];
+    } else {
+      settings.sessions[sessionId] = {
+        ...(existing && validBrowserChoice(existing.browser) ? { browser: existing.browser } : {}),
+        headed: next,
+        updatedAt,
+      };
     }
     pruneSessions(settings);
     writeFile(agentDir, settings);
@@ -401,7 +518,10 @@ export function removeCustomBrowser(agentDir: string, id: unknown): Promise<Brow
     settings.custom = settings.custom.filter((c) => c.id !== cid);
     if (settings.default === choice) settings.default = "auto";
     for (const [sid, entry] of Object.entries(settings.sessions)) {
-      if (entry.browser === choice) delete settings.sessions[sid];
+      if (entry.browser === choice) {
+        if (typeof entry.headed === "boolean") settings.sessions[sid] = { headed: entry.headed, updatedAt: entry.updatedAt };
+        else delete settings.sessions[sid];
+      }
     }
     writeFile(agentDir, settings);
     return settings;
@@ -605,6 +725,8 @@ export interface BrowserEnvOptions {
   platform?: string;
   home?: string;
   exists?: (path: string) => boolean;
+  /** Session id used to resolve a per-session headed override (alias-aware). */
+  sessionId?: string | null;
 }
 
 export interface BrowserEnvResult {
@@ -619,6 +741,9 @@ export function browserEnvForChoice(choice: SessionBrowserChoice | undefined, se
   const platform = opts.platform ?? process.platform;
   const exists = opts.exists ?? existsSync;
   const keys = Object.fromEntries(BROWSER_ENV_KEYS.map((k) => [k, ""])) as Record<string, string>;
+  const headed = effectiveBrowserHeaded(settings, opts.sessionId, { env }).headed;
+  keys.AITI_BROWSER_HEADLESS = headed ? "0" : "1";
+  keys.PLAYWRIGHT_MCP_HEADLESS = headed ? "false" : "true";
   let effective: BrowserChoice = !choice || choice === "default" ? settings.default : choice;
   let warning: string | undefined;
 
@@ -697,7 +822,7 @@ export function sessionBrowserEnvironment(
 ): BrowserEnvResult {
   const settings = readFile(agentDir);
   const effective = effectiveBrowserChoice(settings, sessionId);
-  return browserEnvForChoice(effective.choice, settings, opts);
+  return browserEnvForChoice(effective.choice, settings, { ...opts, sessionId: sessionId ?? opts.sessionId });
 }
 
 // ---------------------------------------------------------------------------

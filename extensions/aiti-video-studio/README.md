@@ -882,6 +882,10 @@ See [skills/video-authoring/references/export-qa.md](skills/video-authoring/refe
   (Chromium / Firefox) are user-triggered in the `aiti-ui-env` browser dialog with an adaptive
   official/npmmirror source. Firefox/WebKit choices fall back to auto Chromium with a warning.
   `AITI_BROWSER=bundled` forces the Playwright build; `PLAYWRIGHT_BROWSERS_PATH` relocates the cache.
+  Browser window visibility follows **Session environment → Browser → Show browser window** (global /
+  per-session, default headless) unless the scene sets an explicit `target.headless`; a VNC
+  `target.display` always forces headed. `AITI_BROWSER_HEADLESS=0` is the env fallback when no
+  global preference is saved.
 - `ffmpeg` + `ffprobe`: PATH, `~/.local/bin`, or `AITI_FFMPEG_BIN`/`AITI_FFPROBE_BIN`.
   If missing on Linux/Windows, video-studio downloads the portable BtbN suite via **justget**
   (GitHub + China mirrors racing) into `<cacheDir>/video-studio/ffmpeg/`; override with

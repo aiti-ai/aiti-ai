@@ -30,7 +30,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { loadPlaywright, startCaptionServer, openCaptionWindow, captionUrl } from "./caption-server.mjs";
-import { ensureBrowserExecutable } from "./browser.mjs";
+import { browserHeadlessFromEnv, ensureBrowserExecutable } from "./browser.mjs";
 import { aiToolAllowed, cdpMethodError, toolNumber as toolNumberImpl, toolString as toolStringImpl, truncateResult } from "./ai-tools.mjs";
 import { runEnvironmentSetup, cleanupEnvironment, runVerifyPass, evalVerifyEntry, formatVerifyFailures } from "./env-setup.mjs";
 import { resolveRunnerScript, runPostCompleteScript } from "./post-complete.mjs";
@@ -2223,7 +2223,7 @@ async function main(job) {
     }
   }
   // A virtual-VNC run is headed even in check mode (the user asked to see that display).
-  const headless = mode === "live" ? false : (mode === "check" ? job.display !== "vnc" : (job.headless !== false));
+  const headless = mode === "live" ? false : (job.display.startsWith("vnc") ? false : (typeof job.headless === "boolean" ? job.headless : browserHeadlessFromEnv(process.env)));
   const dsf = Math.max(1, Math.min(4, Number(job.viewport?.deviceScaleFactor) || 1));
   const viewport = job.viewport && job.viewport.width ? { width: job.viewport.width, height: job.viewport.height } : undefined;
   // CDP screencast captures at the surface resolution; --force-device-scale-factor is the

@@ -209,7 +209,7 @@ export function readSessionBrowserEnv(
 		const dir = agentDir(processEnv);
 		const settings = readBrowserSettings(dir);
 		const effective = effectiveBrowserChoiceForSessionId(settings, sessionId);
-		return browserEnvForChoice(effective.choice, settings, { env: processEnv }).env;
+		return browserEnvForChoice(effective.choice, settings, { env: processEnv, sessionId }).env;
 	} catch {
 		return {};
 	}

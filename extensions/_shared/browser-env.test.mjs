@@ -17,11 +17,16 @@ import {
   browserEnvForChoice,
   detectSystemBrowsers,
   effectiveBrowserChoice,
+  effectiveBrowserHeaded,
+  envHeadedFromEnv,
+  findSessionBrowserEntry,
   readBrowserSettings,
   removeCustomBrowser,
   resolveChromiumBrowser,
   setGlobalBrowser,
+  setGlobalHeaded,
   setSessionBrowser,
+  setSessionHeaded,
   systemBrowserCandidates,
   updateCustomBrowser,
 } from "./browser-env.ts";
@@ -118,6 +123,7 @@ test("browserEnvForChoice: mapping table, auto env overrides, delete semantics",
     assert.deepEqual(envOf("msedge"), {
       AITI_BROWSER: "msedge", AITI_BROWSER_EXECUTABLE: "",
       PLAYWRIGHT_MCP_BROWSER: "msedge", PLAYWRIGHT_MCP_EXECUTABLE_PATH: "",
+      AITI_BROWSER_HEADLESS: "1", PLAYWRIGHT_MCP_HEADLESS: "true",
     });
     assert.equal(envOf("chrome").PLAYWRIGHT_MCP_BROWSER, "chrome");
     assert.equal(envOf("chromium").AITI_BROWSER, "chromium");
@@ -127,6 +133,7 @@ test("browserEnvForChoice: mapping table, auto env overrides, delete semantics",
     assert.deepEqual(envOf("custom:c1"), {
       AITI_BROWSER: "", AITI_BROWSER_EXECUTABLE: exe,
       PLAYWRIGHT_MCP_BROWSER: "", PLAYWRIGHT_MCP_EXECUTABLE_PATH: exe,
+      AITI_BROWSER_HEADLESS: "1", PLAYWRIGHT_MCP_HEADLESS: "true",
     });
     assert.equal(envOf("custom:c2").AITI_BROWSER, "firefox");
     assert.equal(envOf("custom:c2").PLAYWRIGHT_MCP_BROWSER, "firefox");
@@ -138,6 +145,7 @@ test("browserEnvForChoice: mapping table, auto env overrides, delete semantics",
     assert.deepEqual(envOf("auto", { env: { AITI_BROWSER_EXECUTABLE: "/opt/chrome" } }), {
       AITI_BROWSER: "", AITI_BROWSER_EXECUTABLE: "/opt/chrome",
       PLAYWRIGHT_MCP_BROWSER: "", PLAYWRIGHT_MCP_EXECUTABLE_PATH: "/opt/chrome",
+      AITI_BROWSER_HEADLESS: "1", PLAYWRIGHT_MCP_HEADLESS: "true",
     });
     // auto + system Edge detected -> MCP channel msedge
     const autoEdge = browserEnvForChoice("auto", settings, {
@@ -316,6 +324,74 @@ test("playwrightCachedExecutableFor resolves an exact revision", () => {
     assert.equal(playwrightCachedExecutableFor("chromium", "1243", opts), newExe);
     assert.equal(playwrightCachedExecutableFor("chromium", "9999", opts), null);
     assert.equal(findPlaywrightCachedExecutable("chromium", opts), newExe);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("headed toggle: default headless, env override, global + session precedence, delete semantics", async () => {
+  const dir = tmpDir();
+  try {
+    const settings = readBrowserSettings(dir);
+    assert.deepEqual(effectiveBrowserHeaded(settings, null, { env: {} }), { headed: false, source: "default" });
+    assert.equal(envHeadedFromEnv({ AITI_BROWSER_HEADLESS: "0" }), true);
+    assert.equal(envHeadedFromEnv({ AITI_BROWSER_HEADLESS: "false" }), true);
+    assert.equal(envHeadedFromEnv({ PLAYWRIGHT_MCP_HEADLESS: "false" }), true);
+    assert.equal(envHeadedFromEnv({ AITI_BROWSER_HEADLESS: "1" }), false);
+    assert.equal(envHeadedFromEnv({ PLAYWRIGHT_MCP_HEADLESS: "true" }), false);
+    assert.equal(envHeadedFromEnv({}), null);
+
+    // Env override applies while no explicit global preference exists.
+    assert.equal(browserEnvForChoice("auto", settings, { env: { AITI_BROWSER_HEADLESS: "0" }, platform: "linux", exists: () => false }).env.AITI_BROWSER_HEADLESS, "0");
+    assert.equal(browserEnvForChoice("auto", settings, { env: { PLAYWRIGHT_MCP_HEADLESS: "false" }, platform: "linux", exists: () => false }).env.PLAYWRIGHT_MCP_HEADLESS, "false");
+
+    // Explicit global preference beats startup env.
+    await setGlobalHeaded(dir, true);
+    let s = readBrowserSettings(dir);
+    assert.equal(s.headed, true);
+    assert.deepEqual(effectiveBrowserHeaded(s, null, { env: { AITI_BROWSER_HEADLESS: "1" } }), { headed: true, source: "global" });
+    const globalEnv = browserEnvForChoice("msedge", s, { env: { AITI_BROWSER_HEADLESS: "1" }, platform: "linux", exists: () => false }).env;
+    assert.equal(globalEnv.AITI_BROWSER_HEADLESS, "0");
+    assert.equal(globalEnv.PLAYWRIGHT_MCP_HEADLESS, "false");
+
+    // Session headed override wins and preserves the session browser choice.
+    await setSessionBrowser(dir, "s1", "chrome");
+    await setSessionHeaded(dir, "s1", false);
+    s = readBrowserSettings(dir);
+    assert.equal(s.sessions.s1.browser, "chrome");
+    assert.equal(s.sessions.s1.headed, false);
+    assert.deepEqual(effectiveBrowserHeaded(s, "s1", { env: {} }), { headed: false, source: "session" });
+    assert.equal(browserEnvForChoice("default", s, { env: {}, sessionId: "s1", platform: "linux", exists: () => false }).env.PLAYWRIGHT_MCP_HEADLESS, "true");
+
+    // Clearing session headed keeps browser; clearing browser keeps headed.
+    await setSessionHeaded(dir, "s1", null);
+    s = readBrowserSettings(dir);
+    assert.equal(s.sessions.s1.browser, "chrome");
+    assert.equal("headed" in s.sessions.s1, false);
+    await setSessionHeaded(dir, "s1", true);
+    await setSessionBrowser(dir, "s1", "default");
+    s = readBrowserSettings(dir);
+    assert.equal("browser" in s.sessions.s1, false);
+    assert.equal(s.sessions.s1.headed, true);
+    assert.equal(findSessionBrowserBinding(s, "s1"), null);
+    assert.equal(findSessionBrowserEntry(s, "s1")?.headed, true);
+    await setSessionHeaded(dir, "s1", null);
+    assert.equal(readBrowserSettings(dir).sessions.s1, undefined);
+
+    // Alias lookup + relocation preserve the headed flag.
+    await setSessionHeaded(dir, "claude:abc-9", true);
+    s = readBrowserSettings(dir);
+    assert.equal(findSessionBrowserEntry(s, "abc-9")?.headed, true);
+    await relocateSessionBrowserBinding(dir, ["claude:abc-9"], "claude:real-9");
+    s = readBrowserSettings(dir);
+    assert.equal(s.sessions["claude:abc-9"], undefined);
+    assert.equal(s.sessions["claude:real-9"].headed, true);
+
+    // Clearing global headed falls back to env/default.
+    await setGlobalHeaded(dir, null);
+    assert.equal("headed" in readBrowserSettings(dir), false);
+    await assert.rejects(() => setGlobalHeaded(dir, "maybe"), /headed must be/);
+    await assert.rejects(() => setSessionHeaded(dir, "s2", 123), /headed must be/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

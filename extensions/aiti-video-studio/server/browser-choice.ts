@@ -11,6 +11,7 @@ import { existsSync } from "node:fs";
 import { agentDir as resolveAgentDir } from "@aiti-ai/ext-shared/paths";
 import {
   effectiveBrowserChoice,
+  effectiveBrowserHeaded,
   readBrowserSettings,
   resolveChromiumBrowser,
   type BrowserChoice,
@@ -50,6 +51,30 @@ export function currentBrowserSettings(): BrowserSettings {
 export function browserChoiceForSession(sessionId?: string | null, settings?: BrowserSettings): BrowserChoice {
   const s = settings ?? currentBrowserSettings();
   return effectiveBrowserChoice(s, sessionId).choice;
+}
+
+export function browserHeadedForSession(
+  sessionId?: string | null,
+  settings?: BrowserSettings,
+  env: NodeJS.ProcessEnv = process.env,
+): { headed: boolean; source: "session" | "global" | "env" | "default" } {
+  const s = settings ?? currentBrowserSettings();
+  return effectiveBrowserHeaded(s, sessionId, { env });
+}
+
+/** Effective headless flag for a job: VNC display (headed forced) > explicit
+ *  scene target.headless > session/global headed setting > env > headless. */
+export function resolveJobHeadless(opts: {
+  display?: string | null;
+  sceneHeadless?: boolean | null;
+  sessionId?: string | null;
+  settings?: BrowserSettings;
+  env?: NodeJS.ProcessEnv;
+} = {}): { headless: boolean; source: "vnc" | "scene" | "session" | "global" | "env" | "default" } {
+  if (String(opts.display || "").startsWith("vnc")) return { headless: false, source: "vnc" };
+  if (typeof opts.sceneHeadless === "boolean") return { headless: opts.sceneHeadless, source: "scene" };
+  const headed = browserHeadedForSession(opts.sessionId, opts.settings, opts.env);
+  return { headless: !headed.headed, source: headed.source };
 }
 
 export async function resolveChromiumForJob(opts: {

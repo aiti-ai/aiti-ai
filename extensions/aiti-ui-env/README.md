@@ -112,8 +112,15 @@ desktop section of the session picker is not rendered (the browser section works
   (`browsers/inspect`, up to 5s probe), and editable label/family/version fields (`PUT
   /api/browser-settings/custom`); Edge/Chrome are only detected from the system with official
   download/upgrade links when missing or too old.
+- **Browser window toggle (headed / debug)**: global default + per-session override in the
+  browser dialog (default headless). Emits `AITI_BROWSER_HEADLESS=1|0` and
+  `PLAYWRIGHT_MCP_HEADLESS=true|false` to bash / stdio MCP / external agent CLIs / `ppt-deck` /
+  `video-studio`; video scenes with an explicit `target.headless` keep their own value, and a VNC
+  display always forces headed. Without a saved global preference, startup
+  `AITI_BROWSER_HEADLESS=0` or `PLAYWRIGHT_MCP_HEADLESS=false` also enables headed mode (requires
+  a desktop or the aiti-ui-env virtual display / VNC on Linux).
 - Applies to: local pi sessions' bash / stdio MCP (`PLAYWRIGHT_MCP_BROWSER` /
-  `PLAYWRIGHT_MCP_EXECUTABLE_PATH`), external agent CLIs' global default, `aiti-video-studio`
+  `PLAYWRIGHT_MCP_EXECUTABLE_PATH`, `PLAYWRIGHT_MCP_HEADLESS`), external agent CLIs' global default, `aiti-video-studio`
   (job-level browser), `aiti-ppt` / `ppt-deck`. Already-connected MCP servers and running browsers
   are not migrated; changes apply to the next session / reconnect.
 - No startup probing or pre-download: a missing browser fails with guidance, and the user picks or

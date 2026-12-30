@@ -21,7 +21,7 @@
     "vite": "^6.4.6"
   },
   "dependencies": {
-    "@aiti-ai/ext-shared": "^0.1.62",
+    "@aiti-ai/ext-shared": "^0.1.64",
     "@aiti-ai/tts-polyphone": "^0.2.11",
     "@aiti-ai/widget-interaction": "^0.1.3",
     "diff": "^9.0.0",

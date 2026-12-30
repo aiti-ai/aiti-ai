@@ -1,17 +1,20 @@
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
   addCustomBrowser,
-  findSessionBrowserBinding,
+  findSessionBrowserEntry,
   relocateSessionBrowserBinding,
   browserEnvForChoice,
   BrowserSettingsError,
   effectiveBrowserChoice,
+  effectiveBrowserHeaded,
   getBrowserSettingsPath,
   readBrowserSettings,
   removeCustomBrowser,
   updateCustomBrowser,
   setGlobalBrowser,
+  setGlobalHeaded,
   setSessionBrowser,
+  setSessionHeaded,
   type BrowserChoice,
   type BrowserFamily,
   type BrowserSettings,
@@ -64,6 +67,38 @@ export async function setGlobalBrowserValue(agentDir: string, value: unknown): P
   return setGlobalBrowser(agentDir, value);
 }
 
+export function globalHeadedInfo(
+  agentDir: string = getAgentDir(),
+  processEnv: NodeJS.ProcessEnv = process.env,
+): { headed: boolean; source: "global" | "env" | "default" } {
+  const settings = readBrowserSettings(agentDir);
+  const resolved = effectiveBrowserHeaded(settings, null, { env: processEnv });
+  return { headed: resolved.headed, source: resolved.source === "session" ? "global" : resolved.source };
+}
+
+export async function setGlobalHeadedValue(agentDir: string, value: unknown): Promise<BrowserSettings> {
+  return setGlobalHeaded(agentDir, value);
+}
+
+/** Per-session headed override as returned by the API (null = follow global). */
+export function sessionHeadedValue(agentDir: string, sessionId: string): boolean | null {
+  if (!sessionId) return null;
+  const settings = readBrowserSettings(agentDir);
+  const headed = settings.sessions[sessionId]?.headed;
+  return typeof headed === "boolean" ? headed : null;
+}
+
+export async function setSessionHeadedValue(
+  agentDir: string,
+  sessionId: string,
+  value: boolean | null,
+): Promise<boolean | null> {
+  return serializeByKey(QUEUE_KEY, agentDir, async () => {
+    await setSessionHeaded(agentDir, sessionId, value);
+    return value;
+  });
+}
+
 export async function addCustomBrowserValue(
   agentDir: string,
   input: { label?: unknown; path?: unknown; family?: unknown; version?: unknown },
@@ -94,7 +129,7 @@ export function sessionBrowserEnvironment(
 ): Record<string, string> {
   const settings = readBrowserSettings(agentDir);
   const effective = effectiveBrowserChoice(settings, sessionId);
-  return browserEnvForChoice(effective.choice, settings, { env: processEnv }).env;
+  return browserEnvForChoice(effective.choice, settings, { env: processEnv, sessionId }).env;
 }
 
 export function currentGlobalBrowserChoice(agentDir: string = getAgentDir()): BrowserChoice {
@@ -112,9 +147,9 @@ export function explicitSessionBrowserEnvironment(
   processEnv: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> | null {
   const settings = readBrowserSettings(agentDir);
-  const match = findSessionBrowserBinding(settings, sessionId);
-  if (!match) return null;
-  return browserEnvForChoice(match.browser, settings, { env: processEnv }).env;
+  const entry = findSessionBrowserEntry(settings, sessionId);
+  if (!entry) return null;
+  return browserEnvForChoice(entry.browser ?? "default", settings, { env: processEnv, sessionId }).env;
 }
 
 export async function relocateSessionBrowserValues(

@@ -63,7 +63,7 @@ import { readProjectAssetText } from "./assets.ts";
 import { resolveProjectReadPath, resolveSharedRoot } from "./shared-root.ts";
 import { applyResolvedToScene, type ResolvedPlan } from "./plan.ts";
 import { widgetChannel, widgetInteractionEnabled, type WidgetInteractionChannel } from "./widget-interaction-channel.ts";
-import { browserChoiceForSession, resolveChromiumForJob, type JobBrowserInfo } from "./browser-choice.ts";
+import { browserChoiceForSession, resolveChromiumForJob, resolveJobHeadless, type JobBrowserInfo } from "./browser-choice.ts";
 
 export const JOBS_TOPIC = "aiti-video-studio:jobs";
 const KILL_TIMER_MS = 25 * 60_000; // hard watchdog for a stuck runner/compose
@@ -642,6 +642,17 @@ async function runPipeline(job: JobState, dir: string, scene: DemoScene, runDir:
       return;
     }
 
+    // Headed-window resolution: explicit scene target.headless wins; otherwise the
+    // session/global browser settings toggle (default headless) applies. A VNC
+    // display always forces headed.
+    const vncDisplay = job.display.startsWith("vnc");
+    const sceneHeadless = typeof scene.target.headless === "boolean" ? scene.target.headless : null;
+    const headlessResolution = resolveJobHeadless({ display: job.display, sceneHeadless, sessionId: opts.sessionId });
+    const jobHeadless = headlessResolution.headless;
+    if (!jobHeadless && !vncDisplay && sceneHeadless === null) {
+      job.warnings.push(`browser window: headed (${headlessResolution.source}; debugging mode from session environment)`);
+    }
+
     // ── phase 0: displays (service env usually has no DISPLAY) ──
     // desktop surface: host display for system-runner screen capture.
     if (desktop && job.display === "host" && !job.displayEnv) {
@@ -659,14 +670,14 @@ async function runPipeline(job: JobState, dir: string, scene: DemoScene, runDir:
     // browser surface live mode: the headed browser also needs a visible display.
     // The pi-web service runs without DISPLAY, so borrow the logged-in desktop's
     // X display (same probe as the desktop surface) before spawning the runner.
-    if (!desktop && opts.mode === "live" && job.display === "host" && !job.displayEnv && !process.env.DISPLAY && process.platform === "linux") {
+    if (!desktop && (opts.mode === "live" || jobHeadless === false) && job.display === "host" && !job.displayEnv && !process.env.DISPLAY && process.platform === "linux") {
       const hd = await resolveHostDisplay();
       if (!hd) {
-        setPhase(job, "error", "live mode needs a visible desktop, but no X display was found (env DISPLAY is empty, host display probe failed). Log into the desktop session on this machine (X11 or Wayland with Xwayland), set AITI_HOST_DISPLAY + XAUTHORITY for a non-standard display, or switch the run display to the aiti-ui-env virtual VNC desktop.");
+        setPhase(job, "error", "headed browser mode needs a visible desktop, but no X display was found (env DISPLAY is empty, host display probe failed). Log into the desktop session on this machine (X11 or Wayland with Xwayland), set AITI_HOST_DISPLAY + XAUTHORITY for a non-standard display, or switch the run display to the aiti-ui-env virtual VNC desktop (or turn off Show browser window).");
         return;
       }
       job.displayEnv = hd.env;
-      job.warnings.push(hd.warning || `live mode borrowed desktop display ${hd.display}`);
+      job.warnings.push(hd.warning || `headed browser borrowed desktop display ${hd.display}`);
       publish(job, { display: "host", displayName: hd.display });
     }
 
@@ -700,7 +711,7 @@ async function runPipeline(job: JobState, dir: string, scene: DemoScene, runDir:
         isMobile: (scene.target as { isMobile?: boolean }).isMobile === true,
         hasTouch: (scene.target as { hasTouch?: boolean }).hasTouch === true,
         viewport: scene.target.viewport || null,
-        headless: job.display.startsWith("vnc") ? false : scene.target.headless !== false,
+        headless: jobHeadless,
         display: job.display || "host",
         // Windows has no DISPLAY: the monitor rectangle drives window position and capture.
         displayMonitor: job.displayInfo?.monitor ?? null,
@@ -752,7 +763,7 @@ async function runPipeline(job: JobState, dir: string, scene: DemoScene, runDir:
       isMobile: (scene.target as { isMobile?: boolean }).isMobile === true,
       hasTouch: (scene.target as { hasTouch?: boolean }).hasTouch === true,
       viewport: scene.target.viewport || null,
-      headless: job.display.startsWith("vnc") ? false : scene.target.headless !== false,
+      headless: jobHeadless,
       display: job.display || "host",
       displayMonitor: job.displayInfo?.monitor ?? null,
       storageStateAbs: storageStateAbs || null,

@@ -25,7 +25,7 @@ const C = {
 };
 
 interface CustomEntry { id: string; label: string; path: string; family: string; version?: string }
-interface Settings { default: string; custom: CustomEntry[] }
+interface Settings { default: string; custom: CustomEntry[]; headed?: boolean }
 interface InstallState { kind: string; state: string; message?: string; error?: string; host?: string }
 interface CompatFields {
   compatible?: boolean;
@@ -170,6 +170,8 @@ export function BrowserSettingsDialog(props: {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [sessionBrowser, setSessionBrowser] = useState<string>("default");
+  const [headed, setHeaded] = useState(false);
+  const [sessionHeaded, setSessionHeaded] = useState<"default" | "headed" | "headless">("default");
   const [err, setErr] = useState<string | null>(null);
   const [formErr, setFormErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -196,12 +198,22 @@ export function BrowserSettingsDialog(props: {
       const s = sessionId ? getJson(`/api/sessions/${encodeURIComponent(sessionId)}/browser`) : Promise.resolve(null);
       const [settingsRes, catalogRes, sessionRes] = await Promise.all([p, c, s]);
       if (!alive.current) return;
-      if (settingsRes?.ok !== false) setSettings({ default: String(settingsRes?.default || "auto"), custom: Array.isArray(settingsRes?.custom) ? settingsRes.custom : [] });
+      if (settingsRes?.ok !== false) {
+        setSettings({
+          default: String(settingsRes?.default || "auto"),
+          custom: Array.isArray(settingsRes?.custom) ? settingsRes.custom : [],
+          headed: settingsRes?.headed === true,
+        });
+        setHeaded(settingsRes?.headed === true);
+      }
       if (catalogRes?.ok) {
         setCatalog(catalogRes);
         if (catalogRes.install) setInstallNote(catalogRes.install);
       }
-      if (sessionRes?.ok) setSessionBrowser(String(sessionRes.browser || "default"));
+      if (sessionRes?.ok) {
+        setSessionBrowser(String(sessionRes.browser || "default"));
+        setSessionHeaded(sessionRes.headed === true ? "headed" : sessionRes.headed === false ? "headless" : "default");
+      }
     } catch (e: any) {
       if (alive.current) setErr(String(e?.message || e));
     }
@@ -227,7 +239,10 @@ export function BrowserSettingsDialog(props: {
     setBusy("default:" + choice); setErr(null);
     try {
       const d = await sendJson("/api/browser-settings", "PUT", { default: choice });
-      if (d?.ok) setSettings({ default: String(d.default || choice), custom: Array.isArray(d.custom) ? d.custom : [] });
+      if (d?.ok) {
+        setSettings({ default: String(d.default || choice), custom: Array.isArray(d.custom) ? d.custom : [], headed: d.headed === true });
+        if (typeof d.headed === "boolean") setHeaded(d.headed);
+      }
       onChanged?.();
     } catch (e: any) { setErr(String(e?.message || e)); }
     finally { setBusy(null); }
@@ -238,7 +253,40 @@ export function BrowserSettingsDialog(props: {
     setBusy("session"); setErr(null);
     try {
       const d = await sendJson(`/api/sessions/${encodeURIComponent(sessionId)}/browser`, "PUT", { browser: choice });
-      if (d?.ok) setSessionBrowser(String(d.browser || choice));
+      if (d?.ok) {
+        setSessionBrowser(String(d.browser || choice));
+        if (typeof d.headed === "boolean") setSessionHeaded(d.headed ? "headed" : "headless");
+        else if (d.headed === null) setSessionHeaded("default");
+      }
+      onChanged?.();
+    } catch (e: any) { setErr(String(e?.message || e)); }
+    finally { setBusy(null); }
+  }
+
+  async function setGlobalHeaded(next: boolean) {
+    setBusy("headed"); setErr(null);
+    try {
+      const d = await sendJson("/api/browser-settings", "PUT", { headed: next });
+      if (d?.ok) {
+        const value = d.headed === true;
+        setHeaded(value);
+        setSettings((prev) => prev ? { ...prev, headed: value } : prev);
+      }
+      onChanged?.();
+    } catch (e: any) { setErr(String(e?.message || e)); }
+    finally { setBusy(null); }
+  }
+
+  async function setSessionHeadedChoice(value: "default" | "headed" | "headless") {
+    if (!sessionId) return;
+    setBusy("session-headed"); setErr(null);
+    try {
+      const payload = value === "default" ? null : value === "headed";
+      const d = await sendJson(`/api/sessions/${encodeURIComponent(sessionId)}/browser`, "PUT", { headed: payload });
+      if (d?.ok) {
+        setSessionHeaded(d.headed === true ? "headed" : d.headed === false ? "headless" : "default");
+        if (d?.browser) setSessionBrowser(String(d.browser));
+      }
       onChanged?.();
     } catch (e: any) { setErr(String(e?.message || e)); }
     finally { setBusy(null); }
@@ -471,6 +519,15 @@ export function BrowserSettingsDialog(props: {
                   {allChoices.map((c) => <option key={c} value={c}>{browserDisplayName(c, settings)}</option>)}
                 </select>
               </div>
+              <div style={{ fontSize: 10.5, color: C.muted, margin: "6px 0 3px" }}>{t("当前会话显示窗口")}</div>
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <select style={{ ...inputStyle, flex: 1 }} value={sessionHeaded} disabled={busy === "session-headed"}
+                  onChange={(e: any) => void setSessionHeadedChoice(String((e.target as HTMLSelectElement).value) as "default" | "headed" | "headless")}>
+                  <option value="default">{t("跟随全局") + " (" + (headed ? t("显示窗口") : t("无头")) + ")"}</option>
+                  <option value="headed">{t("显示窗口（Headed）")}</option>
+                  <option value="headless">{t("后台运行（Headless）")}</option>
+                </select>
+              </div>
             </>
           ) : null}
 
@@ -491,6 +548,18 @@ export function BrowserSettingsDialog(props: {
               );
             })}
           </div>
+
+          {sectionTitle(t("浏览器窗口显示"))}
+          <label style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "6px 8px", border: "1px solid " + C.border, borderRadius: 8, cursor: "pointer" }}>
+            <input type="checkbox" checked={headed} disabled={busy === "headed"}
+              onChange={(e: any) => void setGlobalHeaded(Boolean(e.target.checked))} style={{ marginTop: 2 }} />
+            <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <span style={{ fontWeight: 600 }}>{t("显示浏览器窗口（调试用 / headed）")}</span>
+              <span style={{ fontSize: 10.5, color: C.muted, lineHeight: 1.45 }}>
+                {t("关闭 = 无头（默认）；开启后 Playwright / MCP 会弹出可见窗口，便于观察调试过程。仅对之后启动的进程生效；Linux 无桌面需配合虚拟屏/VNC。")}
+              </span>
+            </span>
+          </label>
 
           {sectionTitle(t("浏览器清单"))}
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

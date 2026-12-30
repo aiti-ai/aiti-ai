@@ -149,3 +149,18 @@ export function ensureBrowserExecutable(opts = {}) {
   }
   return resolved;
 }
+
+/**
+ * Resolve whether Playwright should launch headless from AITI_BROWSER_HEADLESS.
+ * Values 1/true/yes/headless force headless; 0/false/no/headed force headed;
+ * anything else uses `fallback` (true = background/headless by default).
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {boolean} [fallback]
+ * @returns {boolean}
+ */
+export function browserHeadlessFromEnv(env = process.env, fallback = true) {
+  const raw = String(env?.AITI_BROWSER_HEADLESS ?? "").trim().toLowerCase();
+  if (raw === "1" || raw === "true" || raw === "yes" || raw === "headless") return true;
+  if (raw === "0" || raw === "false" || raw === "no" || raw === "headed") return false;
+  return fallback;
+}
