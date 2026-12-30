@@ -159,7 +159,7 @@ npm run lint
 
 開始開發功能前，請先閱讀[貢獻指南](../CONTRIBUTING.md)，了解哪些內容在範圍內以及 pull request 檢查清單。
 
-貢獻者指南：[國際化](./i18n.md)和[發布流程](./release.md)。
+貢獻者指南：[國際化](./i18n.md)和[參與貢獻](./CONTRIBUTING.zh-CN.md)。
 
 ## 儲存庫結構
 

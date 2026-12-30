@@ -15,7 +15,7 @@ areas that have regressed after past merges.
 | Divergence | Where |
 |---|---|
 | The npm package is `@aiti-ai/pi-web`, not upstream's package name. The UI is branded AITI Web; identities are centralized in `package.json` and `app/`. | `package.json`, `app/layout.tsx` |
-| A bundled extension tier ships inside the npm package: 70+ packages under `extensions/` load on first start, no per-extension installs. Upstream has web plugins and cards, not this tier. | `extensions/`, [docs/extensions.md](./extensions.md) |
+| A bundled extension tier ships inside the npm package: 80+ packages under `extensions/` load on first start, no per-extension installs. Upstream has web plugins and cards, not this tier. | `extensions/`, [docs/extensions.md](./extensions.md) |
 | The frozen in-repo `demo/` is gone. The live demo is a separate repository, and upstream's `demo/` directory must be dropped again on every upstream merge. | `AGENTS.md` (Architecture) |
 | Docker images come in `core` and `full` variants built from `docker/Dockerfile.core` / `Dockerfile.full`, with an entrypoint that starts pi-web, the bridge, GUI/VNC, ASR and the terminal in phases. Upstream's root `Dockerfile` remains for a minimal self-built image. | `docker/`, [docker/README.md](../docker/README.md) |
 

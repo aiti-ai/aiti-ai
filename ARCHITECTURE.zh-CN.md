@@ -1,6 +1,6 @@
 # AITI Web — 架构与仓库地图
 
-AITI Web（`@aiti-ai/pi-web`）是 [pi 编程智能体](https://github.com/earendil-works/pi)的自托管浏览器工作台，以 npm 包形式分发，内置 **70+ 个扩展**。本文梳理仓库结构、各部分的协作方式，并说明让内置扩展层成立的结构。随包分发的准确数量维护在（并由机器校验）[docs/extensions.md](./docs/extensions.md)。
+AITI Web（`@aiti-ai/pi-web`）是 [pi 编程智能体](https://github.com/earendil-works/pi)的自托管浏览器工作台，以 npm 包形式分发，内置 **80+ 个扩展**。本文梳理仓库结构、各部分的协作方式，并说明让内置扩展层成立的结构。随包分发的准确数量维护在（并由机器校验）[docs/extensions.md](./docs/extensions.md)。
 
 上游血缘：本仓是 [agegr/pi-web](https://github.com/agegr/pi-web)（pi 的浏览器界面）的 fork，由 [aiti](https://aiti.pw/) 生态扩展而来——见[为什么要 fork](./README.md#why-this-fork)。
 
@@ -39,7 +39,7 @@ extensions/_shared/ → published as @aiti-ai/ext-shared; runtime copy installed
 | `hooks/` | `useAgentSession`（会话生命周期、事件流、steering/followUp）、拖拽/缩放/i18n/更新 hooks。 |
 | `lib/` | 服务端+客户端核心：agent client/event wire、会话 reader 与 family（JSONL）、扩展 loader/registry/store（`lib/ext/`）、MCP host、模型缓存、i18n（en/zh-CN/zh-TW/ko）、base-path、安全/allowed-roots。 |
 | `bin/` | `pi-web` CLI：start/stop/status/update/open；`bundled-extensions-reconcile.js`（首启依赖 reconcile，见 §4）。 |
-| `extensions/` | **内置扩展层**——随 npm 包分发的 70+ 个扩展包（见 §3 与 [docs/extensions.md](./docs/extensions.md)）。 |
+| `extensions/` | **内置扩展层**——随 npm 包分发的 80+ 个扩展包（见 §3 与 [docs/extensions.md](./docs/extensions.md)）。 |
 | `patches/` | `patch-package` 补丁（next + pi-agent race fix），开发时由 `npm run setup` 应用。 |
 | `pi-plugins/` | 通过 agent `settings.json` 的 `packages` 列表接线的第一方 pi 插件：`pi-git-trace`、`pi-models-combo`、`pi-rpc-ui-bridge`、`pi-secret-vault`、`pi-session-search`、`pi-web-bridge`。 |
 | `integrations/` | 仓外前端：`vscode-ext`、`browser-ext`、`openclaw-web-ext`、`opencode-ext`、`dsh-secret-mask` / `dsh-web-ext` / `dsh-market`、`pi-web-desktop`、`aiti-desktop-widget`、`relay-worker`。 |

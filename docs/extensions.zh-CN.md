@@ -2,7 +2,7 @@
 
 > 使用指南（安装插件、显示位置、与终端的区别）：[在 Pi Web 里使用 pi 插件](./pi-plugins.zh-CN.md)。
 
-<!-- bundled-extensions: 78 -->
+<!-- bundled-extensions: 79 -->
 
 扩展体系是本 fork 相对上游 pi-web 最大的增量。它把浏览器界面变成宿主：扩展可以随 npm 包分发、放在 `~/.pi/web/extensions`，或来自已安装的 pi 包；它们能增加服务端路由、客户端面板、能力接管和智能体后端，而无需改 UI 源码。
 
@@ -12,7 +12,7 @@
 
 | 层 | 位置 | 说明 |
 |---|---|---|
-| bundled | `<pkgDir>/extensions/` | 随 `@aiti-ai/pi-web` 分发；70+ 个包；基线层。`PI_WEB_BUNDLED_EXTENSIONS_DIR` 可覆盖根目录。`extensions/demo`、`extensions/sm-demo-source`、`extensions/aiti-crash-fatal` 与 `_shared` 不随包。 |
+| bundled | `<pkgDir>/extensions/` | 随 `@aiti-ai/pi-web` 分发；80+ 个包；基线层。`PI_WEB_BUNDLED_EXTENSIONS_DIR` 可覆盖根目录。`extensions/demo`、`extensions/sm-demo-source`、`extensions/aiti-crash-fatal` 与 `_shared` 不随包。 |
 | user | `~/.pi/web/extensions/` | 安装或手工部署的扩展；`PI_WEB_EXTENSIONS_DIR` 可覆盖。 |
 | extra | `PI_WEB_EXTRA_EXTENSIONS_DIRS`（逗号分隔） | 有序的中间层，用于共享或团队目录。 |
 | dev | `<pkgDir>/dev-exts/` | 目录存在时才生效（开发检出）。 |

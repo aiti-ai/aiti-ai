@@ -239,7 +239,7 @@ irm https://aiti.pw/install.ps1 | iex                        # Windows PowerShel
 
 ## 为什么选 aiti？
 
-上游 [pi-web](https://github.com/agegr/pi-web) 是很优秀的 pi 本地界面。但做一个完整的 AI 开发工作台，光有界面不够：还需要扩展运行时、围绕 git 与队列的会话工具、服务隧道、页面级调试注入，以及 AI ↔ 页面 ↔ IDE 的深度协作。上游架构留不出这些层的空间，所以本 fork 把它们做成 **70+ 个内置扩展**随包分发。
+上游 [pi-web](https://github.com/agegr/pi-web) 是很优秀的 pi 本地界面。但做一个完整的 AI 开发工作台，光有界面不够：还需要扩展运行时、围绕 git 与队列的会话工具、服务隧道、页面级调试注入，以及 AI ↔ 页面 ↔ IDE 的深度协作。上游架构留不出这些层的空间，所以本 fork 把它们做成 **80+ 个内置扩展**随包分发。
 
 - **同一引擎，同一批会话**：引擎仍是 pi，共享 JSONL 会话与本机配置，上游文档描述的一切照常适用。pi CLI 与 pi IDE 扩展操作的是同一批会话。
 - **开箱即用**：装一次就得到整个工作台；扩展声明自己需要的宿主版本（`piWeb.host`），扩展管理器会拒绝需要更新宿主的安装，预发布扩展不会悄悄弄坏旧版本。
@@ -348,7 +348,7 @@ hooks/           客户端状态和交互 hooks
 lib/             会话、智能体、模型、文件、Git 和安全逻辑
 public/          静态资源和 PWA 文件
 bin/             npm CLI 入口及启动参数解析
-extensions/      内置扩展层（70+ 个包）
+extensions/      内置扩展层（80+ 个包）
 packages/        aiti-devtools 注入包与共享库
 pi-plugins/      第一方 pi 插件
 integrations/    VS Code、浏览器、OpenClaw、OpenCode、DSH、桌面前端

@@ -79,7 +79,7 @@
 
 | 路径 | 内容 |
 |---|---|
-| `extensions/` | 随包分发的扩展层（70+ 个包）。见 [docs/extensions.md](./extensions.md)。 |
+| `extensions/` | 随包分发的扩展层（80+ 个包）。见 [docs/extensions.md](./extensions.md)。 |
 | `packages/` | aiti-devtools 注入包（bridge、core、inject、适配器、agent connector）与共享库（secret mask/vault、TTS）。各自带 README。 |
 | `pi-plugins/` | 经 pi `settings.json` 包列表接线的第一方 pi 插件。各自带 README。 |
 | `integrations/` | 仓外前端：VS Code、浏览器、OpenClaw、OpenCode、DSH、桌面挂件、pi-web 桌面、relay worker。各自带 README。 |
@@ -91,6 +91,6 @@
 1. **新增文档必须登记到本索引**（状态与读者）。没有登记 = 没人找得到。
 2. **Fork 自有文档用英文，面向用户/贡献者的同时提供 `zh-CN` 对照**，同一次改动内保持同步；不新增其他语言。
 3. **上游派生文档的改动保持最小。**大段 fork 内容应放进本索引列出的 fork 自有文档，而不是塞进上游笔记。
-4. **数字只在一处为准。** [docs/extensions.md](./extensions.md) 带机器校验标记 `<!-- bundled-extensions: N -->`；其他文档写“70+”，避免数字腐烂。
+4. **数字只在一处为准。** [docs/extensions.md](./extensions.md) 带机器校验标记 `<!-- bundled-extensions: N -->`；其他文档写“80+”，避免数字腐烂。
 5. **不出现私有工作区、主机与凭据。** 本仓文档不得引用内部仓库、私有 registry、RFC1918 地址、家目录路径或安全事件叙事。
 6. **`node scripts/check-docs.mjs` 在 CI 中运行**，拦截相对链接失效、反引号里的死路径、私有面模式与过期的扩展计数。改完文档先本地跑一遍。

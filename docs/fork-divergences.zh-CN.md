@@ -9,7 +9,7 @@
 | 差异 | 位置 |
 |---|---|
 | npm 包名是 `@aiti-ai/pi-web`，界面上是 AITI Web 品牌；身份集中在 `package.json` 与 `app/`。 | `package.json`、`app/layout.tsx` |
-| 主包内置扩展层：`extensions/` 下 70+ 个包首启即加载，无需逐个安装。上游只有 web plugin 与卡片，没有这一层。 | `extensions/`、[docs/extensions.md](./extensions.md) |
+| 主包内置扩展层：`extensions/` 下 80+ 个包首启即加载，无需逐个安装。上游只有 web plugin 与卡片，没有这一层。 | `extensions/`、[docs/extensions.md](./extensions.md) |
 | 仓内冻结的 `demo/` 已移除，在线演示是独立仓库；每次合并上游都要再删一次上游的 `demo/`。 | `AGENTS.md`（Architecture） |
 | Docker 提供 `core` / `full` 两个变体，由 `docker/Dockerfile.core` / `Dockerfile.full` 构建；entrypoint 按阶段拉起 pi-web、bridge、GUI/VNC、ASR 与终端。上游的根 `Dockerfile` 保留，用于最小自建镜像。 | `docker/`、[docker/README.md](../docker/README.md) |
 

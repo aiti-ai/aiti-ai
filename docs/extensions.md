@@ -2,7 +2,7 @@
 
 > User guide (installing plugins, where they show up, differences from the terminal): [Using pi Plugins in Pi Web](./pi-plugins.md).
 
-<!-- bundled-extensions: 78 -->
+<!-- bundled-extensions: 79 -->
 
 The extension system is this fork's largest addition over upstream pi-web. It turns the browser
 UI into a host: extensions ship inside the npm package, live in `~/.pi/web/extensions`, or come
@@ -18,7 +18,7 @@ the intentional differences from upstream are listed in
 
 | Tier | Location | Notes |
 |---|---|---|
-| bundled | `<pkgDir>/extensions/` | Ships inside `@aiti-ai/pi-web`; 70+ packages; the baseline. `PI_WEB_BUNDLED_EXTENSIONS_DIR` overrides the root. `extensions/demo`, `extensions/sm-demo-source`, `extensions/aiti-crash-fatal` and `_shared` are not shipped. |
+| bundled | `<pkgDir>/extensions/` | Ships inside `@aiti-ai/pi-web`; 80+ packages; the baseline. `PI_WEB_BUNDLED_EXTENSIONS_DIR` overrides the root. `extensions/demo`, `extensions/sm-demo-source`, `extensions/aiti-crash-fatal` and `_shared` are not shipped. |
 | user | `~/.pi/web/extensions/` | Installed or hand-deployed extensions; `PI_WEB_EXTENSIONS_DIR` overrides. |
 | extra | `PI_WEB_EXTRA_EXTENSIONS_DIRS` (comma-separated) | Ordered middle tier for shared or team roots. |
 | dev | `<pkgDir>/dev-exts/` | Only when the directory exists (development checkouts). |

@@ -88,7 +88,7 @@ and [docs/extensions.md](./extensions.md).
 
 | Path | Content |
 |---|---|
-| `extensions/` | The bundled extension tier (70+ packages). See [docs/extensions.md](./extensions.md). |
+| `extensions/` | The bundled extension tier (80+ packages). See [docs/extensions.md](./extensions.md). |
 | `packages/` | aiti-devtools injection packages (bridge, core, inject, adapters, agent connector) and shared libraries (secret mask/vault, TTS). Each has its own README. |
 | `pi-plugins/` | First-party pi plugins wired through pi's `settings.json` package list. Each has its own README. |
 | `integrations/` | Out-of-tree front ends: VS Code, browser, OpenClaw, OpenCode, DSH, desktop widget, pi-web desktop, relay worker. Each has its own README. |

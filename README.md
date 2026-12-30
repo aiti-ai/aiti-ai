@@ -19,7 +19,7 @@
 
 <p align="center">
   Run pi, Claude Code, Codex, Qoder and any ACP agent side by side in one browser panel.
-  70+ extensions are built in: model management, secret masking, terminal / VNC / RDP,
+  80+ extensions are built in: model management, secret masking, terminal / VNC / RDP,
   IM remote control, service tunnels, sub-agents and a page-debugging toolchain.
   One command to install, browser-first, your data stays on your machine.
 </p>
@@ -65,7 +65,7 @@ Tokens and keys pasted into a prompt become placeholders before they reach the m
 </td>
 <td width="50%" valign="top">
 
-### 70+ extensions, zero setup
+### 80+ extensions, zero setup
 
 Sessions, git, terminal, VNC, RDP, IM channels, tunnels, speech, document viewers, prompts, usage dashboards… all bundled: `npm i -g` and the workbench is there, no per-extension installs.
 
@@ -240,7 +240,7 @@ If no model provider is configured yet, open the **Models** panel to sign in or 
 
 ## Why aiti?
 
-Upstream [pi-web](https://github.com/agegr/pi-web) is an excellent local UI for pi. Building a full AI development workbench needs more than a UI, though: an extension runtime, session tooling around git and queues, service tunnels, page-level debugging injection, and deep AI ↔ page ↔ IDE collaboration. Upstream's architecture didn't leave room for those layers, so this fork ships them as **70+ bundled extensions** that come with the package.
+Upstream [pi-web](https://github.com/agegr/pi-web) is an excellent local UI for pi. Building a full AI development workbench needs more than a UI, though: an extension runtime, session tooling around git and queues, service tunnels, page-level debugging injection, and deep AI ↔ page ↔ IDE collaboration. Upstream's architecture didn't leave room for those layers, so this fork ships them as **80+ bundled extensions** that come with the package.
 
 - **Same engine, same sessions** — the engine stays pi, with shared JSONL sessions and the same local configuration, so everything upstream documents still applies. pi CLI and pi IDE extensions operate the same sessions.
 - **Batteries included** — one install brings the whole workbench; extensions declare the host version they need (`piWeb.host`), and the extension manager refuses an install that requires a newer host, so a pre-release extension can't silently break an older install.
@@ -349,7 +349,7 @@ hooks/           Client state and interaction hooks
 lib/             Session, agent, model, file, Git, and security logic
 public/          Static assets and PWA files
 bin/             npm CLI entrypoint and launch option parsing
-extensions/      Bundled extension tier (70+ packages)
+extensions/      Bundled extension tier (80+ packages)
 packages/        aiti-devtools injection packages and shared libraries
 pi-plugins/      First-party pi plugins
 integrations/    VS Code, browser, OpenClaw, OpenCode, DSH, desktop front ends

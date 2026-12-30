@@ -4,7 +4,7 @@
 
 AITI Web (`@aiti-ai/pi-web`) is a self-hosted browser workbench for the
 [pi coding agent](https://github.com/earendil-works/pi), shipped as an npm package with
-**70+ bundled extensions**. This document maps the repository, explains how the pieces fit
+**80+ bundled extensions**. This document maps the repository, explains how the pieces fit
 together, and details the extension structure that makes the bundled tier work. The exact shipped
 count is maintained (and machine-checked) in [docs/extensions.md](./docs/extensions.md).
 
