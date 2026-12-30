@@ -357,6 +357,10 @@ test("refuses a project extension switch in an untrusted folder", async () => {
 });
 
 test("refuses to switch an extension the scope does not list", async () => {
+  // On Windows tmpdir() sits below the real home, whose .agents/skills the SDK's
+  // trust check walks as a project ancestor; trust this empty sandbox folder so
+  // the test reaches the scope check it is about (403 for untrusted is covered above).
+  if (process.platform === "win32") trustProject(cwd, agentDir);
   const settings = JSON.stringify({ packages: [], extensions: ["-extensions/other.ts"] });
   await writeFile(settingsPath, settings);
 
