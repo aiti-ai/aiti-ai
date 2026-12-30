@@ -1103,6 +1103,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   const [playerLibMsg, setPlayerLibMsg] = useState("");
   const [playerLibDel, setPlayerLibDel] = useState("");
   const [playerLibLoaded, setPlayerLibLoaded] = useState(false);
+  const [playerDetailLoading, setPlayerDetailLoading] = useState(false);
+  const [playerDetailFailed, setPlayerDetailFailed] = useState(false);
   const [playerBaseCode, setPlayerBaseCode] = useState<{ css: string; js: string } | null>(null);
   const [pubBusy, setPubBusy] = useState(false);
   const [pubMsg, setPubMsg] = useState("");
@@ -1135,6 +1137,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
   const [leftCollapsed, setLeftCollapsed] = useState<boolean>(readLeftCollapsed);
   const [splitDragging, setSplitDragging] = useState(false);
   const pptMainRef = useRef<HTMLDivElement | null>(null);
+  const splitDragCleanupRef = useRef<(() => void) | null>(null);
   const splitLeftPctRef = useRef(splitLeftPct);
   splitLeftPctRef.current = splitLeftPct;
   const autoTokenRef = useRef(0);
@@ -1346,16 +1349,25 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     setPlayerBase(null);
     void loadPlayers(exportOpts.player || "classic", true);
   }
-  async function selectPlayerEntry(p: PlayerEntry) {
+  async function selectPlayerEntry(p: PlayerEntry): Promise<boolean> {
     const seq = ++playerDetailSeqRef.current;
     playerBaseSeqRef.current++;
+    setPlayerDetailLoading(true);
+    setPlayerDetailFailed(false);
+    setPlayerBase(null);
     setPlayerLibSel(p.id);
     setPlayerLibNew(false);
     setPlayerDraft(draftFromPlayer(p));
     setPlayerLibMsg("");
     setPlayerLibDel("");
     const d = await fetchPlayerDetail(p.id);
-    if (seq !== playerDetailSeqRef.current || !d) return;
+    if (seq !== playerDetailSeqRef.current) return false;
+    if (!d) {
+      setPlayerDetailLoading(false);
+      setPlayerDetailFailed(true);
+      setPlayerLibMsg("加载播放器详情失败，请点击左侧播放器重试");
+      return false;
+    }
     const dp = d.player || {};
     const base = { css: String(d.baseCss || ""), js: String(d.baseJs || "") };
     const engine = dp.engine === "bespoke" ? "bespoke" : "classic";
@@ -1371,10 +1383,14 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
       css: String(dp.css || "") || base.css,
       js: String(dp.js || "") || base.js,
     } : cur);
+    setPlayerDetailLoading(false);
+    return true;
   }
   function startNewPlayer() {
     ++playerDetailSeqRef.current;
     playerBaseSeqRef.current++;
+    setPlayerDetailLoading(false);
+    setPlayerDetailFailed(false);
     setPlayerBase(null);
     setPlayerLibNew(true);
     setPlayerLibSel("");
@@ -1410,8 +1426,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
       await loadPlayers(d.player?.id, false);
-      if (d.player?.id) await selectPlayerEntry({ ...d.player, builtin: false });
-      setPlayerLibMsg(creating ? "已创建播放器" : "已保存修改");
+      const ok = d.player?.id ? await selectPlayerEntry({ ...d.player, builtin: false }) : false;
+      setPlayerLibMsg(ok ? (creating ? "已创建播放器" : "已保存修改") : "已保存，但加载播放器详情失败，请点击左侧播放器重试");
     } catch (e) {
       setPlayerLibMsg("保存失败：" + ((e as Error)?.message || e));
     } finally {
@@ -1430,8 +1446,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
       await loadPlayers(d.player?.id, false);
-      if (d.player) await selectPlayerEntry({ ...d.player, builtin: false });
-      setPlayerLibMsg("已复制到我的播放器");
+      const ok = d.player ? await selectPlayerEntry({ ...d.player, builtin: false }) : false;
+      setPlayerLibMsg(ok ? "已复制到我的播放器" : "已复制，但加载播放器详情失败，请点击左侧播放器重试");
     } catch (e) {
       setPlayerLibMsg("复制失败：" + ((e as Error)?.message || e));
     } finally {
@@ -1448,8 +1464,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
       if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
       if (exportOpts.player === id) patchExportOptions({ player: "classic" });
       await loadPlayers("classic", false);
-      await selectPlayerEntry({ id: "classic", builtin: true });
-      setPlayerLibMsg("已删除播放器");
+      const ok = await selectPlayerEntry({ id: "classic", builtin: true });
+      setPlayerLibMsg(ok ? "已删除播放器" : "已删除，但加载默认播放器详情失败");
     } catch (e) {
       setPlayerLibMsg("删除失败：" + ((e as Error)?.message || e));
     } finally {
@@ -2284,6 +2300,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
 
   useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
   useEffect(() => () => { esRef.current?.close(); esRef.current = null; }, []);
+  useEffect(() => () => { splitDragCleanupRef.current?.(); }, []);
 
   /** Refresh the current deck after element edits, keeping the current page. */
   async function reloadDeckKeepIndex(targetIndex?: number) {
@@ -4586,6 +4603,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
     if (e.pointerType === "mouse" && e.button !== 0) return;
     const main = pptMainRef.current;
     if (!main) return;
+    splitDragCleanupRef.current?.();
     e.preventDefault();
     const rect = main.getBoundingClientRect();
     if (!rect.width) return;
@@ -4606,7 +4624,9 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
       document.body.style.userSelect = "";
       setSplitDragging(false);
       try { localStorage.setItem(SPLIT_LEFT_KEY, String(splitLeftPctRef.current)); } catch { /* ignore */ }
+      if (splitDragCleanupRef.current === cleanup) splitDragCleanupRef.current = null;
     };
+    splitDragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", cleanup);
     window.addEventListener("pointercancel", cleanup);
@@ -5178,6 +5198,8 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
               {playerDraft ? (() => {
                 const selected = allPlayers().find((p) => p.id === playerLibSel);
                 const isPreset = !playerLibNew && !!selected?.builtin;
+                const formLocked = isPreset || playerLibBusy || playerDetailLoading || playerDetailFailed;
+                const codeLocked = playerLibBusy || playerDetailLoading || playerDetailFailed;
                 const accentFallback = playerDraft.engine === "classic" ? PLAYER_THEME_DEFAULT_ACCENT.classic : (PLAYER_THEME_DEFAULT_ACCENT[playerDraft.theme] || "#5b9cff");
                 const patchDraft = (patch: Partial<PlayerDraft>) => setPlayerDraft((prev) => prev ? { ...prev, ...patch } : prev);
                 return (
@@ -5188,17 +5210,17 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                       {!playerLibNew && selected ? <span className="ppt-muted">{selected.id}</span> : null}
                     </div>
                     {isPreset ? <div className="ppt-optssub">这是预置播放器，不能直接修改。点击「复制到我的播放器」创建一个可编辑副本。</div> : null}
-                    <label className="ppt-newfield"><span>名称</span><input value={playerDraft.name} disabled={isPreset || playerLibBusy} onChange={(e: any) => patchDraft({ name: (e.target as HTMLInputElement).value })} /></label>
-                    <label className="ppt-newfield"><span>描述</span><input value={playerDraft.description} disabled={isPreset || playerLibBusy} onChange={(e: any) => patchDraft({ description: (e.target as HTMLInputElement).value })} /></label>
+                    <label className="ppt-newfield"><span>名称</span><input value={playerDraft.name} disabled={formLocked} onChange={(e: any) => patchDraft({ name: (e.target as HTMLInputElement).value })} /></label>
+                    <label className="ppt-newfield"><span>描述</span><input value={playerDraft.description} disabled={formLocked} onChange={(e: any) => patchDraft({ description: (e.target as HTMLInputElement).value })} /></label>
                     <div className="ppt-plibrow2">
                       <label className="ppt-newfield"><span>基础引擎</span>
-                        <select value={playerDraft.engine} disabled={isPreset || playerLibBusy} onChange={(e: any) => applyDraftPatch({ engine: (e.target as HTMLSelectElement).value })}>
+                        <select value={playerDraft.engine} disabled={formLocked} onChange={(e: any) => applyDraftPatch({ engine: (e.target as HTMLSelectElement).value })}>
                           <option value="classic">Classic（底部控制条）</option>
                           <option value="bespoke">Bespoke（极简 HUD / 概览）</option>
                         </select>
                       </label>
                       <label className="ppt-newfield"><span>主题</span>
-                        <select value={playerDraft.theme} disabled={isPreset || playerLibBusy || playerDraft.engine === "classic"} onChange={(e: any) => applyDraftPatch({ theme: (e.target as HTMLSelectElement).value })}>
+                        <select value={playerDraft.theme} disabled={formLocked || playerDraft.engine === "classic"} onChange={(e: any) => applyDraftPatch({ theme: (e.target as HTMLSelectElement).value })}>
                           {playerDraft.engine === "classic" ? <option value="default">经典默认</option> : Object.entries(PLAYER_THEME_LABEL).filter(([k]) => k !== "default").map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                         </select>
                       </label>
@@ -5206,51 +5228,51 @@ export function PptPanel({ onClose, cwd, filePath, embedded, sessionId }: { onCl
                     <div className="ppt-plibrow2">
                       <label className="ppt-newfield"><span>主色（可选）</span>
                         <span className="ppt-plibcolor">
-                          <input type="color" value={playerDraft.accent || accentFallback} disabled={isPreset || playerLibBusy} onChange={(e: any) => applyDraftPatch({ accent: (e.target as HTMLInputElement).value })} />
-                          <input value={playerDraft.accent} placeholder={`默认 ${accentFallback}`} disabled={isPreset || playerLibBusy} onChange={(e: any) => applyDraftPatch({ accent: (e.target as HTMLInputElement).value })} />
-                          <button type="button" className="ppt-btn" disabled={isPreset || playerLibBusy || !playerDraft.accent} onClick={() => applyDraftPatch({ accent: "" })}>默认</button>
+                          <input type="color" value={playerDraft.accent || accentFallback} disabled={formLocked} onChange={(e: any) => applyDraftPatch({ accent: (e.target as HTMLInputElement).value })} />
+                          <input value={playerDraft.accent} placeholder={`默认 ${accentFallback}`} disabled={formLocked} onChange={(e: any) => applyDraftPatch({ accent: (e.target as HTMLInputElement).value })} />
+                          <button type="button" className="ppt-btn" disabled={formLocked || !playerDraft.accent} onClick={() => applyDraftPatch({ accent: "" })}>默认</button>
                         </span>
                       </label>
                       <label className="ppt-newfield"><span>自动播放间隔（ms）</span>
-                        <input type="number" min={1000} step={500} value={playerDraft.config.autoplayMs ?? 5000} disabled={isPreset || playerLibBusy} onChange={(e: any) => applyDraftPatch({ config: { ...playerDraft.config, autoplayMs: Number((e.target as HTMLInputElement).value) || 5000 } })} />
+                        <input type="number" min={1000} step={500} value={playerDraft.config.autoplayMs ?? 5000} disabled={formLocked} onChange={(e: any) => applyDraftPatch({ config: { ...playerDraft.config, autoplayMs: Number((e.target as HTMLInputElement).value) || 5000 } })} />
                       </label>
                     </div>
                     <div className="ppt-plibchecks">
                       {([['autoplay','自动播放'],['hudAutoHide','自动隐藏 HUD'],['showTimer','显示计时器'],['loop','循环播放'],['voice','语音默认开启']] as Array<[keyof PlayerDraft['config'], string]>).map(([k, label]) => (
-                        <label key={k}><input type="checkbox" checked={playerDraft.config[k] === undefined ? (k === 'hudAutoHide' || k === 'showTimer' || k === 'voice') : !!playerDraft.config[k]} disabled={isPreset || playerLibBusy} onChange={(e: any) => applyDraftPatch({ config: { ...playerDraft.config, [k]: (e.target as HTMLInputElement).checked } })} /> {label}</label>
+                        <label key={k}><input type="checkbox" checked={playerDraft.config[k] === undefined ? (k === 'hudAutoHide' || k === 'showTimer' || k === 'voice') : !!playerDraft.config[k]} disabled={formLocked} onChange={(e: any) => applyDraftPatch({ config: { ...playerDraft.config, [k]: (e.target as HTMLInputElement).checked } })} /> {label}</label>
                       ))}
                     </div>
                     {isPreset ? (
                       <>
-                        <div className="ppt-plibcodehead"><span>CSS</span><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerDraft.css || "", "CSS")}>复制 CSS</button></div>
+                        <div className="ppt-plibcodehead"><span>CSS</span><button type="button" className="ppt-btn" disabled={playerDetailLoading || playerDetailFailed} onClick={() => copyPlayerCode(playerDraft.css || "", "CSS")}>复制 CSS</button></div>
                         <textarea className="ppt-plibta" readOnly value={playerDraft.css || "加载中…"} />
-                        <div className="ppt-plibcodehead"><span>JS</span><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerDraft.js || "", "JS")}>复制 JS</button></div>
+                        <div className="ppt-plibcodehead"><span>JS</span><button type="button" className="ppt-btn" disabled={playerDetailLoading || playerDetailFailed} onClick={() => copyPlayerCode(playerDraft.js || "", "JS")}>复制 JS</button></div>
                         <textarea className="ppt-plibta" readOnly value={playerDraft.js || "加载中…"} />
                       </>
                     ) : (
                       <>
-                        <div className="ppt-plibcodehead"><span>CSS</span><span className="ppt-plibcodebtns"><button type="button" className="ppt-btn" disabled={!playerBaseCode || playerDraft.css === playerBaseCode.css} onClick={() => resetPlayerCode("css")}>重置</button><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerDraft.css || "", "CSS")}>复制</button></span></div>
-                        <textarea className="ppt-plibta" spellCheck={false} value={playerDraft.css} disabled={playerLibBusy} onChange={(e: any) => patchDraft({ css: (e.target as HTMLTextAreaElement).value })} />
-                        <div className="ppt-plibcodehead"><span>JS</span><span className="ppt-plibcodebtns"><button type="button" className="ppt-btn" disabled={!playerBaseCode || playerDraft.js === playerBaseCode.js} onClick={() => resetPlayerCode("js")}>重置</button><button type="button" className="ppt-btn" onClick={() => copyPlayerCode(playerDraft.js || "", "JS")}>复制</button></span></div>
-                        <textarea className="ppt-plibta" spellCheck={false} value={playerDraft.js} disabled={playerLibBusy} onChange={(e: any) => patchDraft({ js: (e.target as HTMLTextAreaElement).value })} />
+                        <div className="ppt-plibcodehead"><span>CSS</span><span className="ppt-plibcodebtns"><button type="button" className="ppt-btn" disabled={codeLocked || !playerBaseCode || playerDraft.css === playerBaseCode.css} onClick={() => resetPlayerCode("css")}>重置</button><button type="button" className="ppt-btn" disabled={playerDetailLoading || playerDetailFailed} onClick={() => copyPlayerCode(playerDraft.css || "", "CSS")}>复制</button></span></div>
+                        <textarea className="ppt-plibta" spellCheck={false} value={playerDraft.css} disabled={codeLocked} placeholder={playerDetailLoading ? "加载中…" : playerDetailFailed ? "加载失败，请点击左侧播放器重试" : ""} onChange={(e: any) => patchDraft({ css: (e.target as HTMLTextAreaElement).value })} />
+                        <div className="ppt-plibcodehead"><span>JS</span><span className="ppt-plibcodebtns"><button type="button" className="ppt-btn" disabled={codeLocked || !playerBaseCode || playerDraft.js === playerBaseCode.js} onClick={() => resetPlayerCode("js")}>重置</button><button type="button" className="ppt-btn" disabled={playerDetailLoading || playerDetailFailed} onClick={() => copyPlayerCode(playerDraft.js || "", "JS")}>复制</button></span></div>
+                        <textarea className="ppt-plibta" spellCheck={false} value={playerDraft.js} disabled={codeLocked} placeholder={playerDetailLoading ? "加载中…" : playerDetailFailed ? "加载失败，请点击左侧播放器重试" : ""} onChange={(e: any) => patchDraft({ js: (e.target as HTMLTextAreaElement).value })} />
                       </>
                     )}
                     {playerLibMsg ? <div className="ppt-plibmsg">{playerLibMsg}</div> : null}
                     <div className="ppt-plibactions">
                       {isPreset ? (
                         <>
-                          <button type="button" className="ppt-btn primary" disabled={playerLibBusy} onClick={() => clonePlayerEntry(playerLibSel)}>复制到我的播放器</button>
+                          <button type="button" className="ppt-btn primary" disabled={playerLibBusy || playerDetailLoading || playerDetailFailed} onClick={() => clonePlayerEntry(playerLibSel)}>复制到我的播放器</button>
                           <button type="button" className="ppt-btn" disabled={playerLibBusy} onClick={() => usePlayerEntry(playerLibSel)}>用于生成站点</button>
                         </>
                       ) : playerLibNew ? (
                         <>
-                          <button type="button" className="ppt-btn primary" disabled={playerLibBusy || !playerDraft.name.trim()} onClick={savePlayerDraft}>{playerLibBusy ? "创建中…" : "创建播放器"}</button>
-                          <button type="button" className="ppt-btn" disabled={playerLibBusy} onClick={() => { setPlayerLibNew(false); const f = allPlayers()[0]; if (f) selectPlayerEntry(f); else setPlayerDraft(null); }}>取消</button>
+                          <button type="button" className="ppt-btn primary" disabled={playerLibBusy || playerDetailLoading || playerDetailFailed || !playerDraft.name.trim()} onClick={savePlayerDraft}>{playerLibBusy ? "创建中…" : "创建播放器"}</button>
+                          <button type="button" className="ppt-btn" disabled={playerLibBusy || playerDetailLoading || playerDetailFailed} onClick={() => { setPlayerLibNew(false); const f = allPlayers()[0]; if (f) void selectPlayerEntry(f); else setPlayerDraft(null); }}>取消</button>
                         </>
                       ) : (
                         <>
-                          <button type="button" className="ppt-btn primary" disabled={playerLibBusy || !playerDraft.name.trim()} onClick={savePlayerDraft}>{playerLibBusy ? "保存中…" : "保存修改"}</button>
-                          <button type="button" className="ppt-btn" disabled={playerLibBusy} onClick={() => clonePlayerEntry(playerLibSel)}>复制一份</button>
+                          <button type="button" className="ppt-btn primary" disabled={playerLibBusy || playerDetailLoading || playerDetailFailed || !playerDraft.name.trim()} onClick={savePlayerDraft}>{playerLibBusy ? "保存中…" : "保存修改"}</button>
+                          <button type="button" className="ppt-btn" disabled={playerLibBusy || playerDetailLoading || playerDetailFailed} onClick={() => clonePlayerEntry(playerLibSel)}>复制一份</button>
                           <button type="button" className={"ppt-btn" + (playerLibDel === playerLibSel ? " danger" : "")} disabled={playerLibBusy} onClick={() => deletePlayerEntry(playerLibSel)}>{playerLibDel === playerLibSel ? "确认删除？" : "删除"}</button>
                           <button type="button" className="ppt-btn" disabled={playerLibBusy} onClick={() => usePlayerEntry(playerLibSel)}>用于生成站点</button>
                         </>
