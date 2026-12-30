@@ -106,3 +106,36 @@ test("a basePath deployment opens inner routes with basePath-prefixed channel UR
   await until(read, /c:1\ndata: \{"type":"missing","id":"basepath-probe"\}\n\n/);
   connection.abort();
 });
+
+test("the page event bus event stream rides the hub as a channel", async (t) => {
+  const previous = globalThis.__piWebExt;
+  const eventBus = await jiti.import("../../../extensions/aiti-event-bus/index.ts");
+  let apiCalled = null;
+  globalThis.__piWebExt = {
+    extensions: new Map(),
+    matchExtensionPath: (segments) => segments[0] === "aiti-event-bus" ? { id: "aiti-event-bus", rest: segments.slice(1) } : null,
+    api: async (req, path) => {
+      apiCalled = { method: req.method, path };
+      if (path.join("/") !== "aiti-event-bus/events") return null;
+      return eventBus.default.server.api(req, { path: path.slice(1), method: req.method });
+    },
+  };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.__piWebExt;
+    else globalThis.__piWebExt = previous;
+  });
+  const connection = new AbortController();
+  const hub = "fedcba9876543210fedcba9876543210";
+  const request = new NextRequest(`http://127.0.0.1:30141/api/streams?id=${hub}`, {
+    method: "POST",
+    body: JSON.stringify({ open: [{ channel: 1, url: "/api/extensions/aiti-event-bus/events" }] }),
+    headers: { "Content-Type": "application/json", Host: "127.0.0.1:30141" },
+    signal: connection.signal,
+  });
+  const response = await POST(request);
+  assert.equal(response.status, 200);
+  const read = drain(response);
+  await until(read, /c:1\nevent: hello\ndata: \{"conn":"c_[^"]+","busId":"bus_[^"]+"\}\n\n/);
+  assert.deepEqual(apiCalled, { method: "GET", path: ["aiti-event-bus", "events"] });
+  connection.abort();
+});

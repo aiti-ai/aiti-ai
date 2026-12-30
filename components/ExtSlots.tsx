@@ -15,6 +15,7 @@
 import { Component, createElement, memo, forwardRef, useContext, useReducer, useImperativeHandle, useId, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { apiUrl } from "@/lib/base-path";
+import { openEventStream as openSharedEventStream } from "@/lib/shared-event-source";
 import { getSessionSnapshot } from "@/lib/pi-web-session-store";
 import { getHostApi, type OpenFileOptions, type OpenFolderOptions } from "@/lib/ext/host-api";
 import { registerComposerEnhancement, getComposerTrashWriter } from "@/lib/composer/bus";
@@ -177,6 +178,9 @@ export interface ExtClientContext {
    */
   translateItemText?(extId: string | undefined, text: string | undefined): string;
   apiUrl(path: string): string;
+  /** Open one of the host's own event-stream routes on the page's shared transport
+   *  (SharedWorker `/api/streams` when available, plain EventSource otherwise). */
+  openEventStream?(url: string): ReturnType<typeof openSharedEventStream>;
   registerItems(slot: ExtSlotName, items: Array<{ id: string; render?: (props: ExtRenderProps) => ReactNode; meta?: Record<string, unknown>; feature?: string }>): void;
   /** Returns a disposer: calling it removes exactly this registration (DSH effect semantics; used for HMR invalidation). */
   disposeItems(slot: ExtSlotName, ids: string[]): void;
@@ -681,6 +685,7 @@ function makeClientContext(ext: ManifestExt): ExtClientContext {
     createPortal: (children, container) => createPortal(children, container),
     t: translate,
     apiUrl,
+    openEventStream: (url) => openSharedEventStream(url),
     renderSlot: (name, props) => createElement(ExtSlot, {
       name,
       currentSession: props?.currentSession ?? getSessionSnapshot().session ?? null,

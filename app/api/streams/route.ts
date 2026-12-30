@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GET as agentEvents } from "@/app/api/agent/[id]/events/route";
+import { GET as extensionEvents } from "@/app/api/extensions/[...path]/route";
 import { handleStreamHubFileWatch } from "@/app/api/files/[...path]/route";
 import { GET as terminalEvents } from "@/app/api/terminal/events/route";
 import { getStreamHub, openStreamHub } from "@/lib/stream-hub";
@@ -34,6 +35,9 @@ async function answer(url: string, request: NextRequest, signal: AbortSignal): P
     return agentEvents(inner, { params: Promise.resolve({ id: rest[0] }) });
   }
   if (api === "api" && area === "terminal" && rest.length === 1 && rest[0] === "events") return terminalEvents(inner);
+  if (api === "api" && area === "extensions" && rest.length === 2 && rest[0] === "aiti-event-bus" && rest[1] === "events") {
+    return extensionEvents(inner, { params: Promise.resolve({ path: rest }) });
+  }
   if (api === "api" && area === "files" && inner.nextUrl.searchParams.get("type") === "watch") {
     return handleStreamHubFileWatch(inner, rest, "watch");
   }
