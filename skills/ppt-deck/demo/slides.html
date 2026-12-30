@@ -41,13 +41,29 @@
   th { background: #0f3460; color: #fff; }
   tr:nth-child(even) td { background: #f7f9fd; }
 </style>
+<style data-ppt-elements="1">
+ppt-background { position: absolute; inset: 0; z-index: -1; display: block; pointer-events: none; }
+.slide:has(> ppt-background) { isolation: isolate; }
+ppt-header, ppt-footer { position: absolute; display: block; box-sizing: border-box; margin: 0; padding: 0; font-family: inherit; font-size: 24px; line-height: 1.25; color: #111111; opacity: .62; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; z-index: 9; left: 96px; width: 30%; text-align: left; }
+ppt-header { top: 44px; }
+ppt-footer { bottom: 44px; }
+ppt-header[align="center"], ppt-footer[align="center"] { left: 35%; text-align: center; }
+ppt-header[align="right"], ppt-footer[align="right"] { left: auto; right: 96px; text-align: right; }
+ppt-header .ppt-el, ppt-footer .ppt-el { display: inline; }
+ppt-page-number { display: inline; white-space: nowrap; font-variant-numeric: tabular-nums; }
+ppt-page-number[hidden] { display: none !important; }
+.slide > ppt-page-number { position: absolute; z-index: 9; pointer-events: none; font-family: inherit; font-size: 24px; line-height: 1.25; color: #111111; opacity: .62; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.slide > ppt-page-number:not([hidden]) { right: 96px; bottom: 44px; }
+ppt-narration { display: none !important; }
+</style>
 </head>
 <body>
   <section class="slide title-slide" data-pptx-notes="开场：介绍本次分享主题">
     <div class="accent"></div>
     <h1>AI 生成演示文稿<br>HTML → PPT 流水线调研</h1>
     <p class="sub">2026 · 调研报告</p>
-  </section>
+  
+  <ppt-narration source="tts" duration="6000">大家好。这次分享的主题是 AI 生成演示文稿：HTML 到 PPT 的流水线调研。[[pause 0.8]]</ppt-narration></section>
 
   <section class="slide">
     <h2>为什么要 HTML 先行</h2>
@@ -58,7 +74,8 @@
       <li>可版本化、可 diff、可回滚</li>
     </ul>
     <div class="footer">01 / 03</div>
-  </section>
+  
+  <ppt-narration source="tts" duration="8000">为什么选择 HTML 先行？因为 HTML 和 CSS 是 AI 最擅长的布局语言，迭代快，还能一次生成、多端复用。</ppt-narration></section>
 
   <section class="slide">
     <h2>两条转换路线</h2>
@@ -73,7 +90,8 @@
       </div>
     </div>
     <div class="footer">02 / 03</div>
-  </section>
+  
+  <ppt-narration source="tts" duration="8000">转换路线主要有两条：截图路线保真度最高，但文字不可编辑；可编辑路线把 DOM 映射成原生文本框和形状，方便二次修改。</ppt-narration></section>
 
   <section class="slide">
     <h2>候选框架对比</h2>
@@ -85,6 +103,7 @@
       <tr><td>PptxGenJS</td><td>JS API</td><td>是</td><td>是（需写代码）</td></tr>
     </table>
     <div class="footer">03 / 03</div>
-  </section>
+  
+  <ppt-narration source="tts" duration="8000">最后对比几个候选框架：dom-to-pptx 对可编辑 PPTX 支持最完整，其他方案各有侧重。</ppt-narration></section>
 </body>
 </html>
