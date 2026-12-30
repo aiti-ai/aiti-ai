@@ -126,6 +126,9 @@ This extension is part of the **aiti** ecosystem — a personal AI development w
   `<stem>-<hash8>.ppt.assets/` (hash-named, `meta.json` records the source filename; rename moves
   the dir and rewrites references; copying creates its own copy). The publish/generate-site dialog
   has an **inline everything as data URL** option for a single-file site (`--inline-assets`).
+  These conventions are not restrictions for AI: AI is free to reorganize this information
+  according to its own needs (for example inline elements, shared CSS or custom structures), as
+  long as the final rendering and exports remain correct.
 
 ## Requirements
 
