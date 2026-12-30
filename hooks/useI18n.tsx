@@ -35,6 +35,13 @@ function readInitialLocale(): Locale {
   return resolveBrowserLocale(window.navigator.languages.length ? window.navigator.languages : [window.navigator.language]);
 }
 
+// The reader's pack is asked for with the page's scripts, not once the page has hydrated:
+// `showLocale()` takes the same load, or asks again after a failed one.
+if (typeof window !== "undefined") {
+  const initial = readInitialLocale();
+  if (initial !== "en") loadLocale(initial).catch(() => {});
+}
+
 /**
  * Provides the Pi Web UI locale state and translation capability.
  *

@@ -167,6 +167,8 @@ export function AgentsConfig({
   const [error, setError] = useState<string | null>(null);
   const [builtInEnabled, setBuiltInEnabled] = useState(false);
   const [maxConcurrent, setMaxConcurrent] = useState(10);
+  /** The limit in effect, which the box goes back to when a new one is refused. */
+  const [savedMaxConcurrent, setSavedMaxConcurrent] = useState(10);
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
@@ -259,7 +261,10 @@ export function AgentsConfig({
         const data = await readJsonOrThrow<Partial<SubagentSettingsResponse>>(response);
         if (typeof data.enabled !== "boolean") throw new Error(`HTTP ${response.status}`);
         setBuiltInEnabled(data.enabled);
-        if (typeof data.maxConcurrent === "number") setMaxConcurrent(data.maxConcurrent);
+        if (typeof data.maxConcurrent === "number") {
+          setMaxConcurrent(data.maxConcurrent);
+          setSavedMaxConcurrent(data.maxConcurrent);
+        }
       } catch (cause) {
         if (controller.signal.aborted) return;
         setSettingsError(cause instanceof Error ? cause.message : String(cause));
@@ -481,8 +486,8 @@ export function AgentsConfig({
   };
 
   const updateMaxConcurrent = async (value: number) => {
-    setMaxConcurrent(value);
     setSettingsError(null);
+    if (value === savedMaxConcurrent) return;
     try {
       const response = await fetch(apiUrl("/api/subagents/settings"), {
         method: "PUT",
@@ -492,8 +497,10 @@ export function AgentsConfig({
       const data = await readJsonOrThrow<Partial<SubagentSettingsResponse>>(response);
       if (typeof data.maxConcurrent !== "number") throw new Error(`HTTP ${response.status}`);
       setMaxConcurrent(data.maxConcurrent);
+      setSavedMaxConcurrent(data.maxConcurrent);
     } catch (cause) {
       setSettingsError(cause instanceof Error ? cause.message : String(cause));
+      setMaxConcurrent(savedMaxConcurrent);
     }
   };
 

@@ -3,6 +3,7 @@
 ## Status
 
 Accepted. Implemented in `packaging/phone-access` and both launchers.
+Amended 2026-12-30: three of the four default nodes relay.
 
 ## Context
 
@@ -52,9 +53,15 @@ Web at the phone's own `127.0.0.1`.
   `easytier-core` and serve the setup page. The launchers hold the switch, the
   password and the process. A page, not a native window, because the apps have
   none and the page is one to write and test.
-- **The default nodes introduce, and relay nothing.** Both sides connect to
+- **The default nodes introduce, and three of them relay.** Both sides connect to
   each, so one may be down. Every phone's configuration holds them, so they
   are names, behind which a server can move without a phone being set up again.
+  Each is reached over TCP and UDP at once: a line can be bad for one alone.
+  `a.xdde.de` only introduces. The others also carry what finds no direct
+  way, encrypted with the network's secret, and only for networks named
+  `pi-web-*` (`newKey()`). Such a node's own `--network-name` has to match its
+  `--relay-network-whitelist` too: otherwise EasyTier 2.7.2 has everyone avoid
+  it, and the traffic may go to `a.xdde.de`, which drops it.
 - **Npcap's `Packet.dll` stays out.** `easytier-core.exe` links to it for a
   transport not used here, and its license does not let Pi Web pass it on, so
   `packaging/easytier/packet-stub` stands in.
@@ -62,8 +69,9 @@ Web at the phone's own `127.0.0.1`.
 ## Consequences
 
 - About 10 MB more per zip.
-- Two devices behind strict NATs may not connect. The page then says that no
-  phone is connected directly; the docs name the alternatives.
+- Two devices behind strict NATs go through a node, which is slower. The page
+  then says that no phone is connected directly, since it counts only those;
+  the docs name the alternatives.
 - The npm package and the Docker image do not have it: there, a VPN or a
   reverse proxy stays the answer.
 - The phone's part (EasyTier's screens, the paste) is EasyTier's and can change.

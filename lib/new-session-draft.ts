@@ -22,7 +22,7 @@ import {
   type ChatDraftImage,
   type DraftSnapshot,
 } from "./composer/draft-api.ts";
-import { parkedNewSessionDraftKey } from "./draft-store.ts";
+import { parkedNewSessionDraftKey } from "@/lib/draft-store";
 import { MAX_ATTACHED_IMAGES, isBase64ImageWithinLimits } from "./image-attachments.ts";
 import type { DelayedSendValue } from "./delayed-send.ts";
 import { getChatOptions, subscribeChatOptions, type ChatOptionsSnapshot } from "./chat-options-store.ts";

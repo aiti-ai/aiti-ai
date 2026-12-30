@@ -10,6 +10,7 @@
 
 import type { SessionEntry } from "@/lib/types";
 import { shortenText } from "./text-cut.ts";
+import { skillExpansionToCommand } from "./slash-display.ts";
 
 export interface SessionMarkdownResult {
   /** The transcript: the beginning, the omitted note when cut, the recent end. */
@@ -68,14 +69,15 @@ function textOf(block: ContentBlock): string | null {
   return block.type === "text" && typeof block.text === "string" ? block.text : null;
 }
 
-/** A user message's text, with images named (their bytes never enter the quote). */
+/** A user message's text, with images named (their bytes never enter the quote) and a skill as
+ *  the `/skill:` command that was typed, without the skill's own text. */
 function userText(content: MessageContent): string {
-  if (typeof content === "string") return content.trim();
+  if (typeof content === "string") return (skillExpansionToCommand(content) ?? content).trim();
   const blocks = contentBlocks(content);
   const parts: string[] = [];
   for (const block of blocks) {
     const text = textOf(block);
-    if (text) parts.push(text);
+    if (text) parts.push(skillExpansionToCommand(text) ?? text);
   }
   if (blocks.some((block) => block.type === "image")) parts.push("[image]");
   return parts.join("\n").trim();

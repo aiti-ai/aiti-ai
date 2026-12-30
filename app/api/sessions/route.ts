@@ -136,9 +136,10 @@ export async function GET(req: Request) {
     }
     // running = local runtime + backend sessions alive and executing + TUI bridges (visible even when unclaimed)
     const runningSessionIds = [...new Set([...getRunningRpcSessionIds(), ...getRunningHandleIds(), ...getBridgeRunningIds()])];
-    // A summary answer is not kept: the page's next load asks for the whole list.
+    // A summary has its token too: the page then asks for what changed since it, the rows
+    // still waiting for their details among them, not for the whole list a second time.
     // A limited answer is not the whole list either, so it is not kept for deltas.
-    const answer = summary || limit > 0 ? null : sessionListAnswer(sessions);
+    const answer = limit > 0 ? null : sessionListAnswer(sessions);
     const { array, removed, after }: SessionListRows = answer
       ? sessionListRows(answer, searchParams.get("since"))
       : { array: JSON.stringify(sessions) };

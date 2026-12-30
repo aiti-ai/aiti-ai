@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useState, useCallback, useMemo, type RefObject } from "react";
+import { createContext, memo, useContext, useEffect, useRef, useState, useCallback, useMemo, type RefObject } from "react";
 import ReactMarkdown, { type Options as ReactMarkdownOptions } from "react-markdown";
 import {
   markdownRemarkPlugins,
@@ -21,6 +21,8 @@ interface Props {
   scrollContainer: RefObject<HTMLDivElement | null>;
   messageRefs: RefObject<(HTMLDivElement | null)[]>;
   onRevealHistory: () => void;
+  /** Scrolls the transcript where the reader asked to go; the live follow lets go of the tail. */
+  jumpTo?: (top: number, behavior: ScrollBehavior) => void;
   /** Turns of the branch the server has not sent yet: numbers continue from it (#791). */
   turnsBefore: number;
   /** ChatWindow's getTurnAnchors() over `messages`: the minimap groups as it renders. */
@@ -88,17 +90,32 @@ function getAssistantAnswerMarkdown(message: AgentMessage | Partial<AgentMessage
     .trim();
 }
 
+interface OutlineActions {
+  onHeadingClick?: (headingIndex: number) => void;
+  onAnswerClick?: () => void;
+}
+
+// A turn's DOM targets can change on remeasurement without changing its text.
+// Only the jump buttons need the latest handlers, not the Markdown parser.
+const OutlineActionsContext = createContext<OutlineActions>({});
+
+function PreviewParagraph({ children }: { children?: React.ReactNode }) {
+  const { onAnswerClick } = useContext(OutlineActionsContext);
+  return <button type="button" className={styles.paragraph} dir="auto" onClick={onAnswerClick}>{children}</button>;
+}
+
 function PreviewHeading({
   level,
   children,
   headingIndex,
-  onClick,
+  className,
 }: {
   level: 1 | 2 | 3;
   children: React.ReactNode;
   headingIndex: number | null;
-  onClick?: (headingIndex: number) => void;
+  className: string;
 }) {
+  const { onHeadingClick } = useContext(OutlineActionsContext);
   return (
     <button
       type="button"
@@ -106,10 +123,10 @@ function PreviewHeading({
       dir="auto"
       data-level={level}
       data-preview-heading-index={headingIndex ?? undefined}
-      disabled={headingIndex === null || !onClick}
+      disabled={headingIndex === null || !onHeadingClick}
       onClick={(event) => {
         event.stopPropagation();
-        if (headingIndex !== null) onClick?.(headingIndex);
+        if (headingIndex !== null) onHeadingClick?.(headingIndex);
       }}
     >
       {children}
@@ -191,11 +208,16 @@ export const AssistantOutline = memo(function AssistantOutline({
   markdown,
   onHeadingClick,
   onAnswerClick,
-}: {
-  markdown: string;
-  onHeadingClick?: (headingIndex: number) => void;
-  onAnswerClick?: () => void;
-}) {
+}: OutlineActions & { markdown: string }) {
+  const actions = useMemo(() => ({ onHeadingClick, onAnswerClick }), [onHeadingClick, onAnswerClick]);
+  return (
+    <OutlineActionsContext.Provider value={actions}>
+      <OutlineMarkdown markdown={markdown} />
+    </OutlineActionsContext.Provider>
+  );
+});
+
+const OutlineMarkdown = memo(function OutlineMarkdown({ markdown }: { markdown: string }) {
   const normalizedMarkdown = useMemo(() => normalizeDisplayMath(markdown), [markdown]);
   // Math plugins load on demand (P1.2) — must come before `if (!markdown) return null` (hook ordering)
   const { remark: outlineRemarkPlugins, rehype: outlineRehypePlugins } = useMathMarkdownPlugins(
@@ -210,22 +232,13 @@ export const AssistantOutline = memo(function AssistantOutline({
         remarkPlugins={outlineRemarkPlugins}
         rehypePlugins={outlineRehypePlugins}
         components={{
-          h1: ({ children, node }) => <PreviewHeading level={1} headingIndex={getPreviewHeadingIndex(node)} onClick={onHeadingClick}>{children}</PreviewHeading>,
-          h2: ({ children, node }) => <PreviewHeading level={2} headingIndex={getPreviewHeadingIndex(node)} onClick={onHeadingClick}>{children}</PreviewHeading>,
-          h3: ({ children, node }) => <PreviewHeading level={3} headingIndex={getPreviewHeadingIndex(node)} onClick={onHeadingClick}>{children}</PreviewHeading>,
+          h1: ({ children, node }) => <PreviewHeading className={styles.heading} level={1} headingIndex={getPreviewHeadingIndex(node)}>{children}</PreviewHeading>,
+          h2: ({ children, node }) => <PreviewHeading className={styles.heading} level={2} headingIndex={getPreviewHeadingIndex(node)}>{children}</PreviewHeading>,
+          h3: ({ children, node }) => <PreviewHeading className={styles.heading} level={3} headingIndex={getPreviewHeadingIndex(node)}>{children}</PreviewHeading>,
           h4: () => null,
           h5: () => null,
           h6: () => null,
-          p: ({ children }) => (
-            <button
-              type="button"
-              className={styles.paragraph}
-              dir="auto"
-              onClick={onAnswerClick}
-            >
-              {children}
-            </button>
-          ),
+          p: PreviewParagraph,
           blockquote: () => null,
           ul: () => null,
           ol: () => null,
@@ -419,6 +432,7 @@ export function ChatMinimap({
   scrollContainer,
   messageRefs,
   onRevealHistory,
+  jumpTo,
   turnsBefore,
   turnAnchors,
   messageLabels,
@@ -506,6 +520,15 @@ export function ChatMinimap({
   streamingMessageRef.current = streamingMessage;
   const messageLabelsRef = useRef(messageLabels);
   messageLabelsRef.current = messageLabels;
+  // A jump the reader asked for: the live follow must let go of the tail as it starts (#2543).
+  const jump = useCallback((top: number, behavior: ScrollBehavior) => {
+    if (jumpTo) {
+      jumpTo(top, behavior);
+      return;
+    }
+    scrollContainer.current?.scrollTo({ top: Math.max(0, top), behavior });
+  }, [jumpTo, scrollContainer]);
+  const showEarlier = useCallback(() => jump(0, "smooth"), [jump]);
   const measureThrottleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const measureNodes = useCallback(() => {
     if (measureThrottleRef.current) return;
@@ -604,10 +627,10 @@ export function ChatMinimap({
         pendingNavigationRef.current = null;
         lockActiveNode(pendingNode.index);
         const targetOffset = scrollEl.clientHeight * 0.3;
-        scrollEl.scrollTo({ top: Math.max(0, targetTop - targetOffset), behavior: "smooth" });
+        jump(targetTop - targetOffset, "smooth");
       }
     }, 150);
-  }, [lockActiveNode, messageRefs, scrollContainer, syncActiveNode]);
+  }, [jump, lockActiveNode, messageRefs, scrollContainer, syncActiveNode]);
 
   useEffect(() => {
     const el = scrollContainer.current;
@@ -657,8 +680,8 @@ export function ChatMinimap({
       0,
       node.targetTurn.scrollTop - scrollEl.clientHeight * 0.3,
     );
-    scrollEl.scrollTo({ top: targetTop, behavior });
-  }, [lockActiveNode, onRevealHistory, scrollContainer]);
+    jump(targetTop, behavior);
+  }, [jump, lockActiveNode, onRevealHistory, scrollContainer]);
 
   const scrollToAssistant = useCallback((node: NodeInfo, assistantIndex: number) => {
     const scrollEl = scrollContainer.current;
@@ -682,8 +705,8 @@ export function ChatMinimap({
       - scrollEl.clientHeight * 0.3
     );
     lockActiveNode(node.index);
-    scrollEl.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
-  }, [lockActiveNode, onRevealHistory, scrollContainer]);
+    jump(targetTop, "smooth");
+  }, [jump, lockActiveNode, onRevealHistory, scrollContainer]);
 
   const findNearestNode = useCallback((ratio: number): NodeInfo | null => {
     const { nodes, gap, fillsHeight } = nodeLayoutRef.current;
@@ -733,8 +756,8 @@ export function ChatMinimap({
       - scrollEl.clientHeight * 0.3
     );
     lockActiveNode(node.index);
-    scrollEl.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
-  }, [lockActiveNode, onRevealHistory, scrollContainer]);
+    jump(targetTop, "smooth");
+  }, [jump, lockActiveNode, onRevealHistory, scrollContainer]);
 
   const cancelPreviewHide = useCallback(() => {
     if (!previewHideTimerRef.current) return;
@@ -789,7 +812,7 @@ export function ChatMinimap({
     // With no loaded turn, the rail's only target is the earlier turns, even
     // while a locked preview stays closed (#2157).
     if (allNodes.length === 0) {
-      if (turnsBefore > 0) scrollContainer.current?.scrollTo({ top: 0, behavior: "smooth" });
+      if (turnsBefore > 0) showEarlier();
       draggingRef.current = false;
       return;
     }
@@ -805,7 +828,7 @@ export function ChatMinimap({
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
-  }, [allNodes.length, findNearestNode, scrollContainer, scrollToNode, showPreview, turnsBefore, visible]);
+  }, [allNodes.length, findNearestNode, scrollToNode, showEarlier, showPreview, turnsBefore, visible]);
 
   const nearestNode = mouseYRatio === null ? null : findNearestNode(mouseYRatio);
   const nearestNodeIndex = nearestNode?.index ?? null;
@@ -959,7 +982,7 @@ export function ChatMinimap({
               className={styles.earlier}
               data-minimap-preview-earlier=""
               // The chat's top sentinel pages the older history in.
-              onClick={() => scrollContainer.current?.scrollTo({ top: 0, behavior: "smooth" })}
+              onClick={() => jump(0, "smooth")}
             >
               {t("chatMinimap.earlierTurns", { count: turnsBefore })}
             </button>

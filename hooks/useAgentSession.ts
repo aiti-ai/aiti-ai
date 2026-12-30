@@ -177,6 +177,30 @@ type ForkAgentWireEvent =
  *  (#1965) extended with the fork's own events. */
 type AgentEvent = AgentWireEvent | ForkAgentWireEvent;
 
+/** The answer to a read that named the revision on screen (`known`), while the session is still at it. */
+type UnchangedSessionRead = Pick<SessionData, "sessionId" | "filePath" | "leafId" | "toolNames" | "snapshotRevision"> & { unchanged: true };
+
+function sessionDataOfSnapshot(sid: string, cached: SessionViewSnapshot): SessionData {
+  return {
+    sessionId: sid,
+    filePath: "",
+    totalActiveMs: cached.totalActiveMs ?? 0,
+    tree: cached.summaryTree as SessionData["tree"],
+    leafId: cached.leafId,
+    ...(cached.labels ? { labels: cached.labels } : {}),
+    context: {
+      messages: cached.messages,
+      entryIds: cached.entryIds,
+      oldestEntryId: cached.oldestEntryId,
+      hasMore: cached.hasMore,
+      turnsBefore: cached.turnsBefore,
+      thinkingLevel: cached.thinkingLevel,
+      model: cached.model,
+    },
+    stats: cached.stats as SessionData["stats"],
+  };
+}
+
 interface CompactCommandResult {
   tokensBefore?: number;
   estimatedTokensAfter?: number;
@@ -1683,19 +1707,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       };
       try {
         if (showLoading) setLoading(true);
-        const params = new URLSearchParams({ deferThinking: "1", deferMedia: "1", tree: "summary" });
         // For a reader up in the history the read goes below what is loaded (fromLoadedStart()), so it
         // must reach back past what a run added since: messages with no entry id yet. A window counts
         // user and assistant messages only.
         const added = isReadingHistoryRef.current?.()
           ? messagesRef.current.slice(entryIdsRef.current.length).filter(({ role }) => role === "user" || role === "assistant").length
           : 0;
-        if (added) params.set("tail", String(HISTORY_PAGE_SIZE + added));
-        // ?fresh=1: the server reclaims the idle wrapper and re-reads from disk (aligns with external progress; see reloadCurrentSession)
-        if (options?.fresh) params.set("fresh", "1");
-        // ?force=1: the server checks whether the disk is ahead of the in-memory index (another pi process appended); if so it evicts and rebuilds
-        if (options?.force) params.set("force", "1");
-        const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sid)}?${params}`));
+        // The view on screen came from the cache a moment ago: the read then only has to say so.
+        const onScreen = options?.force && !added && messagesRef.current.length === entryIdsRef.current.length ? getSessionViewSnapshot(sid) : null;
+        const known = onScreen && shownRevisionRef.current?.sid === sid && shownRevisionRef.current.revision === onScreen.revision ? onScreen : null;
+        // ?force=1 also checks whether the disk is ahead of the in-memory index (another pi process appended); if so it evicts and rebuilds.
+        const tail = added ? HISTORY_PAGE_SIZE + added : undefined;
+        // ?fresh=1: the server reclaims the idle wrapper and re-reads from disk (aligns with external progress; see reloadCurrentSession).
+        const res = await fetch(options?.fresh
+          ? apiUrl(`/api/sessions/${encodeURIComponent(sid)}?${new URLSearchParams({
+              deferThinking: "1", deferMedia: "1", deferUploads: "1", tree: "summary",
+              ...(options.force ? { force: "1" } : {}), ...(tail ? { tail: String(tail) } : {}),
+              ...(known?.revision ? { known: known.revision } : {}), fresh: "1",
+            })}`)
+          : sessionViewReadUrl(sid, options?.force, tail, known?.revision));
       if (res.status === 404) {
         if (superseded(lastReadContextRef.current)) return { status: "stale" };
         if (showLoading) {
@@ -1738,7 +1768,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         answered = res.status <= 500;
         throw new Error(body?.error ? `HTTP ${res.status}: ${body.error}` : `HTTP ${res.status}`);
       }
-      const d = await res.json() as SessionData;
+      const read = await res.json() as SessionData | UnchangedSessionRead;
+      const { unchanged, ...rest } = read as UnchangedSessionRead;
+      const d: SessionData = known && unchanged
+        ? { ...sessionDataOfSnapshot(sid, known), treeFormat: "summary", ...rest }
+        : read as SessionData;
       readAgainOutageRef.current = false;
       answered = true;
       if (sessionIdRef.current !== sid) return { status: "stale" };
@@ -2191,6 +2225,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     ensureEventsConnected,
     maintainEventsConnected,
     closeEvents,
+    showReconnectNotice,
     cancelEventStreamGrace,
     scheduleEventStreamClose,
     withSessionStartStream,
@@ -5571,24 +5606,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setCommandSessionId(session.id);
     restoredFromCacheRef.current = true;
     shownRevisionRef.current = { sid: session.id, revision: cached.revision };
-    setData({
-      sessionId: session.id,
-      filePath: "",
-      totalActiveMs: cached.totalActiveMs ?? 0,
-      tree: cached.summaryTree as SessionData["tree"],
-      leafId: cached.leafId,
-      ...(cached.labels ? { labels: cached.labels } : {}),
-      context: {
-        messages: cached.messages,
-        entryIds: cached.entryIds,
-        oldestEntryId: cached.oldestEntryId,
-        hasMore: cached.hasMore,
-        turnsBefore: cached.turnsBefore,
-        thinkingLevel: cached.thinkingLevel,
-        model: cached.model,
-      },
-      stats: cached.stats as SessionData["stats"],
-    });
+    setData(sessionDataOfSnapshot(session.id, cached));
     activeLeafIdRef.current = cached.leafId;
     messagesRef.current = cached.messages;
     entryIdsRef.current = cached.entryIds;
@@ -5912,9 +5930,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   return {
     // State
     data, loading, error, activeLeafId, messages, activeToolResults, toolClocks, entryIds, messageKeys, liveUserEntryIds, historyCursor, hasEarlierMessages, earlierTurnCount, streamState,
-    agentRunning, modelNames, modelList, modelError, missingCwd, canForkMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
+    agentRunning, modelNames, modelList, modelsListed, modelError, missingCwd, canForkMissingCwd, showReconnectNotice, modelScopeWarnings, isModelScopeActive, allModelList, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
     modelsRefreshing, modelsRefreshable, refreshModels,
-    followPaused,    retryInfo, contextUsage, systemPrompt, forkingEntryId,
+    followPaused, setUserScrolledAway, retryInfo, contextUsage, systemPrompt, forkingEntryId,
     isCompacting, compactError, compactResult, compactQueued, cancelCompactQueue, modelSwitchPending, currentModel, displayModel, modelSwitching, sessionStats, autoCompactionEnabled,
     slashCommands, slashCommandsLoading, queuedMessages, sessionTasks,
     pendingRecovery, recoveryIsImport, resolveRecovery, exportQueueData, importQueueData, stageImport,

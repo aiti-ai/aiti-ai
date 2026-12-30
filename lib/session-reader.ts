@@ -16,19 +16,17 @@ import { deriveRunOutcome, type SessionLastRun } from "./run-outcome.ts";
 import { getBlankExchanges, getThinkingPreview, getTurnAnchors, isBlankUserMessage, isEmptyReply, type TurnAnchorMessage } from "./message-display.ts";
 import { projectIdentityKey } from "./project-identity.ts";
 import { sessionPathKey } from "./session-path.ts";
-import { skillExpansionToCommand } from "./slash-display.ts";
-import { sessionReferencesAsMentions } from "./session-reference-block.ts";
 import { withBasePath } from "./base-path.ts";
 import { MAX_TOOL_RESULT_IMAGE_BYTES, TOOL_RESULT_IMAGE_MIMES } from "./tool-result-images.ts";
 import { resolveProject, type ProjectInfo } from "./worktree.ts";
 import { readSubagentParentSessionId, readSubagentRun, SUBAGENT_META_TYPE, SUBAGENT_RESULT_TYPE, SUBAGENT_STATUS_TYPE } from "./subagents.ts";
 import { readSideRelation } from "./side-session.ts";
-import { checkSessionMembership, listSessionsIncremental, scanSessionFileInfo, type ScannedSessionInfo } from "./session-list-scanner.ts";
+import { catalogFirstMessage, checkSessionMembership, listSessionsIncremental, scanSessionFileInfo, seedSessionScanIndex, type ScannedSessionInfo } from "./session-list-scanner.ts";
 import { SESSION_ID_PATTERN } from "./session-ui-state-shared.ts";
 import { isRecord } from "./is-record.ts";
 import { base64DecodedBytes } from "./image-content.ts";
 
-export { getAgentDir };
+export { catalogFirstMessage, getAgentDir };
 
 // Incremental session-list scanning (§5.4 of docs/all-sessions-panel.zh-CN.md)
 //
@@ -510,6 +508,9 @@ export function listSessionFiles(root: string): string[] {
  * files, drop entries for deleted files, persist the cache when anything
  * changed. Sorted by modified desc (same as SessionManager.listAll).
  */
+/** Fingerprints of the last full scan's rows: warm the summary scanner index without restating. */
+const lastScanFingerprints = new WeakMap<SessionFileInfo, { size: number; mtimeMs: number }>();
+
 export async function scanSessionsFromRoot(root: string): Promise<SessionFileInfo[]> {
   const files = listSessionFiles(root);
   const cache = readListCache(root);
@@ -536,6 +537,7 @@ export async function scanSessionsFromRoot(root: string): Promise<SessionFileInf
 
   const fresh = changed.length > 0 ? await parseChangedEntries(changed) : [];
   merged.push(...fresh.map((x) => ({ info: x.info, entry: x })));
+  for (const m of merged) lastScanFingerprints.set(m.info, { size: m.entry.size, mtimeMs: m.entry.mtimeMs });
 
   // Rebuild cache: reused entries + freshly parsed ones; drop deleted paths.
   // (Assembled directly from this round's stat/parse results; no second statSync across all files.)
@@ -805,6 +807,28 @@ async function loadAllSessions(): Promise<SessionInfo[]> {
   // replaces SessionManager.listAll()'s full line-by-line re-parse; the
   // enrichment logic matches upstream.
   const scanned: SessionFileInfo[] = await activeSessionScan();
+  // Keep the summary scanner's index warm with this full scan: a later ?summary=1 reuses
+  // these rows for unchanged files, so its answer compares equal to the full listing's.
+  seedSessionScanIndex(scanned.flatMap((s) => {
+    const fp = lastScanFingerprints.get(s);
+    if (!fp) return [];
+    return [{
+      path: s.path,
+      fp,
+      info: {
+        path: s.path,
+        id: s.id,
+        cwd: s.cwd,
+        ...(s.name !== undefined ? { name: s.name } : {}),
+        created: s.created,
+        modified: s.modified,
+        messageCount: s.messageCount,
+        firstMessage: s.firstMessage,
+        ...(s.parentSessionPath ? { parentSessionPath: s.parentSessionPath } : {}),
+        ...(s.lastRun ? { lastRun: s.lastRun } : {}),
+      },
+    }];
+  }));
   const pathToId = new Map<string, string>();
   for (const s of scanned) pathToId.set(sessionPathKey(s.path), s.id);
 
@@ -945,23 +969,6 @@ function pruneRelationsByPath(scanned: readonly ScannedSessionInfo[]): void {
   }
 }
 
-/**
- * The list's first message is for the row title and the subagent filter, never
- * the whole prompt: a pasted document or an expanded skill made one row 300 KB
- * and the list several MB, fetched again by every open tab after each run. A
- * skill expansion goes as the /skill: command its row shows, a quoted session
- * (`#` reference) as `#title` in place of its transcript; any other text is cut
- * to CATALOG_FIRST_MESSAGE_MAX code units, never splitting a surrogate pair.
- */
-const CATALOG_FIRST_MESSAGE_MAX = 500;
-
-export function catalogFirstMessage(text: string): string {
-  const display = skillExpansionToCommand(text) ?? sessionReferencesAsMentions(text);
-  if (display.length <= CATALOG_FIRST_MESSAGE_MAX) return display;
-  const last = display.charCodeAt(CATALOG_FIRST_MESSAGE_MAX - 1);
-  return display.slice(0, last >= 0xd800 && last <= 0xdbff ? CATALOG_FIRST_MESSAGE_MAX - 1 : CATALOG_FIRST_MESSAGE_MAX);
-}
-
 function mapScannedSession(
   scanned: ScannedSessionInfo,
   pathToId: Map<string, string>,
@@ -977,12 +984,9 @@ function mapScannedSession(
     created: scanned.created.toISOString(),
     modified: scanned.modified.toISOString(),
     messageCount: scanned.messageCount,
-    // A pending row has no first message yet; the placeholder would read as a
-    // real "(no messages)" session until the details arrive.
-    firstMessage: detailsPending && !scanned.firstMessage
-      ? ""
-      : catalogFirstMessage(scanned.firstMessage || "(no messages)"),
+    firstMessage: scanned.firstMessage,
     parentSessionId: originSessionId,
+    ...(scanned.lastRun ? { lastRun: scanned.lastRun } : {}),
     ...(subagent
       ? { relation: { kind: "subagent" as const, parentSessionId: subagent.parentSessionId, profile: subagent.profile, description: subagent.description, status: subagent.status } }
       : side
@@ -1008,7 +1012,7 @@ async function buildSessionList(scanned: ScannedSessionInfo[]): Promise<SessionI
  * is scanned: a fork's `originSessionId` is the caller's to add.
  */
 export async function readSessionInfo(filePath: string): Promise<SessionInfo | null> {
-  const scanned = await scanSessionFileInfo(filePath);
+  const scanned = await scanSessionFileInfo(filePath, catalogFirstMessage);
   return scanned ? (await buildSessionList([scanned]))[0] ?? null : null;
 }
 

@@ -581,8 +581,9 @@ export class AgentSessionWrapper {
    *  so a page reloading mid-run restores the elapsed-time origin instead of counting from
    *  zero (the external-backend handles already report the same field). */
   private runStartedAtMs: number | null = null;
-  /** The extension UI host (dialogs, custom panels, widgets, statuses, web cards) — upstream's
-   *  ExtensionUiHost, as the wrapper owns one and hands its context to pi's runner. */
+  /** Where this wrapper's `!` commands spilled their output: pi holds one run beside a run until the run settles, while its card already links the file. */
+  private readonly bashOutputPaths = new Set<string>();
+  /** Extension dialogs, custom UIs, widgets, statuses and web cards (`lib/extension-ui-host.ts`). */
   readonly ui: ExtensionUiHost;
   private pendingPromptCount = 0;
   /**
@@ -878,6 +879,11 @@ export class AgentSessionWrapper {
 
   get isStreaming(): boolean {
     return this.inner.isStreaming;
+  }
+
+  /** Whether a `!` command run through this wrapper spilled its output to `filePath`. */
+  hasBashOutputPath(filePath: string): boolean {
+    return this.bashOutputPaths.has(filePath);
   }
 
   /**
@@ -4146,6 +4152,7 @@ export class AgentSessionWrapper {
               }),
             });
           }
+          if (result.fullOutputPath) this.bashOutputPaths.add(result.fullOutputPath);
           this.persistBashOnlySession();
           bashOutcome = { exitCode: result.exitCode ?? null, cancelled: result.cancelled === true };
           return result;

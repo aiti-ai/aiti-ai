@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -52,4 +52,25 @@ test("refuses cross-site browser requests and non-JSON bodies", async (t) => {
     body: JSON.stringify({ path: root }),
   }));
   assert.equal(wrongType.status, 415);
+});
+
+// Windows ignores the mode bits, and root reads every folder.
+const skip = process.platform === "win32" || process.getuid?.() === 0;
+
+test("a folder that cannot be read is refused as such, not reported missing", { skip }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "pi-web-browse-route-"));
+  const locked = path.join(root, "locked");
+  t.after(async () => {
+    await chmod(locked, 0o755).catch(() => undefined);
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(path.join(locked, "inner"), { recursive: true });
+  await chmod(locked, 0o000);
+  const browse = async (directory) => {
+    const response = await POST(request({ path: directory }));
+    return [response.status, (await response.json()).error];
+  };
+  assert.deepEqual(await browse(locked), [403, "Permission denied"]);
+  assert.deepEqual(await browse(path.join(locked, "inner")), [403, "Permission denied"]);
+  assert.deepEqual(await browse(path.join(root, "missing")), [404, "Directory does not exist"]);
 });

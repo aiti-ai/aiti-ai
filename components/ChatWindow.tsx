@@ -13,7 +13,7 @@ import { useTerminalRows } from "@/hooks/useTerminalColumns.ts";
 import { createLongLivedUiFeed, type LongLivedUiFeed } from "@/lib/long-lived-ui-feed";
 import { createChatToolbarFeed, type ChatToolbarFeed } from "@/lib/chat-toolbar-feed";
 import { PluginUiCard, showsPluginUiCard } from "./PluginUiCard.tsx";
-import { Component, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type MouseEvent as ReactMouseEvent, type ReactNode, type SetStateAction } from "react";
+import { Component, Fragment, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import type { AgentMessage, AssistantContentBlock, AssistantMessage, BashExecutionMessage, BlockingExtensionUiRequest, ExtensionUiRequest, SessionInfo, SessionTreeNode, ToolResultMessage, UserMessage } from "@/lib/types";
 import type { AttachedFile } from "@/hooks/useAgentSession";
@@ -78,6 +78,7 @@ import { MarkdownBody } from "./MarkdownBody.tsx";
 import { ChatInput, getUserMessageDraftImages, getUserMessageText, type AttachedImage, type ChatInputHandle } from "./ChatInput.tsx";
 import { DirectoryPicker } from "./DirectoryPicker.tsx";
 import { ChatMinimap, minimapHasRows, useMessageRefs } from "./ChatMinimap.tsx";
+import { ContextWindowContext } from "./context-window";
 import { MobileMinimap } from "./MobileMinimap.tsx";
 import { ExtSlot, useExtSlotItems } from "./ExtSlots.tsx";
 import { NewSessionWidgetZone, NewSessionWidgetsCustomize } from "./NewSessionWidgets.tsx";
@@ -96,6 +97,7 @@ import { ExtensionHeader, ExtensionStatusBar, ExtensionStatusToast } from "./Ext
 import { useI18n } from "@/hooks/useI18n";
 import { phaseLabel } from "@/lib/chat-phase-label";
 import { useAgentSession, type AgentEndInfo, type NewSessionChoices, type NoticeItem } from "@/hooks/useAgentSession";
+import { transcriptTailStart } from "@/lib/transcript-tail";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { useFoldInPlace } from "@/hooks/useFoldInPlace";
 import { useIsMobile, useIsCompact } from "@/hooks/useIsMobile";
@@ -109,16 +111,19 @@ import type { BackendUsageSnapshot } from "@/lib/ext/types";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { claimDoneChime, DONE_CHIME_SAME_EVENT_MS } from "@/lib/done-chime";
 import {
+  captureScrollAnchor,
   forgetRequestedCursor,
   getVisibleRenderWindow,
   isScrollAtTail,
   loadOlderHistoryPage,
   onHistorySentinel,
   restoreAnchorScrollTop,
+  restoreScrollAnchor,
   STEP_FOLLOW_TOP_OFFSET,
   VISIBLE_PAGE_SIZE,
   transcriptEntryRow,
   transcriptScrollCandidates,
+  type CapturedScrollAnchor,
   type ScrollAnchor,
 } from "@/lib/chat-lazy-load";
 import { errorMessage } from "@/lib/errors";
@@ -312,6 +317,52 @@ interface TurnScrollSnapshot {
   offsets: (number | null)[];
   scrollTop: number;
   details: HTMLElement | undefined;
+}
+
+/** How many screens of the transcript's end the first paint of a chat holds. */
+const TAIL_FIRST_SCREENS = 2;
+/** A hidden page has no next frame. */
+const NO_PAINT_MS = 250;
+
+/** Runs `task` once what is rendered now has been painted. */
+function afterNextPaint(task: () => void): () => void {
+  let timer = setTimeout(run, NO_PAINT_MS);
+  const frame = requestAnimationFrame(() => {
+    clearTimeout(timer);
+    timer = setTimeout(run, 0);
+  });
+  function run() {
+    cancelAnimationFrame(frame);
+    task();
+  }
+  return () => {
+    clearTimeout(timer);
+    cancelAnimationFrame(frame);
+  };
+}
+
+interface RowsAboveProps {
+  /** The first message with a row. */
+  from: number;
+  container: RefObject<HTMLDivElement | null>;
+  rows: RefObject<HTMLElement | null>;
+}
+
+/** Keeps the reader's place as the rows above the chat's first paint land. A class: only one can look at the page just before the commit. */
+class RowsAboveAnchor extends Component<RowsAboveProps> {
+  getSnapshotBeforeUpdate(prev: RowsAboveProps): CapturedScrollAnchor | null {
+    const { from, container, rows } = this.props;
+    return from < prev.from && container.current && rows.current ? captureScrollAnchor(container.current, rows.current) : null;
+  }
+
+  componentDidUpdate(_: RowsAboveProps, _state: unknown, anchor: CapturedScrollAnchor | null) {
+    const { container, rows } = this.props;
+    if (anchor && container.current && rows.current) restoreScrollAnchor(container.current, rows.current, anchor);
+  }
+
+  render() {
+    return null;
+  }
 }
 
 // Keeps the line being read in place as a run ends and its steps fold away. A layout effect is
@@ -664,7 +715,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const {
     data: sessionData,
     loading, error, messages, activeToolResults, toolClocks, entryIds, messageKeys, liveUserEntryIds, historyCursor, hasEarlierMessages, earlierTurnCount, streamState,
-    agentRunning, settling, bashRunning, pendingBash, aborting, modelNames, modelList, modelError, missingCwd, canForkMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
+    agentRunning, settling, bashRunning, pendingBash, aborting, modelNames, modelList, modelsListed, modelError, missingCwd, canForkMissingCwd, showReconnectNotice, modelScopeWarnings, isModelScopeActive, allModelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
     modelsRefreshing, modelsRefreshable, refreshModels,
     followPaused,
     retryInfo, contextUsage, forkingEntryId,
@@ -697,7 +748,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     handleRecallQueue, handleContinueQueue,
     handleBuiltinSlashCommand,
     handleToolPresetChange, handleThinkingLevelChange, loadSlashCommands, requestArgumentCompletions, loadAllModels, loadModels, scrollToBottom,
-    loadContext, activeLeafId, scrollToMessage, reloadCurrentSession, retrySessionLoad, addNotice,
+    loadContext, activeLeafId, scrollToMessage, reloadCurrentSession, retrySessionLoad, addNotice, setUserScrolledAway,
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, projectKey, newSessionBackend: sessionBackend,
     newSessionDetach: detachNewSession, newSessionDelayedSend: delayedSend, onNewSessionDelayedConsumed: () => setDelayedSend(null), onNewSessionDelayedScheduled: (info) => setDelayedSendScheduled(info), newSessionPreparers, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, initialToolPreset: initialNewSessionToolPreset, onAgentEnd: wrappedOnAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onForkInputNamed, onEditFromHereHandoff, onSessionIdCanonicalized, onSideSession,
@@ -716,6 +767,17 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     isReadingHistory: () => Boolean(userScrolledAwayRef.current),
     scrollToMessage,
   }), [scrollContainerRef, lastUserMsgRef, userScrolledAwayRef, scrollToMessage]);
+  /**
+   * A jump the reader asked for (the minimap's): the live follow lets go of the tail as it
+   * starts. Left to the scroll events, the first frame of a smooth scroll moves less than the
+   * tail tolerance, and the next streamed output would pull the view back to the end.
+   */
+  const jumpTo = useCallback((top: number, behavior: ScrollBehavior) => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    setUserScrolledAway(!isScrollAtTail(top, container.clientHeight, container.scrollHeight));
+    container.scrollTo({ top: Math.max(0, top), behavior });
+  }, [scrollContainerRef, setUserScrolledAway]);
   // The draft pad snapshots these with the parked draft; report only on the fresh composer.
   useEffect(() => {
     if (!isNew) return;
@@ -1937,6 +1999,29 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // While a run goes, an extension message that opened it anchors its turn before the reply lands.
   const openTail = agentRunning || streamState.isStreaming;
   const turnAnchors = useMemo(() => getTurnAnchors(displayMessages, { openTail }), [displayMessages, openTail]);
+  // A chat that opens at its end paints the last screens first and the rest right after: what is
+  // above them took most of a session switch. Not one that opens elsewhere, at a saved place or a search hit.
+  const [tailFirst, setTailFirst] = useState(!pendingScrollRestore && !searchTarget);
+  const rowsFrom = useMemo(() => {
+    const { displayOffset, boundaryIndex } = sideHistory;
+    if (!tailFirst || pendingScrollRestore || searchTarget || boundaryIndex >= 0) return displayOffset;
+    return transcriptTailStart(messages, displayOffset, (index) => Boolean(turnAnchors[index - displayOffset]), openTail, TAIL_FIRST_SCREENS * window.innerHeight);
+  }, [tailFirst, pendingScrollRestore, searchTarget, sideHistory, messages, turnAnchors, openTail]);
+  const rowAnchors = useMemo(
+    () => (rowsFrom > sideHistory.displayOffset ? turnAnchors.slice(rowsFrom - sideHistory.displayOffset) : turnAnchors),
+    [rowsFrom, sideHistory.displayOffset, turnAnchors],
+  );
+  const hasMessages = messages.length > 0;
+  useLayoutEffect(() => {
+    if (!tailFirst || !hasMessages) return;
+    // The guess was short: the rest comes before the first paint.
+    const container = scrollContainerRef.current;
+    if (container && container.clientHeight > 0 && container.scrollHeight <= container.clientHeight) setTailFirst(false);
+  }, [tailFirst, hasMessages, scrollContainerRef]);
+  useEffect(() => {
+    if (!tailFirst || !hasMessages) return;
+    return afterNextPaint(() => startTransition(() => setTailFirst(false)));
+  }, [tailFirst, hasMessages]);
   // pi's entry labels on the messages they mark (lib/entry-labels.ts): a mark above each in the transcript, and on its turn in the minimap.
   const sessionLabels = sessionData?.labels;
   const messageLabels = useMemo(() => labelsByMessage(messages, entryIds, sessionLabels), [messages, entryIds, sessionLabels]);
@@ -2535,6 +2620,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       modelList={modelList}
       modelError={modelError}
       missingCwd={missingCwd}
+      showReconnectNotice={showReconnectNotice}
       onForkMissingCwd={canForkMissingCwd ? openForkPicker : undefined}
       modelScopeWarnings={modelScopeWarnings}
       onRefreshModels={isNew && modelsRefreshable ? refreshModels : undefined}
@@ -2839,11 +2925,12 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         >
           <div style={{ minWidth: 0, padding: `0 ${CHAT_COLUMN_PADDING}px` }}>
             <div ref={messageContentRef} className="chat-transcript" style={{ width: "100%", minWidth: 0, maxWidth: "var(--chat-content-max-width, 820px)", margin: "0 auto" }}>
+            <ContextWindowContext.Provider value={contextUsage?.contextWindow}>
             {/* An extension's header stands where pi's does: above the session's first message. */}
             {!hasEarlierMessages && !sideHistory.collapsed && <ExtensionHeader lines={extensionHeader} />}
             {(() => {
-              const displayOffset = sideHistory.displayOffset;
-              const isAnchor = (idx: number) => idx >= displayOffset && Boolean(turnAnchors[idx - displayOffset]);
+              const displayOffset = rowsFrom;
+              const isAnchor = (idx: number) => idx >= displayOffset && Boolean(rowAnchors[idx - displayOffset]);
               let lastUserIdx = -1;
               for (let i = messages.length - 1; i >= displayOffset; i--) {
                 if (messages[i].role === "user" && !isHiddenMessage(messages[i])) { lastUserIdx = i; break; }
@@ -3171,7 +3258,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 idx = endIdx;
               }
               const { startIndex } = getVisibleRenderWindow(rendered.length, visibleCount);
-              const hasMore = startIndex > 0 || (!sideHistory.collapsed && hasEarlierMessages);
+              const hasMore = startIndex > 0 || (!sideHistory.collapsed && hasEarlierMessages && rowsFrom === sideHistory.displayOffset);
               return (
                 <>
                   {hasMore && (
@@ -3183,6 +3270,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 </>
               );
             })()}
+            <RowsAboveAnchor from={rowsFrom} container={scrollContainerRef} rows={transcriptRowsRef} />
             <TurnScrollAnchor scroll={turnScroll} live={openTail} streaming={streamState.isStreaming && hasStreamingContent} />
             {streamState.isStreaming && hasStreamingContent && streamState.streamingMessage && (
               <MessageView message={streamState.streamingMessage as AgentMessage} toolResults={toolResultsMap} isStreaming modelNames={modelNames} cwd={messageCwd} sessionId={session?.id ?? sessionIdRef.current ?? undefined} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} />
@@ -3277,6 +3365,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
             <div aria-hidden="true" style={{ height: bottomComposerHeight }} />
 
             <div ref={messagesEndRef} />
+            </ContextWindowContext.Provider>
             </div>
           </div>
         </div>
@@ -3476,6 +3565,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
               scrollContainer={scrollContainerRef}
               messageRefs={messageRefs}
               onRevealHistory={revealHistoryForMinimap}
+              jumpTo={jumpTo}
               turnsBefore={visibleEarlierTurnCount}
               turnAnchors={turnAnchors}
               messageLabels={displayMessageLabels}
@@ -3490,6 +3580,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           messages={displayMessages}
           getStreamingMessage={() => streamState.streamingMessage}
           scrollContainer={scrollContainerRef}
+          jumpTo={jumpTo}
           rowElements={rowElements}
           messageKeys={displayMessageKeys}
           turnsBefore={visibleEarlierTurnCount}

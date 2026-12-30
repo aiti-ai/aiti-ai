@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { isHiddenMessage, splitFinalAssistantBlocks } from "@/lib/message-display";
+import { userMessageLabel } from "@/lib/session-reference-block";
 import type { AgentMessage, AssistantMessage, CustomMessage, TextContent, UserMessage } from "@/lib/types";
 
 export interface AssistantPreview {
@@ -26,10 +27,10 @@ export interface NodeInfo {
 }
 
 export function getUserPreview(message: UserMessage | CustomMessage): string {
-  if (typeof message.content === "string") return message.content.trim();
+  if (typeof message.content === "string") return userMessageLabel(message.content).trim();
   return message.content
     .filter((block): block is TextContent => block.type === "text")
-    .map((block) => block.text)
+    .map((block) => userMessageLabel(block.text))
     .join("\n")
     .trim();
 }
@@ -81,6 +82,8 @@ export interface TurnNavigationOptions {
   rowElements: ReadonlyMap<string, HTMLDivElement>;
   scrollContainer: RefObject<HTMLDivElement | null>;
   /** The reply being streamed, read when the turns are measured: it never re-renders navigation. */
+  /** Scrolls the transcript to where the reader asked to go (useTranscriptScroll's). */
+  jumpTo: (top: number, behavior: ScrollBehavior) => void;
   getStreamingMessage: () => Partial<AgentMessage> | null;
   /** False while a phone's turn sheet is closed; a pending jump keeps measuring until it lands. */
   active?: boolean;
@@ -108,6 +111,7 @@ export function useTurnNavigation({
   messageKeys,
   rowElements,
   scrollContainer,
+  jumpTo,
   getStreamingMessage,
   active = true,
   messageLabels,
@@ -267,9 +271,9 @@ export function useTurnNavigation({
       setPending(false);
       lockActiveNode(pendingNode.index);
       const targetOffset = scrollEl.clientHeight * 0.3;
-      scrollEl.scrollTo({ top: Math.max(0, targetTop - targetOffset), behavior: "smooth" });
+      jumpTo(targetTop - targetOffset, "smooth");
     }
-  }, [getStreamingMessage, lockActiveNode, rowElements, scrollContainer, syncActiveNode]);
+  }, [getStreamingMessage, jumpTo, lockActiveNode, rowElements, scrollContainer, syncActiveNode]);
 
   const measureNodes = useCallback(() => {
     if (measureThrottleRef.current) return;
@@ -333,12 +337,8 @@ export function useTurnNavigation({
       revealPending({ nodeIndex: node.index, target: "user" });
       return;
     }
-    const targetTop = Math.max(
-      0,
-      node.targetTurn.scrollTop - scrollEl.clientHeight * 0.3,
-    );
-    scrollEl.scrollTo({ top: targetTop, behavior });
-  }, [lockActiveNode, revealPending, scrollContainer]);
+    jumpTo(node.targetTurn.scrollTop - scrollEl.clientHeight * 0.3, behavior);
+  }, [jumpTo, lockActiveNode, revealPending, scrollContainer]);
 
   const scrollToAssistant = useCallback((node: NodeInfo, assistantIndex: number) => {
     const scrollEl = scrollContainer.current;
@@ -361,8 +361,8 @@ export function useTurnNavigation({
       - scrollEl.clientHeight * 0.3
     );
     lockActiveNode(node.index);
-    scrollEl.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
-  }, [lockActiveNode, revealPending, scrollContainer]);
+    jumpTo(targetTop, "smooth");
+  }, [jumpTo, lockActiveNode, revealPending, scrollContainer]);
 
   const scrollToHeading = useCallback((
     node: NodeInfo,
@@ -392,8 +392,8 @@ export function useTurnNavigation({
       - scrollEl.clientHeight * 0.3
     );
     lockActiveNode(node.index);
-    scrollEl.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
-  }, [lockActiveNode, revealPending, scrollContainer]);
+    jumpTo(targetTop, "smooth");
+  }, [jumpTo, lockActiveNode, revealPending, scrollContainer]);
 
   return {
     allNodes,

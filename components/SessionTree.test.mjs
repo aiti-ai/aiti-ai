@@ -315,6 +315,31 @@ test("pinned rows name their project and archived rows offer restore with the fa
 });
 
 
+test("a session used since the tree's clock last ticked is not in the future", () => {
+  const modified = new Date(Date.now() + 45_000).toISOString();
+  const row = rowMarkup(render({ rows: [sessionRow(session("n", { modified }))] }), "session:group:n");
+  assert.match(row, /title="first n\n3 msgs · 0 seconds ago"/);
+  assert.match(row, /<span class="session-tree-meta">now<\/span>/);
+});
+
+test("a date section's header is the pinned header with its day's label", () => {
+  const sections = [["today", "Today"], ["yesterday", "Yesterday"], ["week", "Previous 7 days"], ["earlier", "Earlier"]];
+  for (const [section, label] of sections) {
+    const row = rowMarkup(render({
+      rows: [{ kind: "recent-header", key: `recent:${section}`, section, count: 4, collapsed: true, running: 0, awaiting: 1, unread: 0 }],
+    }), `recent:${section}`);
+    // The fork's recent-header row is 26px (SIDEBAR_ROW_HEIGHTS), not upstream's 28px.
+    assert.match(row, new RegExp(`^<div class="session-tree-row session-tree-pinned-header" style="top:0;height:26px" data-row-key="recent:${section}">`));
+    // The fork's toggle puts its chevron between the count and the status dots.
+    assert.match(row, new RegExp(`<span class="session-tree-pinned-label">${label}</span><span class="session-tree-pinned-count">· 4</span>.*<span class="session-tree-pinned-dot is-awaiting"`));
+    assert.match(row, /aria-expanded="false"/);
+  }
+  const open = rowMarkup(render({
+    rows: [{ kind: "recent-header", key: "recent:today", section: "today", count: 1, collapsed: false, running: 1, awaiting: 0, unread: 0 }],
+  }), "recent:today");
+  assert.match(open, /aria-expanded="true"/);
+  assert.doesNotMatch(open, /session-tree-pinned-dot/);
+});
 
 test("the phone layout uses tall rows, keeps ⋯ and drops the archive quick button", () => {
   const html = render({ layout: "mobile", rows: [groupRow(), sessionRow(session("m"))] });

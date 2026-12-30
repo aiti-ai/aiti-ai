@@ -3,6 +3,7 @@ import { cookies, headers } from "next/headers";
 import { AppShell } from "@/components/AppShell";
 import { getSlotDeclarations } from "@/lib/ext/registry";
 import { I18nProvider } from "@/hooks/useI18n";
+import { EARLY_READS_SCRIPT } from "@/lib/early-reads-script";
 import { resolveBrowserLocale } from "@/lib/i18n/registry";
 import type { Locale } from "@/lib/i18n/types";
 
@@ -36,10 +37,13 @@ export default async function Home() {
   // "unknown" and behavior falls back to the original logic).
   const slotDeclarations = getSlotDeclarations();
   return (
-    <Suspense>
-      <I18nProvider waitForLocale initialLocale={initialLocale}>
-        <AppShell extSlotDeclarations={slotDeclarations} />
-      </I18nProvider>
-    </Suspense>
+    <>
+      <script dangerouslySetInnerHTML={{ __html: EARLY_READS_SCRIPT }} />
+      <Suspense>
+        <I18nProvider waitForLocale initialLocale={initialLocale}>
+          <AppShell extSlotDeclarations={slotDeclarations} />
+        </I18nProvider>
+      </Suspense>
+    </>
   );
 }

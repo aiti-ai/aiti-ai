@@ -7,6 +7,7 @@ import { listSessionFamilies, type SessionFamily, isHiddenRelation } from "@/lib
 import { clearDraft } from "@/lib/draft-store";
 import { dispatchSessionRowContextMenu } from "@/lib/session-row-context-menu";
 import { sessionDeepLink } from "@/lib/session-links";
+import { peekSessionViewSnapshot } from "@/lib/session-view-cache";
 import { SELECT_WAIT_MS, cancelHoverPrefetch, prefetchSessionView, prefetchSessionViewOnHover, selectWhenSessionViewReady } from "@/lib/session-view-prefetch";
 import { getProjectActivity, getRecentProjects, initialProjectRoot } from "@/lib/project-groups";
 import { workspaceKeyOf } from "@/lib/workspace-memory";
@@ -1120,9 +1121,25 @@ function SessionSidebarView({ selectedSessionId, onSelectSession, onSelectSideCh
   const restoredRef = useRef(false);
 
   /** Resolve both display root and stable identity from server-provided data. */
+  // The session the page opens with, from its own read: the chat does not wait for the list,
+  // which can be far larger. A read that fails (the session is gone) leaves it to the list.
+  const [initialSession, setInitialSession] = useState<SessionInfo | null>(null);
+  useEffect(() => {
+    if (!initialSessionId || skipInitialProjectSelection) return;
+    let current = true;
+    void prefetchSessionView(initialSessionId, true).then(() => {
+      if (current) setInitialSession(peekSessionViewSnapshot(initialSessionId)?.info ?? null);
+    });
+    return () => { current = false; };
+  }, [initialSessionId, skipInitialProjectSelection]);
+
   const projectFor = useCallback((cwd: string | null): ProjectSelection | null => (
-    cwd ? projectForCwd(cwd, { validated: validatedProject, listing: worktreeState, sessions: allSessions }) : null
-  ), [validatedProject, worktreeState, allSessions]);
+    cwd ? projectForCwd(cwd, {
+      validated: validatedProject,
+      listing: worktreeState,
+      sessions: loading && initialSession ? [initialSession] : allSessions,
+    }) : null
+  ), [validatedProject, worktreeState, allSessions, loading, initialSession]);
 
   // The project of the sidebar's cwd: the files tab shows it, and its group in
   // the sessions tab exists even before it has a session.
@@ -1175,7 +1192,8 @@ function SessionSidebarView({ selectedSessionId, onSelectSession, onSelectSideCh
   // Auto-select cwd and restore session from URL on first load
   useEffect(() => {
     if (skipInitialProjectSelection) return;
-    if (initialSessionId && !restoredRef.current && allSessions.length === 0) {
+    const opened = initialSession?.id === initialSessionId ? initialSession : null;
+    if (initialSessionId && !restoredRef.current && allSessions.length === 0 && !opened) {
       if (restoreWatchdogRef.current == null) {
         restoreWatchdogRef.current = setTimeout(() => {
           restoreWatchdogRef.current = null;
@@ -1191,14 +1209,14 @@ function SessionSidebarView({ selectedSessionId, onSelectSession, onSelectSideCh
       window.clearTimeout(restoreWatchdogRef.current);
       restoreWatchdogRef.current = null;
     }
-    if (loading) return;
-    if (allSessions.length === 0) return;
+    if (loading && !opened) return;
+    if (allSessions.length === 0 && !opened) return;
 
     if (selectedCwd === null) {
       // If restoring a session, set cwd to match that session
       if (initialSessionId && !restoredRef.current) {
         restoredRef.current = true;
-        const target = allSessions.find((s) => s.id === initialSessionId);
+        const target = allSessions.find((s) => s.id === initialSessionId) ?? opened;
         if (target) {
           setSelectedCwd(target.cwd);
           onSelectSession(target, true);
@@ -1216,7 +1234,7 @@ function SessionSidebarView({ selectedSessionId, onSelectSession, onSelectSideCh
       const root = initialProjectRoot(allSessions, Boolean(initialSessionId) || detailsSettled);
       if (root) setSelectedCwd(root);
     }
-  }, [loading, allSessions, selectedCwd, initialSessionId, initialSessionLinked, skipInitialProjectSelection, detailsSettled, onSelectSession, onInitialRestoreDone, onOpenById, showToast, t]);
+  }, [loading, allSessions, initialSession, selectedCwd, initialSessionId, initialSessionLinked, skipInitialProjectSelection, detailsSettled, onSelectSession, onInitialRestoreDone, onOpenById, showToast, t]);
 
   // Both pickers create through here: the worktree is listed at once, so
   // projectFor() keeps it in the project before the refetch lands, and
@@ -2940,31 +2958,10 @@ function SessionSidebarView({ selectedSessionId, onSelectSession, onSelectSideCh
         className="sidebar-panel sidebar-sessions-panel"
         onScrollCapture={rememberScroll}
       >
-        {sessionSearchOpen && (
-          <div className="sidebar-search">
-            <input
-              id="session-search-input"
-              type="search"
-              dir="auto"
-              autoFocus
-              value={sessionSearchQuery}
-              maxLength={200}
-              aria-label={t("sidebar.searchSessions")}
-              placeholder={t("sidebar.searchSessions")}
-              onChange={(event) => setSessionSearchQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-                  event.stopPropagation();
-                  setSessionSearchQuery("");
-                }
-              }}
-              className="sidebar-search-input"
-            />
-          </div>
-        )}
         <SessionSearch
           open={sessionSearchOpen}
           query={sessionSearchQuery}
+          onQueryChange={setSessionSearchQuery}
           selectedSessionId={selectedSessionId}
           onSelectSession={handleSelectSessionFromList}
           onSelectSideChat={onSelectSideChat}

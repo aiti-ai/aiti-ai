@@ -248,7 +248,9 @@ test("only the session-mount load probes disk for external appends", () => {
     source.indexOf("sessionHookMountedRef.current = false"),
   );
   assert.match(loadSessionSource, /options\?: \{ force\?: boolean; fresh\?: boolean \}/);
-  assert.match(loadSessionSource, /if \(options\?\.force\) params\.set\("force", "1"\)/);
+  // The read URL goes through sessionViewReadUrl(force, tail, known); the ?fresh=1 branch spells force out in its params.
+  assert.match(loadSessionSource, /sessionViewReadUrl\(sid, options\?\.force, tail, known\?\.revision\)/);
+  assert.match(loadSessionSource, /options\.force \? \{ force: "1" \}/);
   assert.match(loadSessionSource, /d\.wrapperRebuilt[\s\S]*?closeEvents\("rebuilt"\)[\s\S]*?maintainEventsConnected\(sid\)/);
   // 合并适配（上游 v0.21.0 useLayoutEffect 预绘制恢复）：缓存命中与否由 restoredFromCacheRef
   // 记载（layout effect 种子），mount 据此决定是否强探磁盘。
@@ -1399,7 +1401,8 @@ test("manual refresh cuts the stale SSE stream, reloads with ?fresh=1 and reconn
     source.indexOf("const reloadCurrentSession = useCallback"),
   );
   assert.match(loadSource, /const loadSession = useCallback\(async \(sid: string, showLoading = false, includeState = false, options\?: \{ force\?: boolean; fresh\?: boolean \}\) => \{/);
-  assert.match(loadSource, /if \(options\?\.fresh\) params\.set\("fresh", "1"\);/);
+  // ?fresh=1 selects its own URL branch with a literal fresh param.
+  assert.match(loadSource, /options\?\.fresh[\s\S]{0,400}fresh: "1"/);
 
   // Refresh must cut the old stream before reconnecting: the server's ?fresh=1 recycles
   // the idle wrapper; the old EventSource is bound to the dead wrapper, and without

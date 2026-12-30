@@ -57,7 +57,10 @@ export async function POST(request: NextRequest) {
     let resolved: string;
     try {
       resolved = await resolveDirectory(candidate);
-    } catch {
+    } catch (error) {
+      // A folder that exists but cannot be read is not reported missing.
+      const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+      if (code === "EACCES" || code === "EPERM") throw error;
       return NextResponse.json({ error: "Directory does not exist" }, { status: 404 });
     }
 

@@ -16,7 +16,7 @@
  */
 
 import type { MessageKey } from "./i18n/types.ts";
-import { clearDraft } from "./draft-store.ts";
+import { clearDraft } from "@/lib/draft-store";
 import { apiUrl } from "./base-path.ts";
 import type { SessionFamily } from "./session-family.ts";
 import { projectNameOf, type SidebarFamilyStatus, type SidebarProject, type SidebarRow } from "./session-tree.ts";

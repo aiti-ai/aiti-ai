@@ -17,7 +17,8 @@ const ERROR_KEYS = {
 export function HttpProxyForm({ label }: { label: string }) {
   const { t } = useI18n();
   const [settings, setSettings] = useState<HttpProxySettingsResponse | null>(null);
-  // Switching on only opens the field; nothing is saved until an address is.
+  // Without an address to bring back, switching on only opens the field; nothing is saved
+  // until an address is.
   const [opened, setOpened] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -47,7 +48,7 @@ export function HttpProxyForm({ label }: { label: string }) {
     if (opened) inputRef.current?.focus();
   }, [opened]);
 
-  async function saveProxy(update: { enabled: false } | { enabled: true; httpProxy: string }) {
+  async function saveProxy(update: { enabled: boolean; httpProxy?: string }) {
     if (!settings || saving) return;
     setError(null);
     setSaving(true);
@@ -80,8 +81,8 @@ export function HttpProxyForm({ label }: { label: string }) {
   function toggle(enabled: boolean) {
     setError(null);
     setDraft(null);
-    if (enabled) setOpened(true);
-    else if (settings?.enabled) void saveProxy({ enabled: false });
+    if (enabled && !settings?.displayAddress) setOpened(true);
+    else if (enabled || settings?.enabled) void saveProxy({ enabled });
     else setOpened(false);
   }
 

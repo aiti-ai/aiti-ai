@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useState, useRef, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useContext, useState, useRef, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import { MarkdownBody } from "./MarkdownBody.tsx";
 import { SessionReferenceBlock } from "./SessionReferenceBlock.tsx";
@@ -14,10 +14,12 @@ import { copyText } from "@/lib/clipboard";
 import { apiUrl } from "@/lib/base-path";
 import { fmtMoney, useMoneySynced } from "@/lib/money";
 import { useI18n } from "@/hooks/useI18n";
+import type { Locale } from "@/lib/i18n/types";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useFoldInPlace } from "@/hooks/useFoldInPlace";
+import { ContextWindowContext } from "./context-window";
 import { parseCompactionSummary } from "@/lib/compaction-summary";
-import { getAssistantErrorMessage, getThinkingPreview, getThinkingTailPreview, hasAssistantAnswer, isAssistantAborted, isAssistantTruncated, isEmptyThinkingBlock } from "@/lib/message-display";
+import { endedWithContextRoom, getAssistantErrorMessage, getThinkingPreview, getThinkingTailPreview, hasAssistantAnswer, isAssistantAborted, isAssistantTruncated, isEmptyThinkingBlock, splitThinkingPieces } from "@/lib/message-display";
 import { imageSrc } from "@/lib/image-content";
 import { restoreHistoryUploads } from "@/lib/composer-images";
 import { stripAnsi } from "@/lib/ansi";
@@ -62,6 +64,7 @@ import type {
 } from "@/lib/types";
 import { isRecord } from "@/lib/is-record";
 import { errorMessage } from "@/lib/errors";
+import { formatClock } from "@/lib/clock-format";
 
 
 // CJK chars ~1 token each (GLM/DeepSeek/GPT-o200k); other chars ~4 chars/token.
@@ -320,17 +323,8 @@ export function getModelDisplayName(
     ?? [providerText, responseText].filter(Boolean).join("/");
 }
 
-function formatTime(ts?: number): string | null {
-  if (!ts) return null;
-  const d = new Date(ts);
-  const now = new Date();
-  const isToday = d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  if (isToday) return time;
-  const date = d.toLocaleDateString([], { month: "short", day: "numeric", year: d.getFullYear() !== now.getFullYear() ? "numeric" : undefined });
-  return `${date} ${time}`;
+function formatTime(ts: number | undefined, locale: Locale): string | null {
+  return ts ? formatClock(ts, locale) : null;
 }
 
 const MESSAGE_ACTION_STYLE: React.CSSProperties = {
@@ -512,7 +506,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, forkEntryId, onFor
   onCancelEdit?: () => void;
   isEditing?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [hovered, setHovered] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -544,7 +538,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, forkEntryId, onFor
       ? []
       : message.content.filter((b): b is ImageContent => b.type === "image");
 
-  const time = formatTime(message.timestamp);
+  const time = formatTime(message.timestamp, locale);
   const forkTarget = forkEntryId ?? entryId;
   const canFork = !!forkTarget && !!onFork;
   const copyTarget = commandText ?? content;
@@ -904,10 +898,10 @@ function AssistantMessageView({
   isCompacting?: boolean;
   compactError?: string | null;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   // Only subscribe to exchange rates when this message actually carries a USD cost (fetch /api/fx only when used; cost-less messages add no page-open requests)
   useMoneySynced((message.usage?.cost?.total ?? 0) > 0);
-  const time = showTimestamp ? formatTime(message.timestamp) : null;
+  const time = showTimestamp ? formatTime(message.timestamp, locale) : null;
   const blockItems = useMemo(() => (message.content ?? [])
     .map((block, originalIndex) => ({ block, originalIndex }))
     .filter(({ block }) => !isEmptyThinkingBlock(block, { isStreaming })), [message.content, isStreaming]);
@@ -915,7 +909,6 @@ function AssistantMessageView({
   const providerError = getAssistantErrorMessage(message, { isStreaming });
   const aborted = isAssistantAborted(message, { isStreaming });
   const truncated = isAssistantTruncated(message, { isStreaming });
-  const unansweredTruncation = truncated && !hasAssistantAnswer(message);
   const [hovered, setHovered] = useState(false);
   const [copied, setCopied] = useState(false);
   const streamStartRef = useRef<StreamRateStart | null>(null);
@@ -1223,37 +1216,13 @@ function AssistantMessageView({
       )}
 
       {truncated && (
-        <div
-          role="alert"
-          style={{
-            marginTop: blocks.length > 0 || providerError ? 8 : 0,
-            padding: "7px 10px",
-            border: "1px solid rgba(234,179,8,0.3)",
-            borderRadius: 6,
-            background: "rgba(234,179,8,0.07)",
-            color: "var(--warning)",
-            fontFamily: "var(--font-mono)",
-            fontSize: 12,
-            lineHeight: 1.5,
-            whiteSpace: "pre-wrap",
-            overflowWrap: "anywhere",
-          }}
-        >
-          {t(unansweredTruncation ? "chat.truncatedWithoutAnswer" : "chat.truncatedByOutputLimit")}
-          {unansweredTruncation && onCompact && (
-            <button
-              type="button"
-              onClick={() => onCompact()}
-              disabled={isCompacting}
-              style={isCompacting ? { ...RECOVERY_BUTTON_STYLE, cursor: "default" } : RECOVERY_BUTTON_STYLE}
-            >
-              {t(isCompacting ? "chat.compacting" : "chat.compactContext")}
-            </button>
-          )}
-          {unansweredTruncation && compactError && (
-            <div style={{ marginTop: 8, color: "var(--danger)", whiteSpace: "pre-wrap" }}>{compactError}</div>
-          )}
-        </div>
+        <TruncationNotice
+          message={message}
+          spaced={blocks.length > 0 || Boolean(providerError)}
+          onCompact={onCompact}
+          isCompacting={isCompacting}
+          compactError={compactError}
+        />
       )}
 
       {writtenFiles && writtenFiles.length > 0 && (
@@ -1276,6 +1245,53 @@ function AssistantMessageView({
         />
       )}
 
+    </div>
+  );
+}
+
+function TruncationNotice({ message, spaced, onCompact, isCompacting, compactError }: {
+  message: AssistantMessage;
+  spaced: boolean;
+  onCompact?: () => void;
+  isCompacting?: boolean;
+  compactError?: string | null;
+}) {
+  const { t } = useI18n();
+  const contextWindow = useContext(ContextWindowContext);
+  const unanswered = !hasAssistantAnswer(message);
+  const compactionHelps = unanswered && !endedWithContextRoom(message, contextWindow);
+  return (
+    <div
+      role="alert"
+      style={{
+        marginTop: spaced ? 8 : 0,
+        padding: "7px 10px",
+        border: "1px solid rgba(234,179,8,0.3)",
+        borderRadius: 6,
+        background: "rgba(234,179,8,0.07)",
+        color: "var(--warning)",
+        fontFamily: "var(--font-mono)",
+        fontSize: 12,
+        lineHeight: 1.5,
+        whiteSpace: "pre-wrap",
+        overflowWrap: "anywhere",
+      }}
+    >
+      {t(!unanswered ? "chat.truncatedByOutputLimit"
+        : compactionHelps ? "chat.truncatedWithoutAnswer" : "chat.truncatedByThinking")}
+      {compactionHelps && onCompact && (
+        <button
+          type="button"
+          onClick={() => onCompact()}
+          disabled={isCompacting}
+          style={isCompacting ? { ...RECOVERY_BUTTON_STYLE, cursor: "default" } : RECOVERY_BUTTON_STYLE}
+        >
+          {t(isCompacting ? "chat.compacting" : "chat.compactContext")}
+        </button>
+      )}
+      {compactionHelps && compactError && (
+        <div style={{ marginTop: 8, color: "var(--danger)", whiteSpace: "pre-wrap" }}>{compactError}</div>
+      )}
     </div>
   );
 }
@@ -1337,7 +1353,7 @@ export function ThinkingBlock({ block, duration, startedAt, isStreaming, session
   blockIndex: number;
   reasoningTokens?: number;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [expanded, setExpanded] = useState(isThinkingExpandedByDefault);
   const [content, setContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -1490,7 +1506,7 @@ export function ThinkingBlock({ block, duration, startedAt, isStreaming, session
               : (preview ? <ReactMarkdown allowedElements={[]} unwrapDisallowed skipHtml>{preview}</ReactMarkdown> : encryptedOnly ? t("i18n.thinkingEncrypted") : "...")}
         </span>
         {duration !== undefined && (
-          <span title={startedAt !== undefined ? t("chat.stepStarted", { time: formatStepStart(startedAt) }) : undefined} style={{ flexShrink: 0, color: "var(--text-dim)", fontVariantNumeric: "tabular-nums" }}>{duration}s</span>
+          <span title={startedAt !== undefined ? t("chat.stepStarted", { time: formatStepStart(startedAt, locale) }) : undefined} style={{ flexShrink: 0, color: "var(--text-dim)", fontVariantNumeric: "tabular-nums" }}>{duration}s</span>
         )}
         {reasoningTokens !== undefined && reasoningTokens > 0 && (
           <span style={{ flexShrink: 0, color: "var(--text-dim)", fontVariantNumeric: "tabular-nums" }}>· {reasoningTokens.toLocaleString()} tokens</span>
@@ -1568,9 +1584,8 @@ function ToolClockTime({ clock }: { clock: ToolClock }) {
 // what it offers acts on the result the reader is looking at.
 // `notRun`: the message ended aborted or in an error, so pi ran none of its
 // calls and no result will come (pi-agent-core's agent loop).
-
 function ToolCallBlock({ block, result, notRun, duration, startedAt, clock, onOpenSubagent, resultFooter, sessionId, cwd }: { block: ToolCallContent; result?: ToolResultMessage; notRun?: boolean; duration?: number; startedAt?: number; clock?: ToolClock; onOpenSubagent?: OpenSubagent; resultFooter?: ReactNode; sessionId?: string; cwd?: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   // A web plugin's card (ADR 0008) takes the body's place; the header stays this card's.
   const webCard = useWebCardForCall(block.toolName, block.toolCallId);
   const [webCardFailed, setWebCardFailed] = useState(false);
@@ -1753,7 +1768,7 @@ function ToolCallBlock({ block, result, notRun, duration, startedAt, clock, onOp
             </span>
           )}
           {duration !== undefined ? (
-            <span title={startedAt !== undefined ? t("chat.stepStarted", { time: formatStepStart(startedAt) }) : undefined} style={{ fontSize: 11, color: "var(--text-dim)", flexShrink: 0, fontVariantNumeric: "tabular-nums" }}>{formatToolDuration(duration)}</span>
+            <span title={startedAt !== undefined ? t("chat.stepStarted", { time: formatStepStart(startedAt, locale) }) : undefined} style={{ fontSize: 11, color: "var(--text-dim)", flexShrink: 0, fontVariantNumeric: "tabular-nums" }}>{formatToolDuration(duration)}</span>
           ) : clock && (
             // Keyed by the start: a reconnect's replayed start gives a new one, and a stale tick would count from it.
             <ToolClockTime key={"startedAt" in clock ? clock.startedAt : "ended"} clock={clock} />
@@ -2395,12 +2410,12 @@ function PairedResult({ text, isEmpty, isError, pending = false, filePath = null
 }
 
 function CompactionMessageView({ message, sessionId }: { message: CustomMessage; sessionId?: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   // Collapsed by default, as in pi's TUI: a summary can run to pages.
   const [expanded, setExpanded] = useState(false);
   const { ref: headerRef, holdPlace } = useFoldInPlace<HTMLButtonElement>(expanded);
   const summary = getMessageText(message.content);
-  const time = formatTime(message.timestamp);
+  const time = formatTime(message.timestamp, locale);
   const tokensBefore = (message.details as { tokensBefore?: unknown } | undefined)?.tokensBefore;
   // pi's notices.compactionCosts (#1265): what the compaction billed, in its card.
 
@@ -2467,7 +2482,7 @@ function CompactionMessageView({ message, sessionId }: { message: CustomMessage;
               </span>
               {typeof tokensBefore === "number" && Number.isFinite(tokensBefore) && (
                 <span style={{ display: "block", marginTop: 3, color: "var(--text-muted)", fontSize: "calc(13px + var(--chat-font-size-offset, 0px))", lineHeight: 1.5 }}>
-                  {t("i18n.compactedFromTokens", { tokens: tokensBefore.toLocaleString() })}
+                  {t("i18n.compactedFromTokens", { tokens: tokensBefore.toLocaleString(locale) })}
                 </span>
               )}
             </span>
@@ -2534,7 +2549,7 @@ export function customMessagePreview(text: string): string {
 }
 
 function CustomMessageView({ message, cwd, sessionId, onOpenFile, entryId }: { message: CustomMessage; cwd?: string; sessionId?: string; onOpenFile?: (filePath: string, target?: FileLinkTarget) => void; entryId?: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   // Expanded by default: pi's TUI always draws a displayed custom message in full.
   const [contentExpanded, setContentExpanded] = useState(true);
   const { ref: headerRef, holdPlace } = useFoldInPlace<HTMLDivElement>(contentExpanded);
@@ -2545,7 +2560,7 @@ function CustomMessageView({ message, cwd, sessionId, onOpenFile, entryId }: { m
   const hasDetails = message.details !== undefined;
   const detailsText = hasDetails ? safeJson(message.details) : "";
   const title = formatCustomType(message.customType);
-  const time = formatTime(message.timestamp);
+  const time = formatTime(message.timestamp, locale);
   const copyTarget = text || detailsText;
 
   return (

@@ -44,7 +44,7 @@ function groupRows(buckets: UsageBucket[]): Array<{ key: string; group?: string;
 }
 
 export function ProviderUsageReportView({ report }: { report: UsageReport }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const freeMetrics = report.metrics.filter((metric) => !metric.groupLabel);
   const detailsByGroup = new Map<string, string[]>();
   for (const metric of report.metrics) {
@@ -75,7 +75,7 @@ export function ProviderUsageReportView({ report }: { report: UsageReport }) {
                   </span>
                 ) : <span />}
                 <span style={{ fontSize: 12, color, fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {formatBucket(bucket, t)}
+                  {formatBucket(bucket, t, locale)}
                 </span>
               </div>
             );
@@ -110,9 +110,9 @@ function bucketStateText(bucket: UsageBucket, t: Translate): string {
   return "";
 }
 
-export function formatBucket(bucket: UsageBucket, t: Translate): string {
+export function formatBucket(bucket: UsageBucket, t: Translate, locale?: string): string {
   const state = bucketStateText(bucket, t);
-  const reset = bucket.resetsAt ? ` · ${formatReset(bucket.resetsAt)}` : "";
+  const reset = bucket.resetsAt ? ` · ${formatReset(bucket.resetsAt, locale)}` : "";
   if (bucket.unit === "percent" && bucket.remaining !== undefined) {
     return `${Math.round(bucket.remaining)}%${state}${reset}`;
   }
@@ -151,7 +151,7 @@ function formatAmount(value: number | undefined): string {
 /** < 6h → HH:MM:SS countdown (session windows); otherwise a local date/time.
  *  The countdown is computed at render time and advances with host re-renders
  *  (no timer — repo no-polling rule); a long-idle panel can show a stale value. */
-export function formatReset(seconds: number): string {
+export function formatReset(seconds: number, locale?: string): string {
   const target = seconds * 1_000;
   const delta = target - Date.now();
   if (delta > 0 && delta <= 6 * 3600_000) {
@@ -161,7 +161,7 @@ export function formatReset(seconds: number): string {
     const s = String(total % 60).padStart(2, "0");
     return `${h}:${m}:${s}`;
   }
-  return new Date(target).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return new Date(target).toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
 export function formatUpdated(timestamp: number): string {
