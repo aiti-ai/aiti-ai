@@ -44,6 +44,7 @@ const ICONS = {
 type BrowserSettingsClient = {
   default: string;
   custom: Array<{ id: string; label: string; path: string; family: string }>;
+  headed?: boolean;
 };
 
 const BUILTIN_BROWSERS = ["auto", "msedge", "chrome", "chromium", "firefox"] as const;
@@ -68,6 +69,8 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
   const [browserSettings, setBrowserSettings] = useState<BrowserSettingsClient | null>(null);
   const [currentBrowser, setCurrentBrowser] = useState<string>("default");
+  const [currentHeaded, setCurrentHeaded] = useState<"default" | "headed" | "headless">("default");
+  const [globalHeaded, setGlobalHeaded] = useState(false);
   const [pendingHeaded, setPendingHeadedState] = useState<PendingHeaded | null>(() => getPendingHeaded());
   const [browserDialog, setBrowserDialog] = useState(false);
 
@@ -96,10 +99,13 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
           setCurrent(getPendingDisplay() ?? "default");
         }
         if (bs?.ok) {
-          setBrowserSettings({ default: String(bs.default || "auto"), custom: Array.isArray(bs.custom) ? bs.custom : [] });
+          setBrowserSettings({ default: String(bs.default || "auto"), custom: Array.isArray(bs.custom) ? bs.custom : [], headed: bs.headed === true });
           setBrowserSupported(true);
           setCurrentBrowser(getPendingBrowser() ?? "default");
-          setPendingHeadedState(getPendingHeaded());
+          const staged = getPendingHeaded();
+          setPendingHeadedState(staged);
+          setCurrentHeaded(staged ?? "default");
+          setGlobalHeaded(bs.headed === true);
         } else {
           setBrowserSupported(false);
         }
@@ -140,9 +146,11 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
         setCurrent(value === "default" || value === undefined ? "default" : value === "sys" ? "sys" : typeof value === "string" && value.startsWith("win:") ? value : Number(value));
       }
       if (bs?.ok) {
-        setBrowserSettings({ default: String(bs.default || "auto"), custom: Array.isArray(bs.custom) ? bs.custom : [] });
+        setBrowserSettings({ default: String(bs.default || "auto"), custom: Array.isArray(bs.custom) ? bs.custom : [], headed: bs.headed === true });
         setBrowserSupported(true);
         setCurrentBrowser(sb?.ok ? String(sb.browser || "default") : "default");
+        setCurrentHeaded(sb?.ok ? (sb.headed === true ? "headed" : sb.headed === false ? "headless" : "default") : "default");
+        setGlobalHeaded(bs.headed === true);
       } else {
         setBrowserSupported(false);
       }
@@ -208,6 +216,30 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
     finally { setBusy(false); }
   }
 
+  async function chooseHeaded(value: "default" | "headed" | "headless") {
+    if (!sessionId) {
+      const staged = value === "default" ? null : value;
+      setPendingHeaded(staged);
+      setPendingHeadedState(staged);
+      setCurrentHeaded(value);
+      setErr(null);
+      setOpen(false);
+      return;
+    }
+    setBusy(true); setErr(null);
+    try {
+      const r = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/browser`), {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ headed: value === "default" ? null : value === "headed" }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) throw new Error(d.error || "HTTP " + r.status);
+      setCurrentHeaded(d.headed === true ? "headed" : d.headed === false ? "headless" : "default");
+      setOpen(false);
+    } catch (e: any) { setErr(String(e?.message || e)); }
+    finally { setBusy(false); }
+  }
+
   async function createAndChoose() {
     setBusy(true); setErr(null);
     try {
@@ -251,9 +283,10 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
   const winLabel = typeof current === "string" && current.startsWith("win:") ? "#" + current.slice(4) : null;
   const displayLabel = mode === "auto" ? t("跟随默认") : mode === "sys" ? t("系统桌面") + (desktopDisplay ? " " + desktopDisplay : "") : (winLabel ?? ":" + current);
   const browserLabel = browserDisplayName(currentBrowser, browserSettings);
-  const headedLabel = pendingHeaded === "headed" ? t("显示窗口") : pendingHeaded === "headless" ? t("无头") : "";
+  const activeHeaded = sessionId ? currentHeaded : (pendingHeaded ?? "default");
+  const headedLabel = activeHeaded === "headed" ? t("显示窗口") : activeHeaded === "headless" ? t("无头") : "";
   const title = t("会话环境") + " · " + (displaySupported ? displayLabel + " · " : "") + t("浏览器") + ": " + browserLabel
-    + (!sessionId && pendingHeaded ? " · " + headedLabel : "")
+    + (activeHeaded !== "default" ? " · " + headedLabel : "")
     + (!sessionId && (current !== "default" || currentBrowser !== "default" || pendingHeaded) ? " · " + t("待应用") : "");
   const row = (selected: boolean): Record<string, unknown> => ({
     display: "flex", alignItems: "center", gap: 6, width: "100%", textAlign: "left",
@@ -325,6 +358,27 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
                     const selected = currentBrowser === r.value;
                     return (
                       <button key={r.value} onClick={() => void chooseBrowser(r.value)} disabled={busy} style={row(selected)}>
+                        <span>{r.label}</span>
+                        {selected ? <span style={{ marginLeft: "auto", color: C.muted }}>✓</span> : null}
+                      </button>
+                    );
+                  })
+                )}
+                <div style={{ height: 1, background: C.border, margin: "3px 4px" }} />
+                {sectionLabel(t("浏览器窗口显示"))}
+                {sessionId && !browserInjectable ? (
+                  <div style={{ fontSize: 10.5, color: C.dim, padding: "4px 8px", lineHeight: 1.45 }}>
+                    {t("当前会话不支持会话级浏览器覆盖；请在弹窗修改全局默认或在新会话选择")}
+                  </div>
+                ) : (
+                  [
+                    { value: "default" as const, label: t("跟随全局") + " (" + (globalHeaded ? t("显示窗口") : t("无头")) + ")" },
+                    { value: "headed" as const, label: t("显示窗口（Headed）") },
+                    { value: "headless" as const, label: t("后台运行（Headless）") },
+                  ].map((r) => {
+                    const selected = activeHeaded === r.value;
+                    return (
+                      <button key={r.value} onClick={() => void chooseHeaded(r.value)} disabled={busy} style={row(selected)}>
                         <span>{r.label}</span>
                         {selected ? <span style={{ marginLeft: "auto", color: C.muted }}>✓</span> : null}
                       </button>
