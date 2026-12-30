@@ -315,7 +315,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
       {open ? (
         <>
           <div onClick={() => setOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 1199 }} />
-          <div style={{ position: "fixed", left: pos?.left ?? 8, bottom: pos?.bottom ?? 48, zIndex: 1200, width: 248, maxHeight: 420, overflowY: "auto", background: C.panel, border: "1px solid " + C.border, borderRadius: 8, boxShadow: "0 6px 18px rgba(0,0,0,0.18)", padding: 4 }}>
+          <div style={{ position: "fixed", left: pos?.left ?? 8, bottom: pos?.bottom ?? 48, zIndex: 1200, width: 248, maxHeight: "min(600px, calc(100vh - 96px))", overflowY: "auto", background: C.panel, border: "1px solid " + C.border, borderRadius: 8, boxShadow: "0 6px 18px rgba(0,0,0,0.18)", padding: 4 }}>
             {displaySupported ? (
               <>
                 <button onClick={() => void choose("default")} disabled={busy} style={row(current === "default")}>
