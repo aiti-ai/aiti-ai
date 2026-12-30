@@ -87,8 +87,22 @@ test("entry 注册 sessionInfoPanel + sessionStatsInline quota-chip；feature �
   // The hover summary reads the last visible snapshot (host appends it to the stats tooltip).
   const tip = chipItem.meta.tooltip();
   assert.match(tip, /^providerUsage\.chip\.tooltip:/);
-  assert.match(tip, /665 credits \(93%\)/);
+  assert.match(tip, /665 credits \(7%\)/);
   assert.match(tip, /user_quota 0\/6000/);
+
+  // Percent-only snapshot: derive the remaining share instead of showing used%.
+  const pctOnly = renderChip({ backendUsage: { credits: { usedPercent: 80, unit: "%" } } });
+  assert.equal(pctOnly.props.children, "◈20%", "remaining share derived from usedPercent");
+  const pctTip = chipItem.meta.tooltip();
+  assert.match(pctTip, /20%/);
+  assert.doesNotMatch(pctTip, /80%/);
+
+  // Share-unit credits render as a single remaining percentage (no used% echo).
+  renderChip({ backendUsage: { credits: { remaining: 26, usedPercent: 74, unit: "%" }, buckets: [{ name: "monthly_credits", remaining: 11850.55, total: 45000 }] } });
+  const qwenTip = chipItem.meta.tooltip();
+  assert.match(qwenTip, /26%/);
+  assert.doesNotMatch(qwenTip, /74%/);
+  assert.match(qwenTip, /monthly_credits 11850.55\/45000/);
 
   // Exhausted → ⊘
   const exhausted = renderChip({ backendUsage: { quotaExceeded: true, credits: { remaining: 0 } } });

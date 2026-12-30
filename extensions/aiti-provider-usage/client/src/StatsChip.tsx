@@ -37,18 +37,26 @@ function missing(v: number | undefined): string {
   return v == null ? "?" : String(v);
 }
 
+/** Remaining share (0-100) derived from a used-percent value. */
+function remainingPercent(usedPercent: number | undefined): number | undefined {
+  if (usedPercent == null || !Number.isFinite(usedPercent)) return undefined;
+  return Math.round(Math.min(100, Math.max(0, 100 - usedPercent)));
+}
+
 /** One-line quota summary for the stats tooltip, e.g.
- *  `quota: 665 credits (93%) · 基础 0/6000 · 扩展 665/3400`. */
+ *  `quota: 665 credits (7%) · basic 0/6000 · extended 665/3400`. */
 export function usageTooltipLine(): string | null {
   const u = latest;
   if (!u) return null;
   const parts: string[] = [];
   const c = u.credits;
+  const remainingPct = remainingPercent(c?.usedPercent);
   if (u.quotaExceeded && (c?.remaining == null || c.remaining <= 0)) parts.push(t("providerUsage.quotaExceeded"));
   if (c?.remaining != null) {
-    parts.push(`${c.remaining}${c.unit ? ` ${c.unit}` : ""}${c.usedPercent != null ? ` (${c.usedPercent}%)` : ""}`);
-  } else if (c?.usedPercent != null) {
-    parts.push(`${c.usedPercent}%`);
+    const suffix = c.unit === "%" ? "%" : c.unit ? ` ${c.unit}` : "";
+    parts.push(`${c.remaining}${suffix}${remainingPct != null && c.unit !== "%" ? ` (${remainingPct}%)` : ""}`);
+  } else if (remainingPct != null) {
+    parts.push(`${remainingPct}%`);
   }
   for (const b of u.buckets ?? []) {
     // Share windows (total===100) read as the leftover percentage; real-allowance
@@ -86,15 +94,17 @@ export function StatsChip(props: {
       ? "var(--warn, #d97706)"
       : "var(--text-muted, #9aa0a6)";
   // ONE remaining-capacity value: the merged remaining when known, else the
-  // used percentage; exhausted → ⊘ (the tooltip carries the detail).
-  // remaining-first value; a share-unit credits (%-windows) renders with the % sign so
-  // "◈35%" is unambiguous (a bare "◈35" would read as 35 credits).
+  // remaining share derived from usedPercent; exhausted → ⊘ (the tooltip
+  // carries the detail). remaining-first value; a share-unit credits
+  // (%-windows) renders with the % sign so "◈35%" is unambiguous (a bare
+  // "◈35" would read as 35 credits).
+  const remainingPct = remainingPercent(pct);
   const text = exhausted
     ? "⊘"
     : credits?.remaining != null
       ? `◈${credits.remaining}${credits.unit === "%" ? "%" : ""}`
-      : pct != null
-        ? `◈${pct}%`
+      : remainingPct != null
+        ? `◈${remainingPct}%`
         : "◈";
 
   return (

@@ -165,7 +165,8 @@ export function AccountQuotaSection({ usage, backendSource, sessionId }: {
 
   const exhausted = Boolean(usage.quotaExceeded && (credits?.remaining == null || credits.remaining <= 0));
   const usedPct = credits?.usedPercent;
-  // The bar shows what is LEFT (same remaining-first language as provider rows).
+  // Both the bar and the trailing share show what is LEFT (same remaining-first
+  // language as provider rows); usedPercent is only the derivation input.
   const remainingPct = usedPct != null ? Math.min(100, Math.max(0, 100 - usedPct)) : undefined;
   const totalColor = exhausted ? "var(--danger, #ef4444)" : usedPct != null && usedPct >= 70 ? "var(--warn, #d97706)" : "var(--text)";
   const source = backendSource ?? usage.provider;
@@ -191,9 +192,10 @@ export function AccountQuotaSection({ usage, backendSource, sessionId }: {
             </span>
           ) : <span />}
           <TapFullText
-            // usedPercent-first: window-style providers (e.g. Z.AI coding plan) have no
-            // numeric remaining — the "?" placeholder would read as a data bug (§7.1-7).
-            text={exhausted ? t("providerUsage.quotaExceeded") : credits?.remaining != null ? `${credits.remaining}${credits?.unit ? ` ${credits.unit}` : ""}${usedPct != null ? ` · ${usedPct}% ${t("providerUsage.used")}` : ""}` : usedPct != null ? `${usedPct}% ${t("providerUsage.used")}` : "?"}
+            // remaining-first: window-style providers (e.g. Z.AI coding plan) have no
+            // numeric remaining — fall back to the remaining share, never a "?"
+            // placeholder (reads as a data bug, §7.1-7) or the used share.
+            text={exhausted ? t("providerUsage.quotaExceeded") : credits?.remaining != null ? `${credits.remaining}${credits.unit === "%" ? "%" : credits.unit ? ` ${credits.unit}` : ""}${remainingPct != null && credits.unit !== "%" ? ` · ${Math.round(remainingPct)}%` : ""}` : remainingPct != null ? `${Math.round(remainingPct)}%` : "?"}
             style={{ fontSize: 12, fontFamily: "var(--font-mono)", color: totalColor, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
           />
         </div>
@@ -201,8 +203,11 @@ export function AccountQuotaSection({ usage, backendSource, sessionId }: {
 
       {buckets.map((b) => {
         const ratio = b.remaining != null && b.total != null && b.total > 0 ? Math.min(100, Math.max(0, (b.remaining / b.total) * 100)) : undefined;
-        const pct = b.usedPercent ?? (b.used != null && b.total != null && b.total > 0 ? Math.round((b.used / b.total) * 100) : undefined);
-        const color = pct != null && pct >= 90 ? "var(--danger, #ef4444)" : pct != null && pct >= 70 ? "var(--warn, #d97706)" : "var(--text-muted)";
+        const bucketUsedPct = b.usedPercent ?? (b.used != null && b.total != null && b.total > 0 ? Math.round((b.used / b.total) * 100) : undefined);
+        const bucketRemainingPct = b.remaining != null && b.total != null && b.total > 0
+          ? Math.round((b.remaining / b.total) * 100)
+          : bucketUsedPct != null ? Math.max(0, 100 - Math.round(bucketUsedPct)) : undefined;
+        const color = bucketUsedPct != null && bucketUsedPct >= 90 ? "var(--danger, #ef4444)" : bucketUsedPct != null && bucketUsedPct >= 70 ? "var(--warn, #d97706)" : "var(--text-muted)";
         return (
           <div key={b.name} style={{ display: "grid", gridTemplateColumns: "minmax(64px, auto) minmax(70px, 110px) minmax(0, 1fr)", columnGap: 10, alignItems: "center" }}>
             <span style={{ fontSize: 12, color: "var(--text)" }}>{bucketLabel(b.name)}</span>
@@ -213,8 +218,8 @@ export function AccountQuotaSection({ usage, backendSource, sessionId }: {
             ) : <span />}
             <TapFullText
               // Share windows (total===100, e.g. zai 5h/1w) read as the leftover percentage;
-              // real-allowance windows keep the remaining/total pair.
-              text={b.total === 100 ? `${b.remaining ?? 0}%` : `${b.remaining ?? 0}/${b.total ?? "?"}${pct != null ? ` · ${pct}%` : ""}`}
+              // real-allowance windows keep the remaining/total pair plus the remaining share.
+              text={b.total === 100 ? `${b.remaining ?? bucketRemainingPct ?? 0}%` : `${b.remaining ?? 0}/${b.total ?? "?"}${bucketRemainingPct != null ? ` · ${bucketRemainingPct}%` : ""}`}
               style={{ fontSize: 12, fontFamily: "var(--font-mono)", color, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
             />
           </div>

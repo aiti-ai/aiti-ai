@@ -125,12 +125,16 @@ export function formatBucket(bucket: UsageBucket, tr: Translate): string {
     if (bucket.limit !== undefined) return `${symbol}${formatAmount(bucket.limit)} ${tr("providerUsage.limit")}${state}${reset}`;
     return `${bucket.period ?? tr("providerUsage.available")}${state}${reset}`;
   }
+  // Remaining-first, same language as the percent rows: the trailing share is
+  // what is LEFT, never the used percentage.
   if (bucket.remaining !== undefined && bucket.limit !== undefined) {
-    const usedPct = bucket.used !== undefined && bucket.limit > 0 ? ` · ${Math.round((bucket.used / bucket.limit) * 100)}% ${tr("providerUsage.used")}` : "";
-    return `${formatAmount(bucket.remaining)} / ${formatAmount(bucket.limit)}${usedPct}${state}${reset}`;
+    const remainingPct = bucket.limit > 0 ? ` · ${Math.round((bucket.remaining / bucket.limit) * 100)}%` : "";
+    return `${formatAmount(bucket.remaining)} / ${formatAmount(bucket.limit)}${remainingPct}${state}${reset}`;
   }
   if (bucket.used !== undefined && bucket.limit !== undefined) {
-    return `${formatAmount(bucket.used)} / ${formatAmount(bucket.limit)} · ${tr("providerUsage.used")}${state}${reset}`;
+    const remaining = Math.max(0, bucket.limit - bucket.used);
+    const remainingPct = bucket.limit > 0 ? ` · ${Math.round((remaining / bucket.limit) * 100)}%` : "";
+    return `${formatAmount(remaining)} / ${formatAmount(bucket.limit)}${remainingPct}${state}${reset}`;
   }
   return `${bucket.period ?? tr("providerUsage.available")}${state}${reset}`;
 }

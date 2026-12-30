@@ -3,7 +3,7 @@
 // Shared rendering for provider usage reports: remaining-first rows with
 // progress bars, grouped by model/plan (groupLabel), severity-colored.
 // Window state (rate-limited / used up), relative reset countdowns and
-// used/limit detail are carried through from the adapter reports.
+// remaining/total detail are carried through from the adapter reports.
 
 import { useI18n } from "@/hooks/useI18n";
 import type { UsageBucket, UsageMetric, UsageReport } from "@/lib/provider-usage/types";
@@ -125,12 +125,16 @@ export function formatBucket(bucket: UsageBucket, t: Translate): string {
     if (bucket.limit !== undefined) return `${symbol}${formatAmount(bucket.limit)} ${t("providerUsage.limit")}${state}${reset}`;
     return `${bucket.period ?? t("providerUsage.available")}${state}${reset}`;
   }
+  // Remaining-first, same language as the percent rows: the trailing share is
+  // what is LEFT, never the used percentage.
   if (bucket.remaining !== undefined && bucket.limit !== undefined) {
-    const usedPct = bucket.used !== undefined && bucket.limit > 0 ? ` · ${Math.round((bucket.used / bucket.limit) * 100)}% ${t("providerUsage.used")}` : "";
-    return `${formatAmount(bucket.remaining)} / ${formatAmount(bucket.limit)}${usedPct}${state}${reset}`;
+    const remainingPct = bucket.limit > 0 ? ` · ${Math.round((bucket.remaining / bucket.limit) * 100)}%` : "";
+    return `${formatAmount(bucket.remaining)} / ${formatAmount(bucket.limit)}${remainingPct}${state}${reset}`;
   }
   if (bucket.used !== undefined && bucket.limit !== undefined) {
-    return `${formatAmount(bucket.used)} / ${formatAmount(bucket.limit)} · ${t("providerUsage.used")}${state}${reset}`;
+    const remaining = Math.max(0, bucket.limit - bucket.used);
+    const remainingPct = bucket.limit > 0 ? ` · ${Math.round((remaining / bucket.limit) * 100)}%` : "";
+    return `${formatAmount(remaining)} / ${formatAmount(bucket.limit)}${remainingPct}${state}${reset}`;
   }
   return `${bucket.period ?? t("providerUsage.available")}${state}${reset}`;
 }
