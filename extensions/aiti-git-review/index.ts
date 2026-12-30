@@ -1011,25 +1011,16 @@ export default {
           const { repo } = await openRepo(q);
           let head = "";
           try { head = (await git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])).trim(); } catch (e) {}
-          // Recent commits (short hash doubles as a ref; date=YYYY-MM-DD for day grouping; parents for the lane graph)
-          let commits: { id: string; date: string; subject: string; parents: string[] }[] = [];
+          // Recent commits as raw `git log --graph` lines — the client decodes lanes with
+          // the shared ext-shared git-ops-client pipeline (same renderer as the git-sync
+          // dialog and GraphView, so every commit list in the app draws identical art).
+          // Format "%h %cs %s": sha doubles as a ref, %cs (YYYY-MM-DD) drives day grouping.
+          let graphLines: string[] = [];
           try {
-            commits = (await git(repo, ["log", "-n", "100", "--format=%h%x09%cs%x09%s%x09%p"]))
-              .split("\n").filter(Boolean)
-              .map((l: string) => {
-                const parts = l.split("\t");
-                const last = parts[parts.length - 1] || "";
-                // %p is the last field; a subject containing a literal tab must not be mistaken for it
-                const looksLikeParents = /^[0-9a-f]{4,}( [0-9a-f]+)*$/.test(last);
-                return {
-                  id: parts[0] || "",
-                  date: parts[1] || "",
-                  subject: (looksLikeParents ? parts.slice(2, -1) : parts.slice(2)).join("\t"),
-                  parents: looksLikeParents ? last.split(" ").filter(Boolean) : [],
-                };
-              });
+            graphLines = (await git(repo, ["log", "-n", "100", "--graph", "--date-order", "--format=%h %cs %s"]))
+              .split("\n").filter((l: string) => l.length > 0);
           } catch (e) {}
-          return json({ ok: true, repo, head, refs: await listRefs(repo), commits });
+          return json({ ok: true, repo, head, refs: await listRefs(repo), graphLines });
         }
 
         if (p[0] === "open" && req.method === "POST") {

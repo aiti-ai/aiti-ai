@@ -4,7 +4,7 @@
  * 新建（树形选文件 + 类型反选 + 搜索 + AI 预审选项）/ 打开现有（列表，含标注数/时间/绑定会话）/
  * 其他仓库任务折叠展示。任务是有 ID 的持久产物——不再隐式建任务。
  */
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { t, apiUrl } from "./host-shim";
 import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
@@ -12,7 +12,9 @@ import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
 import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
 import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 import { api, jsonBody, G, lastSeg, statusIcon, statusColor, overlay, pickerCard, segBtn, segOn, btnPrimary } from "./shared";
-import { buildCommitGraph, CommitGraph, type GraphRow } from "./commit-graph";
+// Same lane pipeline as the git-sync push dialog and GraphView (single visual source)
+import { assignLanes, parseGraphRows, type LaidOutRow } from "@aiti-ai/ext-shared/git-ops-client/graph-lanes";
+import { GraphLaneArt } from "@aiti-ai/ext-shared/git-ops-client/graph-art";
 // aiti-folder 工作区切换器（与 session-manager 同法：构建期内联复用同一组件）
 import { WorkspaceDropdown } from "../../../aiti-folder/client/src/folder-switcher";
 import { isDirectoryPickerTarget } from "@aiti-ai/ext-shared/directory-picker-dom";
@@ -20,8 +22,9 @@ import { displayCwd } from "../../../aiti-folder/client/src/lib";
 
 /** 版本选项（分支/tag/远程） */
 type RefOpt = { name: string; kind: string; label?: string };
-/** commit item (date=YYYY-MM-DD for day grouping; parents=short hashes for the lane graph) */
-type CommitOpt = { id: string; date: string; subject: string; parents?: string[] };
+/** commit item (date=YYYY-MM-DD for day grouping; art=shared lane row for the graph;
+ *  key=stable unique row key — continuation rows have no sha, so ids alone collide) */
+type CommitOpt = { key: string; id: string; date: string; subject: string; art?: LaidOutRow };
 
 const refIcon = (k: string) => (k === "tag" ? "🏷" : k === "remote" ? "🌐" : "⎇");
 
@@ -42,6 +45,23 @@ const itemRowStyle = (sel: boolean): React.CSSProperties => ({
   background: sel ? "var(--bg-selected,#eef3ff)" : "transparent",
 });
 
+// Decode /refs graph lines into picker options. Day grouping keeps the graph rows
+// contiguous: a continuation row (bare lane art, no sha) inherits the date of the
+// commit above it instead of falling into "?".
+function parseCommitOpts(lines: string[]): CommitOpt[] {
+  const out: CommitOpt[] = [];
+  let lastDate = "";
+  for (const r of assignLanes(parseGraphRows(lines))) {
+    const key = "commit:" + out.length;
+    if (!r.sha) { out.push({ key, id: "", date: lastDate, subject: "", art: r }); continue; }
+    const m = /^(\d{4}-\d{2}-\d{2}) (.*)$/.exec(r.subject);
+    const date = m ? m[1] : "";
+    if (date) lastDate = date;
+    out.push({ key, id: r.sha, date: date || lastDate, subject: m ? m[2] : r.subject, art: r });
+  }
+  return out;
+}
+
 /** 版本输入框（autocomplete 组合框）。
  *  输入过滤 → 平铺命中列表；空值 → 树形分组：分支/远程/tag 可展开收起，commit 按天分组（天也可收起）。
  *  ↑↓/Enter 键盘导航只走可选行（组头/天头用鼠标点）。 */
@@ -53,13 +73,6 @@ function RefInput({ value, onChange, options, commits, placeholder, title }: {
   placeholder?: string;
   title?: string;
 }) {
-  // Commit graph rows: computed over the full newest-first list once, so
-  // lanes (and colors) stay stable when the list is filtered or grouped.
-  const graphById = useMemo(() => {
-    const m = new Map<string, GraphRow>();
-    for (const r of buildCommitGraph(commits.map((c) => ({ sha: c.id, parents: c.parents || [] })))) m.set(r.sha, r);
-    return m;
-  }, [commits]);
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const [grpOpen, setGrpOpen] = useState<Set<string>>(() => new Set(["branch", "remote"])); // 默认开分支/远程；tag/commit 收起
@@ -91,7 +104,7 @@ function RefInput({ value, onChange, options, commits, placeholder, title }: {
   if (q) {
     flat = [
       ...matchRefs.map((o): Row => ({ key: o.kind + ":" + o.name, kind: "ref", opt: o })),
-      ...matchCommits.map((c): Row => ({ key: "commit:" + c.id, kind: "commit", com: c })),
+      ...matchCommits.map((c): Row => ({ key: c.key, kind: "commit", com: c })),
     ];
   } else {
     for (const g of ["branch", "remote", "tag"] as const) {
@@ -101,14 +114,18 @@ function RefInput({ value, onChange, options, commits, placeholder, title }: {
     if (grpOpen.has("commit")) {
       for (const k of dayKeys) {
         if (!dayOpen.has(k)) continue;
-        for (const c of dayMap.get(k)!) flat.push({ key: "commit:" + c.id, kind: "commit", com: c });
+        for (const c of dayMap.get(k)!) flat.push({ key: c.key, kind: "commit", com: c });
       }
     }
   }
   // 派生值鲉制（禁止 render 期间 setState）：flat 收缩后高亮自动回落
   const hiEff = Math.min(hi, Math.max(flat.length - 1, 0));
 
-  const pick = (row: Row) => { onChange(row.kind === "ref" ? row.opt!.name : row.com!.id); setOpen(false); };
+  const pick = (row: Row) => {
+    // lane-art continuation rows have no selectable ref
+    if (row.kind === "commit" && !row.com!.id) return;
+    onChange(row.kind === "ref" ? row.opt!.name : row.com!.id); setOpen(false);
+  };
   const toggleGrp = (g: string) => setGrpOpen((s) => { const n = new Set(s); n.has(g) ? n.delete(g) : n.add(g); return n; });
   const toggleDay = (k: string) => setDayOpen((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
 
@@ -131,8 +148,8 @@ function RefInput({ value, onChange, options, commits, placeholder, title }: {
         onMouseEnter={() => setHi(idx)}
         style={itemRowStyle(idx === hiEff)}
       >
-        {row.kind === "commit" && graphById.has(row.com!.id)
-          ? <CommitGraph row={graphById.get(row.com!.id)!} />
+        {row.kind === "commit" && row.com!.art
+          ? <GraphLaneArt graph={row.com!.art.graph || ""} lanes={row.com!.art.lanes} prevLanes={row.com!.art.prevLanes} nodeCol={row.com!.art.nodeCol} nodeLane={row.com!.art.nodeLane} isHead={false} />
           : <span style={{ fontSize: 10, flexShrink: 0 }}>{icon}</span>}
         <span style={{ fontFamily: "var(--font-mono,monospace)", fontSize: 11, color: "var(--text,#222)", whiteSpace: "nowrap" }}>{name}</span>
         {label ? <span style={{ fontSize: 10.5, color: "var(--text-dim,#999)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{label}</span> : null}
@@ -210,7 +227,7 @@ function RefInput({ value, onChange, options, commits, placeholder, title }: {
                       <span>{dayLabel(k)}</span>
                       <span style={{ fontWeight: 400 }}>{dayMap.get(k)!.length}</span>
                     </div>
-                    {dayOpen.has(k) && dayMap.get(k)!.map((c) => renderItem({ key: "commit:" + c.id, kind: "commit", com: c }, flat.findIndex((r) => r.key === "commit:" + c.id)))}
+                    {dayOpen.has(k) && dayMap.get(k)!.map((c) => renderItem({ key: c.key, kind: "commit", com: c }, flat.findIndex((r) => r.key === c.key)))}
                   </div>
                 ))}
               </>
@@ -297,7 +314,7 @@ export function TaskPicker({ onClose, onOpenTask, presetRepo, fallbackRepo, onDo
     api("/refs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: repo }) }).then((r) => r.json()).then((d) => {
       if (dead) return;
       setRefOpts(d && d.ok ? d.refs || [] : []);
-      setCommitOpts(d && d.ok ? d.commits || [] : []);
+      setCommitOpts(d && d.ok ? parseCommitOpts(d.graphLines || []) : []);
     }).catch(() => {});
     return () => { dead = true; };
   }, [repo]);
