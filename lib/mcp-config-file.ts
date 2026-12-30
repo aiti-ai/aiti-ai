@@ -1,6 +1,7 @@
 import { lstatSync, mkdirSync, readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { McpExposure } from "@earendil-works/pi-coding-agent";
+import type { McpBackend } from "./api-types.ts";
 import lockfile from "proper-lockfile";
 import { writeFileExactModeAtomicSync } from "./atomic-file.ts";
 import { serializeByKey } from "./key-serializer.ts";
@@ -8,11 +9,12 @@ import {
   globalMcpConfigPath,
   isMcpOverrideEntry,
   jsonErrorMessage,
-  locateProjectMcpConfig,
+  locateProjectBackendConfig,
   PROJECT_MCP_CONFIG_MAX_BYTES,
-  projectMcpConfigCreatePath,
+  projectBackendConfigCreatePath,
   readResolvedConfigFile,
 } from "./mcp-config-read.ts";
+import { isAdapterBackend, mcpBackendGlobalPath } from "./mcp-backend.ts";
 import { errorCode, errorMessage } from "./errors.ts";
 import { isRecord } from "./is-record.ts";
 
@@ -36,8 +38,8 @@ import { isRecord } from "./is-record.ts";
 
 /** Which file to write: the global `mcp.json`, or a project's `.pi/mcp.json` under the link rule. */
 export type McpConfigFileTarget =
-  | { scope: "global"; agentDir: string }
-  | { scope: "project"; cwd: string; allowedRoots: Set<string> };
+  | { scope: "global"; agentDir: string; backend?: McpBackend; homeDir?: string }
+  | { scope: "project"; cwd: string; allowedRoots: Set<string>; backend?: McpBackend };
 
 /** The SDK's server patch: `enabled: true` and `exposure: "codemode"` remove their key, except in a project override. */
 export interface McpServerConfigPatch {
@@ -118,7 +120,61 @@ function defineEntry(target: Record<string, unknown>, key: string, value: unknow
  * Returns whether the entry changed; one that already says what the patch
  * says is left alone, so its file is not rewritten.
  */
-export function patchMcpServerEntry(entry: Record<string, unknown>, patch: McpServerConfigPatch): boolean {
+export function patchMcpServerEntry(
+  entry: Record<string, unknown>,
+  patch: McpServerConfigPatch,
+  backend: McpBackend = "pi",
+): boolean {
+  if (isAdapterBackend(backend)) {
+    let changed = false;
+    if (patch.enabled !== undefined) {
+      if (patch.enabled) {
+        if (Object.hasOwn(entry, "disabled")) {
+          delete entry.disabled;
+          changed = true;
+        }
+      } else if (entry.disabled !== true) {
+        defineEntry(entry, "disabled", true);
+        changed = true;
+      }
+    }
+    if (patch.exposure !== undefined) {
+      if (patch.exposure === "hidden") {
+        if (entry.disabled !== true) {
+          defineEntry(entry, "disabled", true);
+          changed = true;
+        }
+      } else {
+        const desired: unknown = patch.exposure === "direct" ? true : patch.exposure === "deferred" ? "search" : undefined;
+        if (desired === undefined) {
+          if (Object.hasOwn(entry, "directTools")) {
+            delete entry.directTools;
+            changed = true;
+          }
+        } else if (JSON.stringify(entry.directTools) !== JSON.stringify(desired)) {
+          defineEntry(entry, "directTools", desired);
+          changed = true;
+        }
+      }
+    }
+    if (patch.excludeTools !== undefined) {
+      const list = Array.isArray(patch.excludeTools)
+        ? [...new Set(patch.excludeTools.map((t) => String(t).trim()).filter(Boolean))]
+        : [];
+      const current = Array.isArray(entry.excludeTools) ? entry.excludeTools.map(String) : undefined;
+      const same = current && current.length === list.length && list.every((t, i) => current[i] === t);
+      if (list.length === 0) {
+        if (Object.hasOwn(entry, "excludeTools")) {
+          delete entry.excludeTools;
+          changed = true;
+        }
+      } else if (!same) {
+        defineEntry(entry, "excludeTools", list);
+        changed = true;
+      }
+    }
+    return changed;
+  }
   const keepDefaults = isMcpOverrideEntry(entry);
   let changed = false;
   if (patch.enabled !== undefined) {
@@ -238,8 +294,8 @@ const MAX_LINK_HOPS = 40;
  * and so is a dangling one, by hand, to the file it names, which the write
  * then creates. A missing file is created in the agent directory.
  */
-function resolveGlobalTarget(agentDir: string): ResolvedTarget {
-  const path = globalMcpConfigPath(agentDir);
+function resolveGlobalTarget(agentDir: string, backend: McpBackend = "pi", homeDir?: string): ResolvedTarget {
+  const path = backend === "pi" ? globalMcpConfigPath(agentDir) : mcpBackendGlobalPath(backend, agentDir, homeDir);
   const target = { path, mode: () => 0o600, dirMode: 0o700 };
   try {
     return { ...target, realPath: realpathSync(path) };
@@ -275,8 +331,8 @@ function resolveGlobalTarget(agentDir: string): ResolvedTarget {
  * and a dangling link is refused. A missing file is created inside the real
  * `.pi/` folder, which must resolve inside the roots too.
  */
-function resolveProjectTarget(cwd: string, allowedRoots: Set<string>): ResolvedTarget {
-  const location = locateProjectMcpConfig(cwd, allowedRoots);
+function resolveProjectTarget(cwd: string, allowedRoots: Set<string>, backend: McpBackend = "pi"): ResolvedTarget {
+  const location = locateProjectBackendConfig(cwd, allowedRoots, backend);
   const target = {
     path: location.path,
     maxBytes: PROJECT_MCP_CONFIG_MAX_BYTES,
@@ -286,13 +342,15 @@ function resolveProjectTarget(cwd: string, allowedRoots: Set<string>): ResolvedT
     throw new McpConfigWriteError(location.reason, location.path, `${location.path}: ${location.error}`);
   }
   if (location.kind === "found") return { ...target, realPath: location.realPath };
-  const created = projectMcpConfigCreatePath(cwd, allowedRoots);
+  const created = projectBackendConfigCreatePath(cwd, allowedRoots, backend);
   if (!created.ok) throw new McpConfigWriteError(created.reason, location.path, `${location.path}: ${created.error}`);
   return { ...target, realPath: created.realPath };
 }
 
 function resolveTarget(target: McpConfigFileTarget): ResolvedTarget {
-  return target.scope === "global" ? resolveGlobalTarget(target.agentDir) : resolveProjectTarget(target.cwd, target.allowedRoots);
+  return target.scope === "global"
+    ? resolveGlobalTarget(target.agentDir, target.backend ?? "pi", target.homeDir)
+    : resolveProjectTarget(target.cwd, target.allowedRoots, target.backend ?? "pi");
 }
 
 // ---------------------------------------------------------------------------
@@ -416,6 +474,7 @@ export async function setMcpServersEnabled<R extends string = never>(
   enabled: boolean,
   refuse?: (name: string, entry: Record<string, unknown>) => R | undefined,
 ): Promise<McpConfigEditOutcome<McpEnabledOutcome<R>[]>> {
+  const backend = target.backend ?? "pi";
   return editMcpConfigFile(target, ({ servers }) => {
     let changed = false;
     const outcomes = [...new Set(names)].map((name): McpEnabledOutcome<R> => {
@@ -424,7 +483,7 @@ export async function setMcpServersEnabled<R extends string = never>(
       if (!isRecord(entry)) return { name, outcome: "not-an-object" };
       const reason = refuse?.(name, entry);
       if (reason !== undefined) return { name, outcome: "refused", reason };
-      const entryChanged = patchMcpServerEntry(entry, { enabled });
+      const entryChanged = patchMcpServerEntry(entry, { enabled }, backend);
       changed ||= entryChanged;
       return { name, outcome: entryChanged ? "changed" : "unchanged" };
     });
@@ -443,11 +502,12 @@ export async function setMcpServerExposure(
   name: string,
   exposure: McpExposure,
 ): Promise<McpConfigEditOutcome<McpEnabledOutcome<never>>> {
+  const backend = target.backend ?? "pi";
   return editMcpConfigFile<McpEnabledOutcome<never>>(target, ({ servers }) => {
     if (!servers || !Object.hasOwn(servers, name)) return { changed: false, value: { name, outcome: "missing" } };
     const entry = servers[name];
     if (!isRecord(entry)) return { changed: false, value: { name, outcome: "not-an-object" } };
-    const changed = patchMcpServerEntry(entry, { exposure });
+    const changed = patchMcpServerEntry(entry, { exposure }, backend);
     return { changed, value: { name, outcome: changed ? "changed" : "unchanged" } };
   });
 }
@@ -463,11 +523,12 @@ export async function setMcpServerExcludedTools(
   name: string,
   excludeTools: string[],
 ): Promise<McpConfigEditOutcome<McpEnabledOutcome<never>>> {
+  const backend = target.backend ?? "pi";
   return editMcpConfigFile<McpEnabledOutcome<never>>(target, ({ servers }) => {
     if (!servers || !Object.hasOwn(servers, name)) return { changed: false, value: { name, outcome: "missing" } };
     const entry = servers[name];
     if (!isRecord(entry)) return { changed: false, value: { name, outcome: "not-an-object" } };
-    const changed = patchMcpServerEntry(entry, { excludeTools });
+    const changed = patchMcpServerEntry(entry, { excludeTools }, backend);
     return { changed, value: { name, outcome: changed ? "changed" : "unchanged" } };
   });
 }
@@ -485,8 +546,20 @@ export async function setMcpServerEnabledInProject(
   name: string,
   enabled: boolean,
 ): Promise<McpConfigEditOutcome<McpEnabledOutcome<never>>> {
+  const backend = target.backend ?? "pi";
   return editMcpConfigFile<McpEnabledOutcome<never>>(target, ({ document, servers, path }) => {
     const existing = ownServerEntry(servers, name);
+    if (isAdapterBackend(backend)) {
+      if (existing === undefined) {
+        const entry: Record<string, unknown> = {};
+        patchMcpServerEntry(entry, { enabled }, backend);
+        insertMcpServerEntry(document, name, entry);
+        return { changed: true, value: { name, outcome: "changed" } };
+      }
+      if (!isRecord(existing)) return { changed: false, value: { name, outcome: "not-an-object" } };
+      const changed = patchMcpServerEntry(existing, { enabled }, backend);
+      return { changed, value: { name, outcome: changed ? "changed" : "unchanged" } };
+    }
     if (existing === undefined) {
       const entry: Record<string, unknown> = {};
       patchMcpServerEntry(entry, { enabled });

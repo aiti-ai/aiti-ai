@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { getAgentDir, type McpServerConfig } from "@earendil-works/pi-coding-agent";
-import type { McpErrorResponse, McpRefusalReason, McpScope } from "./api-types.ts";
+import type { McpBackend, McpErrorResponse, McpRefusalReason, McpScope } from "./api-types.ts";
 import { isMcpDisabledByOperator, MCP_DISABLE_VARIABLE } from "./builtin-extensions.ts";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "./file-access.ts";
 import { readMcpServerDefinition, readMcpServerEntry } from "./mcp-config-read.ts";
@@ -12,6 +12,7 @@ import { getProjectTrustStatus } from "./project-trust.ts";
 import { hasJsonContentType, isApiRequestAllowed } from "./request-security.ts";
 import { errorMessage } from "./errors.ts";
 import { isRecord } from "./is-record.ts";
+import { isMcpBackend } from "./mcp-backend.ts";
 
 // The checks a route makes before it connects one `mcp.json` entry outside any
 // session: Settings › MCP's Test (`POST /api/mcp/test`) and its sign-in
@@ -93,9 +94,11 @@ export function readMcpServerConfig(options: {
   internals: PiSdkInternals;
   scope: McpScope;
   name: string;
+  backend?: McpBackend;
+  homeDir?: string;
 }): { config: McpServerConfig; configKey: string } | string {
   const { agentDir, project, internals, scope, name } = options;
-  const listed = readMcpServerDefinition({ agentDir, project, internals, scope, name });
+  const listed = readMcpServerDefinition({ agentDir, project, internals, scope, name, backend: options.backend, homeDir: options.homeDir });
   if (!listed) return `MCP server "${name}" is not listed`;
   if (listed.info.invalidError !== undefined) return listed.info.invalidError;
   if (!listed.config) return `MCP server "${name}" cannot be read`;
@@ -207,6 +210,11 @@ export async function readConnectableMcpEntry(req: Request): Promise<McpConnecta
     project = result;
   }
   if (scope === "project" && !project) return mcpEntryRefusal(400, "invalid-request", "A project server needs the project's cwd");
+  let backend: McpBackend = "pi";
+  if (body.backend !== undefined && body.backend !== null) {
+    if (!isMcpBackend(body.backend)) return mcpEntryRefusal(400, "invalid-request", "backend must be \"pi\" or \"pi-mcp-adapter\"");
+    backend = body.backend;
+  }
 
   const internals = await mcpInternalsOrRefusal("connects no MCP server");
   if (isMcpEntryRefusal(internals)) return internals;
@@ -218,7 +226,7 @@ export async function readConnectableMcpEntry(req: Request): Promise<McpConnecta
   }
 
   try {
-    const read = readMcpServerEntry({ agentDir, scope, name, project });
+    const read = readMcpServerEntry({ agentDir, scope, name, project, backend });
     if (!read.ok) {
       const params = { path: read.path, ...(read.reason === "server-missing" ? { name } : {}) };
       if (read.reason === "unreadable") return mcpEntryRefusal(500, "internal", read.error, params);
@@ -227,7 +235,7 @@ export async function readConnectableMcpEntry(req: Request): Promise<McpConnecta
     if (!isRecord(read.value)) {
       return mcpEntryRefusal(409, "entry-not-object", `${read.sourcePath} defines MCP server "${name}" as something other than an object`, { name });
     }
-    const resolved = readMcpServerConfig({ agentDir, project, internals, scope, name });
+    const resolved = readMcpServerConfig({ agentDir, project, internals, scope, name, backend });
     if (typeof resolved === "string") return mcpEntryRefusal(409, "server-invalid", resolved, { name });
     const { config, configKey } = resolved;
     if (findWebPasswordField(config, internals)) {

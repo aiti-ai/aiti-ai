@@ -1464,3 +1464,45 @@ test("a project override is listed as the global server it changes, which offers
   }));
   assert.doesNotMatch(untrustedRow, /Turn off in this project/);
 });
+
+test("the config file selector switches between Pi and pi-mcp-adapter files, with the matching notice and sign-in rules", () => {
+  const adapterOverview = overview({
+    backend: "pi-mcp-adapter",
+    backends: ["pi", "pi-mcp-adapter", "pi-mcp-adapter-shared"],
+    files: [
+      { scope: "global", path: "/Users/me/.pi/agent/mcp-adapter.json", exists: true, problems: [] },
+      { scope: "project", path: "/Users/me/repo/.pi/mcp-adapter.json", exists: true, problems: [] },
+    ],
+    servers: [httpServer],
+  });
+  const shown = decode(view({ load: { state: "loaded", data: adapterOverview }, backend: "pi-mcp-adapter" }));
+  const shownText = text(shown);
+  assert.match(shownText, /Config file/);
+  assert.ok(shown.includes('aria-label="Pi MCP (mcp.json)"'));
+  assert.ok(shown.includes('aria-label="pi-mcp-adapter (mcp-adapter.json)"'));
+  assert.ok(shown.includes('aria-label="Shared MCP"'));
+  assert.match(shown, /aria-label="pi-mcp-adapter \(mcp-adapter\.json\)"[^>]*aria-current="page"/);
+  assert.match(shownText, /Editing pi-mcp-adapter's own config: global mcp-adapter\.json, project \.pi\/mcp-adapter\.json\./);
+  assert.doesNotMatch(shownText, /MCP is provided by/);
+
+  const shared = text(view({
+    load: { state: "loaded", data: { ...adapterOverview, backend: "pi-mcp-adapter-shared" } },
+    backend: "pi-mcp-adapter-shared",
+  }));
+  assert.match(shared, /Editing shared MCP config: global ~\/\.config\/mcp\/mcp\.json, project \.mcp\.json\./);
+
+  // Sign in belongs to Pi Web's own OAuth store, not the adapter's config files.
+  const oauth = server({ name: "oauth", transport: "http", url: "https://oauth.example.com/mcp", usesOAuth: true, signedIn: false });
+  const adapterSignIn = text(view({
+    selected: "global\0oauth",
+    backend: "pi-mcp-adapter",
+    load: { state: "loaded", data: { ...adapterOverview, servers: [oauth] } },
+  }));
+  assert.doesNotMatch(adapterSignIn, /Sign in/);
+  const piSignIn = text(view({
+    selected: "global\0oauth",
+    backend: "pi",
+    load: { state: "loaded", data: { ...adapterOverview, backend: "pi", servers: [oauth] } },
+  }));
+  assert.match(piSignIn, /Sign in/);
+});

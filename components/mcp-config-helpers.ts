@@ -6,6 +6,7 @@ import type {
   FreshFolderTrustBreadth,
   McpActionResponse,
   McpAvailability,
+  McpBackend,
   McpCodemodeInfo,
   McpCodemodeInlineBudget,
   McpCodemodeMode,
@@ -876,29 +877,29 @@ function isMcpResponse(value: unknown): value is McpResponse {
 /** The overview request: one path, the project (if any) in the JSON body.
  *  POST keeps the folder out of URLs — query strings land in access logs, bodies do not.
  *  Without a project the body still names the action, so one shape serves both cases. */
-export function mcpOverviewRequest(cwd: string | null, signal?: AbortSignal): { url: string; init: RequestInit } {
+export function mcpOverviewRequest(cwd: string | null, signal?: AbortSignal, backend?: McpBackend): { url: string; init: RequestInit } {
   return {
     url: apiUrl("/api/mcp"),
     init: {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(cwd ? { action: "overview", cwd } : { action: "overview" }),
+      body: JSON.stringify({ action: "overview", ...(cwd ? { cwd } : {}), ...(backend ? { backend } : {}) }),
       signal,
     },
   };
 }
 
-async function requestMcpOverview(cwd: string | null, fetchImpl: FetchLike, signal?: AbortSignal): Promise<McpLoadResult> {
-  const { url, init } = mcpOverviewRequest(cwd, signal);
+async function requestMcpOverview(cwd: string | null, fetchImpl: FetchLike, signal?: AbortSignal, backend?: McpBackend): Promise<McpLoadResult> {
+  const { url, init } = mcpOverviewRequest(cwd, signal, backend);
   return requestMcpJson(url, init, fetchImpl, (data) => (isMcpResponse(data) ? data : undefined));
 }
 
 const CWD_REFUSALS = new Set<McpRefusalReason>(["cwd-invalid", "cwd-denied", "cwd-not-directory"]);
 
-async function loadWithin(cwd: string | null, fetchImpl: FetchLike, signal: AbortSignal): Promise<McpLoadResult> {
-  const first = await requestMcpOverview(cwd, fetchImpl, signal);
+async function loadWithin(cwd: string | null, fetchImpl: FetchLike, signal: AbortSignal, backend?: McpBackend): Promise<McpLoadResult> {
+  const first = await requestMcpOverview(cwd, fetchImpl, signal, backend);
   if (first.ok || !cwd || !first.error.reason || !CWD_REFUSALS.has(first.error.reason)) return first;
-  const global = await requestMcpOverview(null, fetchImpl, signal);
+  const global = await requestMcpOverview(null, fetchImpl, signal, backend);
   return global.ok ? { ...global, projectError: first.error } : global;
 }
 
@@ -915,9 +916,10 @@ export async function loadMcpOverview(
   fetchImpl: FetchLike = (input, init) => fetch(input, init),
   signal?: AbortSignal,
   timeoutMs: number = MCP_OVERVIEW_TIMEOUT_MS,
+  backend?: McpBackend,
 ): Promise<McpLoadResult> {
   return withinDeadline<McpLoadResult>(
-    (deadlineSignal) => loadWithin(cwd, fetchImpl, deadlineSignal),
+    (deadlineSignal) => loadWithin(cwd, fetchImpl, deadlineSignal, backend),
     () => ({ ok: false, error: { error: `GET /api/mcp did not answer within ${timeoutMs} ms`, timedOut: true } }),
     timeoutMs,
     signal,
@@ -1233,8 +1235,9 @@ export async function postMcpAction(
   fetchImpl: FetchLike = (input, init) => fetch(input, init),
   signal?: AbortSignal,
   timeoutMs: number = MCP_ACTION_TIMEOUT_MS,
+  backend?: McpBackend,
 ): Promise<McpActionResult> {
-  const body: Record<string, unknown> = { ...request, ...(cwd ? { cwd } : {}) };
+  const body: Record<string, unknown> = { ...request, ...(cwd ? { cwd } : {}), ...(backend ? { backend } : {}) };
   return withinDeadline<McpActionResult>(
     (deadlineSignal) => requestMcpAction(body, fetchImpl, deadlineSignal),
     () => ({ ok: false, error: { error: `POST /api/mcp did not answer within ${timeoutMs} ms`, timedOut: true } }),
@@ -1487,8 +1490,9 @@ export async function postMcpTest(
   fetchImpl: FetchLike = (input, init) => fetch(input, init),
   signal?: AbortSignal,
   timeoutMs: number = MCP_TEST_TIMEOUT_MS,
+  backend?: McpBackend,
 ): Promise<McpTestRequestResult> {
-  const body: Record<string, unknown> = { scope: server.scope, name: server.name, ...(cwd ? { cwd } : {}) };
+  const body: Record<string, unknown> = { scope: server.scope, name: server.name, ...(cwd ? { cwd } : {}), ...(backend ? { backend } : {}) };
   return withinDeadline<McpTestRequestResult>(
     (deadlineSignal) => requestMcpTest(body, fetchImpl, deadlineSignal),
     () => ({ ok: false, error: { error: `POST /api/mcp/test did not answer within ${timeoutMs} ms`, timedOut: true } }),

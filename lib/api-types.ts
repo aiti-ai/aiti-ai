@@ -190,6 +190,7 @@ export type McpTrustFolderInfo =
 // ---------------------------------------------------------------------------
 
 export type McpScope = "global" | "project";
+export type McpBackend = "pi" | "pi-mcp-adapter" | "pi-mcp-adapter-shared";
 export type McpTransportKind = "stdio" | "http";
 /** What a project entry may change of the global server of its name (the SDK's `OVERRIDE_KEYS`). */
 export type McpOverrideKey = "enabled" | "exposure" | "toolExposure";
@@ -573,6 +574,10 @@ export interface McpProjectInfo {
 
 export interface McpResponse {
   mcp: McpAvailability;
+  /** The config files the panel is editing; absent means pi's own files. */
+  backend?: McpBackend;
+  /** Which backends the panel may edit: pi, plus pi-mcp-adapter when it is enabled. */
+  backends?: McpBackend[];
   codemode: McpCodemodeInfo;
   /**
    * Present when `-builtin:tool-search` (or a pattern matching it), in the

@@ -1,13 +1,15 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { CONFIG_DIR_NAME, type McpServerConfig } from "@earendil-works/pi-coding-agent";
 import type {
   CodemodeSandboxStatus,
   McpAvailability,
+  McpBackend,
   McpCodemodeInfo,
   McpConfigFieldRef,
   McpConfigFileInfo,
   McpConfigFileProblem,
+  McpOverrideKey,
   McpProjectInfo,
   ProjectMcpListing,
   McpResponse,
@@ -48,6 +50,15 @@ import { detectExternalMcpAdapter } from "./mcp-external-adapter.ts";
 import { freshFolderTrustBreadth, getProjectTrustStatus, hasTrustRelevantEntries } from "./project-trust.ts";
 import { errorCode, errorMessage } from "./errors.ts";
 import { isRecord } from "./is-record.ts";
+import {
+  adapterEntryToPiEntry,
+  isAdapterBackend,
+  isAdapterOverrideEntry,
+  isMcpBackend,
+  mcpBackendGlobalPath,
+  mcpBackendProjectPath,
+  mergeAdapterEntry,
+} from "./mcp-backend.ts";
 
 // What Settings › MCP and the trust dialog list (ADR 0006): the entries of the
 // global `mcp.json` and of a project's `.pi/mcp.json`, read from the files
@@ -154,8 +165,12 @@ function readResolvedFile(realPath: string, info: McpConfigFileInfo, maxBytes: n
  * The global file is the user's own: a symbolic link is followed wherever it
  * leads, and a dangling one reads as no file, as it does for the SDK.
  */
-function readGlobalFile(agentDir: string): { info: McpConfigFileInfo; text?: string } {
-  const path = globalMcpConfigPath(agentDir);
+function readGlobalFile(
+  agentDir: string,
+  backend: McpBackend = "pi",
+  homeDir?: string,
+): { info: McpConfigFileInfo; text?: string } {
+  const path = backend === "pi" ? globalMcpConfigPath(agentDir) : mcpBackendGlobalPath(backend, agentDir, homeDir);
   const info: McpConfigFileInfo = { scope: "global", path, exists: false, problems: [] };
   let realPath: string;
   try {
@@ -167,7 +182,8 @@ function readGlobalFile(agentDir: string): { info: McpConfigFileInfo; text?: str
     }
     return { info };
   }
-  if (!samePath(realPath, join(realPathOrResolved(agentDir), "mcp.json"))) info.realPath = realPath;
+  const canonical = join(realPathOrResolved(dirname(path)), basename(path));
+  if (!samePath(realPath, canonical)) info.realPath = realPath;
   return { info, text: readResolvedFile(realPath, info, undefined) };
 }
 
@@ -207,8 +223,12 @@ function isSymbolicLink(path: string): boolean {
  * link is refused rather than taken for a missing file. Settings › MCP reads,
  * and `lib/mcp-config-file.ts` writes, only what this lets through.
  */
-export function locateProjectMcpConfig(cwd: string, allowedRoots: Set<string>): ProjectMcpConfigLocation {
-  const path = projectMcpConfigPath(cwd);
+export function locateProjectBackendConfig(
+  cwd: string,
+  allowedRoots: Set<string>,
+  backend: McpBackend,
+): ProjectMcpConfigLocation {
+  const path = backend === "pi" ? projectMcpConfigPath(cwd) : mcpBackendProjectPath(backend, cwd);
   if (hasParentDirectorySegment(path)) return { kind: "refused", path, reason: "unreadable", error: "the path has a .. segment" };
   let realPath: string;
   try {
@@ -224,6 +244,10 @@ export function locateProjectMcpConfig(cwd: string, allowedRoots: Set<string>): 
   return { kind: "found", path, realPath };
 }
 
+export function locateProjectMcpConfig(cwd: string, allowedRoots: Set<string>): ProjectMcpConfigLocation {
+  return locateProjectBackendConfig(cwd, allowedRoots, "pi");
+}
+
 /**
  * Where a project file that does not exist yet would be created, under the
  * same rule: inside the real `.pi/` folder when there is one, which must
@@ -234,6 +258,56 @@ export function projectMcpConfigCreatePath(
   cwd: string,
   allowedRoots: Set<string>,
 ): { ok: true; realPath: string } | { ok: false; reason: "link-dangling" | "link-outside" | "unreadable"; error: string } {
+  return projectBackendConfigCreatePath(cwd, allowedRoots, "pi");
+}
+
+export function projectBackendConfigCreatePath(
+  cwd: string,
+  allowedRoots: Set<string>,
+  backend: McpBackend,
+): { ok: true; realPath: string } | { ok: false; reason: "link-dangling" | "link-outside" | "unreadable"; error: string } {
+  if (isAdapterBackend(backend)) {
+    const path = mcpBackendProjectPath(backend, cwd);
+    if (hasParentDirectorySegment(path)) return { ok: false, reason: "unreadable", error: "the path has a .. segment" };
+    if (backend === "pi-mcp-adapter") {
+      const dir = join(cwd, CONFIG_DIR_NAME);
+      if (hasParentDirectorySegment(dir)) return { ok: false, reason: "unreadable", error: "the path has a .. segment" };
+      let realDir: string;
+      try {
+        realDir = realpathSync(dir);
+      } catch (error) {
+        if (isSymbolicLink(dir)) return { ok: false, reason: "link-dangling", error: "a symbolic link to nothing" };
+        if (errorCode(error) !== "ENOENT") return { ok: false, reason: "unreadable", error: errorMessage(error) };
+        try {
+          realDir = join(realpathSync(cwd), CONFIG_DIR_NAME);
+        } catch (cwdError) {
+          return { ok: false, reason: "unreadable", error: errorMessage(cwdError) };
+        }
+      }
+      if (!isPathWithinRoots(realDir, resolveRealRoots(allowedRoots))) {
+        return { ok: false, reason: "link-outside", error: "a symbolic link outside the folders Pi Web may read" };
+      }
+      return { ok: true, realPath: join(realDir, "mcp-adapter.json") };
+    }
+    let realCwd: string;
+    try {
+      realCwd = realpathSync(cwd);
+    } catch (error) {
+      return { ok: false, reason: "unreadable", error: errorMessage(error) };
+    }
+    let realPath: string;
+    try {
+      realPath = realpathSync(path);
+    } catch (error) {
+      if (isSymbolicLink(path)) return { ok: false, reason: "link-dangling", error: "a symbolic link to nothing" };
+      if (errorCode(error) !== "ENOENT") return { ok: false, reason: "unreadable", error: errorMessage(error) };
+      realPath = join(realCwd, ".mcp.json");
+    }
+    if (!isPathWithinRoots(realPath, resolveRealRoots(allowedRoots))) {
+      return { ok: false, reason: "link-outside", error: "a symbolic link outside the folders Pi Web may read" };
+    }
+    return { ok: true, realPath };
+  }
   const dir = join(cwd, CONFIG_DIR_NAME);
   if (hasParentDirectorySegment(dir)) return { ok: false, reason: "unreadable", error: "the path has a .. segment" };
   let realDir: string;
@@ -254,12 +328,17 @@ export function projectMcpConfigCreatePath(
   return { ok: true, realPath: join(realDir, "mcp.json") };
 }
 
-function readProjectFile(cwd: string, allowedRoots: Set<string>): { info: McpConfigFileInfo; text?: string } {
-  const location = locateProjectMcpConfig(cwd, allowedRoots);
+function readProjectFile(
+  cwd: string,
+  allowedRoots: Set<string>,
+  backend: McpBackend = "pi",
+): { info: McpConfigFileInfo; text?: string } {
+  const location = locateProjectBackendConfig(cwd, allowedRoots, backend);
   const info: McpConfigFileInfo = { scope: "project", path: location.path, exists: false, problems: [] };
   if (location.kind === "missing") return { info };
   const realPath = location.realPath;
-  if (realPath !== undefined && !samePath(realPath, join(realPathOrResolved(cwd), CONFIG_DIR_NAME, "mcp.json"))) info.realPath = realPath;
+  const canonical = mcpBackendProjectPath(backend, realPathOrResolved(cwd));
+  if (realPath !== undefined && !samePath(realPath, canonical)) info.realPath = realPath;
   if (location.kind === "refused") {
     info.exists = true;
     problem(info, location.reason, location.error);
@@ -368,6 +447,7 @@ interface DescribeContext {
   authState: McpAuthState | undefined;
   /** Project entries are shown with their command and arguments as written (`McpConfigReadOptions.projectUntrusted`). */
   revealProjectCommands: boolean;
+  backend: McpBackend;
 }
 
 interface DescribedServer {
@@ -409,16 +489,19 @@ function describeServer(
   value: unknown,
   scope: McpScope,
   sourcePath: string,
-  { internals, authState, revealProjectCommands }: DescribeContext,
+  { internals, authState, revealProjectCommands, backend }: DescribeContext,
 ): DescribedServer {
-  const validation = internals?.validateMcpServerConfig(name, value);
-  const config: Record<string, unknown> = isRecord(value) ? value : {};
+  const adapter = isAdapterBackend(backend);
+  const input = adapter ? adapterEntryToPiEntry(value) : value;
+  const raw = isRecord(value) ? value : {};
+  const validation = internals?.validateMcpServerConfig(name, input);
+  const config: Record<string, unknown> = isRecord(input) ? input : {};
   // `mcpConfigKey()` is total; should it ever throw, the entry is listed as one pi refuses,
   // rather than the whole file (and the global one with it) failing to list.
   let configKey = "";
   let keyError: string | undefined;
   try {
-    configKey = mcpEntryConfigKey(value, validation);
+    configKey = mcpEntryConfigKey(input, validation);
   } catch (error) {
     keyError = `server "${name}": cannot be read: ${errorMessage(error)}`;
   }
@@ -427,7 +510,7 @@ function describeServer(
     scope,
     sourcePath,
     configKey,
-    enabled: config.enabled !== false,
+    enabled: isAdapterBackend(backend) ? raw.disabled !== true : config.enabled !== false,
     excludedTools: Array.isArray(config.excludeTools) ? config.excludeTools.map(String) : [],
     validated: internals !== undefined,
     envNames: isRecord(config.env) ? Object.keys(config.env) : [],
@@ -475,7 +558,17 @@ function describeServer(
   if (transport === "http" && isRecord(config.auth) && typeof config.auth.provider === "string" && config.auth.provider) {
     info.authProvider = config.auth.provider;
   }
-  info.usesOAuth = transport === "http" && !config.auth && !info.headerNames.some((header) => header.toLowerCase() === "authorization");
+  if (isAdapterBackend(backend)) {
+    const headerAuth = info.headerNames.some((header) => header.toLowerCase() === "authorization");
+    if (transport !== "http") info.usesOAuth = false;
+    else if (raw.auth === false || raw.auth === "bearer" || isRecord(raw.auth)
+      || raw.bearerToken !== undefined || raw.bearerTokenEnv !== undefined || raw.bearerTokenStore !== undefined || headerAuth) {
+      info.usesOAuth = false;
+    } else if (raw.auth === "oauth") info.usesOAuth = true;
+    else info.usesOAuth = raw.oauth !== false;
+  } else {
+    info.usesOAuth = transport === "http" && !config.auth && !info.headerNames.some((header) => header.toLowerCase() === "authorization");
+  }
   if (info.usesOAuth && authState && typeof config.url === "string") {
     const stored = authStateOf(authState, name, config.url);
     if (stored) {
@@ -501,7 +594,7 @@ function describeServer(
     : values.find((field) => field.value.toUpperCase().includes(WEB_PASSWORD_VARIABLE));
   if (webPasswordField) info.webPasswordField = fieldRef(webPasswordField);
 
-  const sendsProviderToken = "url" in config && Boolean(config.auth);
+  const sendsProviderToken = backend === "pi" && "url" in config && Boolean(config.auth);
   const described = {
     info,
     sendsProviderToken,
@@ -582,6 +675,10 @@ function refuseAsLoaderDoes(described: DescribedServer[]): void {
 
 export interface McpConfigReadOptions {
   agentDir: string;
+  /** Which backend's files to read; absent means pi's own. */
+  backend?: McpBackend;
+  /** Home directory for the adapter's global file; absent uses the process home. */
+  homeDir?: string;
   /** The project to read `.pi/mcp.json` from; its file must resolve inside `allowedRoots`. */
   project?: { cwd: string; allowedRoots: Set<string> };
   /** The SDK's validator and value parsers; without them entries are listed unchecked. */
@@ -601,17 +698,21 @@ export interface McpConfigRead {
 }
 
 function describeConfigs(options: McpConfigReadOptions): { files: McpConfigFileInfo[]; described: DescribedServer[] } {
+  const backend = options.backend ?? "pi";
   const context: DescribeContext = {
     internals: options.internals,
-    authState: readAuthState(options.agentDir),
+    authState: backend === "pi" ? readAuthState(options.agentDir) : undefined,
     revealProjectCommands: options.projectUntrusted === true,
+    backend,
   };
   const files: McpConfigFileInfo[] = [];
   const described: DescribedServer[] = [];
-  const global = readGlobalFile(options.agentDir);
+  const globalRaw = new Map<string, unknown>();
+  const global = readGlobalFile(options.agentDir, backend, options.homeDir);
   files.push(global.info);
   if (global.text !== undefined) {
     for (const [name, value] of parseConfigText(global.info, global.text)) {
+      globalRaw.set(name, value);
       described.push(describeServer(name, value, "global", global.info.path, context));
     }
   }
@@ -619,34 +720,55 @@ function describeConfigs(options: McpConfigReadOptions): { files: McpConfigFileI
   if (options.project) {
     // The global entries the SDK loaded before it reads the project file: what an override changes.
     const loadedGlobals = new Map(described.filter((server) => server.loads).map((server) => [server.info.name, server]));
-    const project = readProjectFile(options.project.cwd, options.project.allowedRoots);
+    const project = readProjectFile(options.project.cwd, options.project.allowedRoots, backend);
     files.push(project.info);
     if (project.text !== undefined) {
       for (const [name, value] of parseConfigText(project.info, project.text)) {
-        described.push(isRecord(value) && isMcpOverrideEntry(value)
-          ? describeOverride(name, value, loadedGlobals.get(name), project.info.path, context)
-          : describeServer(name, value, "project", project.info.path, context));
+        if (isAdapterBackend(backend)) {
+          const override = isAdapterOverrideEntry(value) && globalRaw.has(name);
+          const merged = override ? mergeAdapterEntry(globalRaw.get(name), value) : value;
+          const server = describeServer(name, merged, "project", project.info.path, context);
+          if (override && isRecord(value)) {
+            const keys: McpOverrideKey[] = [];
+            if (Object.hasOwn(value, "disabled")) keys.push("enabled");
+            if (Object.hasOwn(value, "directTools")) keys.push("exposure");
+            if (Object.hasOwn(value, "excludeTools")) keys.push("toolExposure");
+            server.info.override = { keys };
+          }
+          described.push(server);
+        } else {
+          described.push(isRecord(value) && isMcpOverrideEntry(value)
+            ? describeOverride(name, value, loadedGlobals.get(name), project.info.path, context)
+            : describeServer(name, value, "project", project.info.path, context));
+        }
       }
     }
     if (options.internals) refuseAsLoaderDoes(described);
   }
-  // A project entry the SDK loads replaces the global one of its name once the
-  // project is trusted, or with an override changes it; an invalid one is
-  // skipped and leaves the global in place.
-  const projectEntries = described.filter(({ info, loads }) => info.scope === "project" && loads);
-  const projectNames = new Set(projectEntries.filter(({ info }) => !info.override).map(({ info }) => info.name));
-  const overrideNames = new Set(projectEntries.filter(({ info }) => info.override).map(({ info }) => info.name));
-  const shadowedNames = new Set<string>();
-  for (const { info } of described) {
-    if (info.scope !== "global") continue;
-    if (projectNames.has(info.name)) {
-      info.shadowedByProject = true;
-      shadowedNames.add(info.name);
+  if (!isAdapterBackend(backend)) {
+    // A project entry the SDK loads replaces the global one of its name once the
+    // project is trusted, or with an override changes it; an invalid one is
+    // skipped and leaves the global in place.
+    const projectEntries = described.filter(({ info, loads }) => info.scope === "project" && loads);
+    const projectNames = new Set(projectEntries.filter(({ info }) => !info.override).map(({ info }) => info.name));
+    const overrideNames = new Set(projectEntries.filter(({ info }) => info.override).map(({ info }) => info.name));
+    const shadowedNames = new Set<string>();
+    for (const { info } of described) {
+      if (info.scope !== "global") continue;
+      if (projectNames.has(info.name)) {
+        info.shadowedByProject = true;
+        shadowedNames.add(info.name);
+      }
+      if (overrideNames.has(info.name)) info.overriddenByProject = true;
     }
-    if (overrideNames.has(info.name)) info.overriddenByProject = true;
-  }
-  for (const { info } of described) {
-    if (info.scope === "project" && shadowedNames.has(info.name)) info.replacesGlobal = true;
+    for (const { info } of described) {
+      if (info.scope === "project" && shadowedNames.has(info.name)) info.replacesGlobal = true;
+    }
+  } else {
+    const overrideNames = new Set(described.filter(({ info, loads }) => info.scope === "project" && loads && info.override).map(({ info }) => info.name));
+    for (const { info } of described) {
+      if (info.scope === "global" && overrideNames.has(info.name)) info.overriddenByProject = true;
+    }
   }
   return { files, described };
 }
@@ -702,14 +824,17 @@ export function readMcpServerEntry(options: {
   agentDir: string;
   scope: McpScope;
   name: string;
+  backend?: McpBackend;
+  homeDir?: string;
   /** Required for a project entry. */
   project?: { cwd: string; allowedRoots: Set<string> };
 }): McpServerEntryRead {
   const { scope, name, project } = options;
+  const backend = options.backend ?? "pi";
   if (scope === "project" && !project) throw new Error("a project entry needs the project");
   const { info, text } = scope === "global" || !project
-    ? readGlobalFile(options.agentDir)
-    : readProjectFile(project.cwd, project.allowedRoots);
+    ? readGlobalFile(options.agentDir, backend, options.homeDir)
+    : readProjectFile(project.cwd, project.allowedRoots, backend);
   const entries = text === undefined ? [] : parseConfigText(info, text);
   for (const problem of info.problems) {
     if (problem.reason !== "auto-enable-codemode-invalid") {
@@ -718,7 +843,15 @@ export function readMcpServerEntry(options: {
   }
   const found = entries.find(([entryName]) => entryName === name);
   if (!found) return { ok: false, reason: "server-missing", error: `${info.path} does not define MCP server "${name}"`, path: info.path };
-  return { ok: true, value: found[1], sourcePath: info.path };
+  let value = found[1];
+  if (isAdapterBackend(backend) && scope === "project" && isAdapterOverrideEntry(value)) {
+    const globalFile = readGlobalFile(options.agentDir, backend, options.homeDir);
+    const globalEntry = globalFile.text === undefined
+      ? undefined
+      : parseConfigText(globalFile.info, globalFile.text).find(([entryName]) => entryName === name)?.[1];
+    if (globalEntry !== undefined) value = mergeAdapterEntry(globalEntry, value);
+  }
+  return { ok: true, value, sourcePath: info.path };
 }
 
 /** Whether a decision, exact or inherited, trusts the project; one that cannot be read does not. */
@@ -784,6 +917,7 @@ function mcpAvailability(
   internals: Awaited<ReturnType<typeof loadPiSdkInternals>>,
   mcpSwitch: BuiltinExtensionSwitch | undefined,
   externalAdapter: string | undefined,
+  backend: McpBackend,
 ): McpAvailability {
   if (isMcpDisabledByOperator(environment)) {
     return { available: false, reason: "operator-disabled", error: `${MCP_DISABLE_VARIABLE} is set` };
@@ -796,6 +930,7 @@ function mcpAvailability(
       detail: internals.reason,
     };
   }
+  if (isAdapterBackend(backend)) return { available: true, ...(externalAdapter ? { externalAdapter } : {}) };
   if (mcpSwitch && !mcpSwitch.enabled) {
     if (externalAdapter) return { available: true, externalAdapter };
     return {
@@ -866,6 +1001,8 @@ export interface McpOverviewOptions {
   agentDir: string;
   project?: { cwd: string; allowedRoots: Set<string> };
   environment?: NodeJS.ProcessEnv;
+  backend?: McpBackend;
+  homeDir?: string;
 }
 
 /**
@@ -880,6 +1017,9 @@ export interface McpOverviewOptions {
 export async function readMcpOverview(options: McpOverviewOptions): Promise<McpResponse> {
   const { agentDir, project, environment = process.env } = options;
   const internals = await loadPiSdkInternals();
+  if (options.backend !== undefined && !isMcpBackend(options.backend)) {
+    throw new Error(`unknown MCP backend: ${String(options.backend)}`);
+  }
   let projectInfo: McpProjectInfo | undefined;
   if (project) {
     projectInfo = { cwd: project.cwd };
@@ -916,8 +1056,19 @@ export async function readMcpOverview(options: McpOverviewOptions): Promise<McpR
     // A settings file that cannot be read leaves the built-ins as the session would find them: on.
     console.warn(`[pi-web] cannot read the extensions settings for Settings › MCP: ${errorMessage(error)}`);
   }
+  const mcpSwitch = switches?.mcp;
+  const adapterRequested = options.backend !== undefined && options.backend !== "pi";
+  const externalAdapter = adapterRequested || (mcpSwitch && !mcpSwitch.enabled)
+    ? await detectExternalMcpAdapter({ agentDir, cwd: project?.cwd, projectTrusted: projectSettingsLoad })
+    : undefined;
+  const backends: McpBackend[] = externalAdapter ? ["pi", "pi-mcp-adapter", "pi-mcp-adapter-shared"] : ["pi"];
+  const backend: McpBackend = options.backend !== undefined && backends.includes(options.backend)
+    ? options.backend
+    : externalAdapter ? "pi-mcp-adapter" : "pi";
   const { files, servers } = readMcpServerConfigs({
     agentDir,
+    backend,
+    homeDir: options.homeDir,
     project,
     internals: internals.ok ? internals : undefined,
     // The panel's rule for a project's servers being read (`trust.decision === true`).
@@ -925,12 +1076,10 @@ export async function readMcpOverview(options: McpOverviewOptions): Promise<McpR
   });
   // A file whose servers are all listed: statuses of names it no longer defines can go.
   const listedFiles = files.filter((file) => !file.problems.some((item) => item.reason !== "auto-enable-codemode-invalid"));
-  const mcpSwitch = switches?.mcp;
-  const externalAdapter = mcpSwitch && !mcpSwitch.enabled
-    ? await detectExternalMcpAdapter({ agentDir, cwd: project?.cwd, projectTrusted: projectSettingsLoad })
-    : undefined;
   return {
-    mcp: mcpAvailability(environment, internals, mcpSwitch, externalAdapter?.packageName),
+    mcp: mcpAvailability(environment, internals, mcpSwitch, externalAdapter?.packageName, backend),
+    backend,
+    backends,
     codemode: await codemodeInfo(agentDir, switches?.codemode, project && projectSettingsLoad ? project.cwd : undefined),
     files,
     servers: withMcpStatuses(servers, listedFiles),
@@ -938,6 +1087,6 @@ export async function readMcpOverview(options: McpOverviewOptions): Promise<McpR
       ? { toolSearchDisabled: switches["tool-search"].settingsPath ? { settingsPath: switches["tool-search"].settingsPath } : {} }
       : {}),
     ...(projectInfo ? { project: projectInfo } : {}),
-    ...withHostInactive(project?.cwd),
+    ...(backend === "pi" ? withHostInactive(project?.cwd) : {}),
   };
 }

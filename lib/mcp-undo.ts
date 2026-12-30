@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { McpScope } from "./api-types.ts";
+import type { McpBackend, McpScope } from "./api-types.ts";
 
 // What Settings › MCP's Undo needs after a Remove (ADR 0006: "Remove is
 // undoable for 60 seconds; the removed entry is held server-side and never
@@ -17,6 +17,8 @@ export const MCP_UNDO_MAX_RECORDS = 100;
 export interface McpRemovedEntry {
   scope: McpScope;
   name: string;
+  /** Which backend's file it came from; absent means pi's own. */
+  backend?: McpBackend;
   /** The configured path it was removed from, as the panel shows it. */
   path: string;
   /** The project folder, for a project entry; undo checks its trust again. */

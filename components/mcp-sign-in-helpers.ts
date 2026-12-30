@@ -1,4 +1,5 @@
 import type {
+  McpBackend,
   McpRefusalReason,
   McpResponse,
   McpServerInfo,
@@ -334,11 +335,12 @@ export function postMcpSignIn(
   fetchImpl: FetchLike = (input, init) => fetch(input, init),
   signal?: AbortSignal,
   timeoutMs: number = MCP_SIGN_IN_REQUEST_TIMEOUT_MS,
+  backend?: McpBackend,
 ): Promise<McpSignInRequestResult> {
   return signInRequest(apiUrl("/api/mcp/sign-in"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ scope: server.scope, name: server.name, ...(cwd ? { cwd } : {}) }),
+    body: JSON.stringify({ scope: server.scope, name: server.name, ...(cwd ? { cwd } : {}), ...(backend ? { backend } : {}) }),
   }, fetchImpl, signal, timeoutMs, { abortAtDeadline: false });
 }
 

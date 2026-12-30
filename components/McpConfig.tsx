@@ -5,6 +5,7 @@ import type { McpExposure } from "@earendil-works/pi-coding-agent";
 import type {
   CodemodeMode,
   McpActionResponse,
+  McpBackend,
   McpCodemodeInfo,
   McpCodemodeInlineBudget,
   McpCodemodeMode,
@@ -188,6 +189,30 @@ import {
 import { projectTrustReloadKey, scopeLabel } from "./settings-ui-helpers.ts";
 import type { MessageKey, Translate } from "@/lib/i18n/types";
 
+const MCP_BACKEND_STORAGE_KEY = "pi-web:mcp-backend";
+const MCP_BACKEND_LABEL_KEYS: Record<McpBackend, MessageKey> = {
+  pi: "mcp.backend.pi",
+  "pi-mcp-adapter": "mcp.backend.adapter",
+  "pi-mcp-adapter-shared": "mcp.backend.shared",
+};
+
+function readStoredMcpBackend(): McpBackend | undefined {
+  try {
+    const value = localStorage.getItem(MCP_BACKEND_STORAGE_KEY);
+    return value === "pi" || value === "pi-mcp-adapter" || value === "pi-mcp-adapter-shared" ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function storeMcpBackend(backend: McpBackend): void {
+  try {
+    localStorage.setItem(MCP_BACKEND_STORAGE_KEY, backend);
+  } catch {
+    // Storage may be unavailable (private mode, embedded webview); the choice still holds for this mount.
+  }
+}
+
 /** What the panel has loaded; a project the route refused leaves the global listing and `projectError`. */
 export type McpConfigLoad =
   | { state: "loading" }
@@ -318,6 +343,9 @@ export function McpConfig({
   onProjectTrustChanged?: (cwd: string, status: ProjectTrustStatus) => void;
 }) {
   const [load, setLoad] = useState<McpConfigLoad>({ state: "loading" });
+  const [backend, setBackend] = useState<McpBackend | undefined>(() => readStoredMcpBackend());
+  const backendRef = useRef<McpBackend | undefined>(backend);
+  backendRef.current = backend;
   const [refreshing, setRefreshing] = useState(false);
   const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("mcp", cwd));
   const [codemodeSave, setCodemodeSave] = useState<McpCodemodeSaveState>({ saving: false, error: null });
@@ -383,22 +411,44 @@ export function McpConfig({
     };
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (overrideBackend?: McpBackend) => {
     const request = ++requestRef.current;
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
     setRefreshing(true);
-    const result = await loadMcpOverview(cwd, undefined, controller.signal);
+    const result = await loadMcpOverview(cwd, undefined, controller.signal, undefined, overrideBackend ?? backendRef.current);
     if (request !== requestRef.current) return;
     setRefreshing(false);
     if (!result.ok) {
       setLoad({ state: "failed", error: result.error });
       return;
     }
+    const nextBackend = result.data.backend ?? "pi";
+    backendRef.current = nextBackend;
+    setBackend(nextBackend);
+    storeMcpBackend(nextBackend);
     setLoad({ state: "loaded", data: result.data, ...(result.projectError ? { projectError: result.projectError } : {}) });
     setSelected((current) => pickMcpSelection(mcpServerGroups(result.data, Boolean(cwd)), current, recommendedKeysRef.current));
   }, [cwd]);
+
+  const changeBackend = useCallback((next: McpBackend) => {
+    if (next === backendRef.current) return;
+    backendRef.current = next;
+    setBackend(next);
+    storeMcpBackend(next);
+    setSelected(null);
+    setAdding(false);
+    setAddFailure(null);
+    setAdded(null);
+    setActionError(null);
+    setGroupStatus(null);
+    setUndo(null);
+    setTests({});
+    setSignIns({});
+    setRecommendedFailure(null);
+    void refresh(next);
+  }, [refresh]);
 
   // A new trust decision for the folder (the trust dialog trusted it, or read
   // one made elsewhere) loads the panel again, in place, so the project's
@@ -496,7 +546,7 @@ export function McpConfig({
     const current = loadRef.current;
     // As for a change: the project only when the listing covers it. A global stdio server runs there, else in the home folder.
     const testCwd = current.state === "loaded" && current.data.project ? cwd : null;
-    const result = await postMcpTest({ scope: server.scope, name: server.name }, testCwd);
+    const result = await postMcpTest({ scope: server.scope, name: server.name }, testCwd, undefined, undefined, undefined, backendRef.current);
     // Closed meanwhile: nothing is left to update.
     if (testRequestsRef.current.get(key) !== request) return;
     testRequestsRef.current.delete(key);
@@ -512,6 +562,10 @@ export function McpConfig({
     requestRef.current += 1;
     controllerRef.current?.abort();
     setRefreshing(false);
+    const nextBackend = data.backend ?? "pi";
+    backendRef.current = nextBackend;
+    setBackend(nextBackend);
+    storeMcpBackend(nextBackend);
     setLoad((current) => ({
       state: "loaded",
       data,
@@ -531,7 +585,7 @@ export function McpConfig({
     const listing = loadRef.current;
     // As for Test: the project only when the listing covers it.
     const signInCwd = listing.state === "loaded" && listing.data.project ? cwd : null;
-    const result = await postMcpSignIn({ scope: server.scope, name: server.name }, signInCwd);
+    const result = await postMcpSignIn({ scope: server.scope, name: server.name }, signInCwd, undefined, undefined, undefined, backendRef.current);
     if (!mountedRef.current) return;
     setSignIns((runs) => ({ ...runs, [key]: mcpSignInRunAfterStart(result) }));
     if (!result.ok && result.error.reason !== undefined && !result.error.timedOut) void refresh();
@@ -615,7 +669,7 @@ export function McpConfig({
     const current = loadRef.current;
     // The project only when the listing covers it: a folder the route refused would refuse the change too.
     const writeCwd = current.state === "loaded" && current.data.project ? cwd : null;
-    const result = await postMcpAction(request, writeCwd, undefined, controller.signal);
+    const result = await postMcpAction(request, writeCwd, undefined, controller.signal, undefined, backendRef.current);
     // Closed meanwhile: nothing is left to update.
     if (actionControllerRef.current !== controller) return undefined;
     actionControllerRef.current = null;
@@ -849,6 +903,7 @@ export function McpConfig({
     <McpConfigView
       cwd={cwd}
       load={load}
+      backend={backend}
       selected={selected}
       refreshing={refreshing}
       embedded={embedded}
@@ -892,6 +947,7 @@ export function McpConfig({
         setAdded((current) => (current?.key === key ? current : null));
       }}
       onRefresh={() => void refresh()}
+      onBackendChange={changeBackend}
       onCodemodeChange={(preference) => void saveCodemode(preference)}
       onCodemodeModeChange={(mode) => void saveCodemodeMode(mode)}
       onCodemodeInlineBudgetSave={(budget) => void saveCodemodeInlineBudget(budget)}
@@ -917,6 +973,7 @@ export interface McpActionErrorState {
 export function McpConfigView({
   cwd,
   load,
+  backend,
   selected,
   refreshing,
   embedded,
@@ -941,6 +998,7 @@ export function McpConfigView({
   onAddSubmit = () => {},
   onSelect,
   onRefresh,
+  onBackendChange,
   onCodemodeChange,
   onCodemodeModeChange = () => {},
   onCodemodeInlineBudgetSave = () => {},
@@ -960,6 +1018,8 @@ export function McpConfigView({
 }: {
   cwd: string | null;
   load: McpConfigLoad;
+  /** The config files being edited; absent follows the loaded overview's backend. */
+  backend?: McpBackend;
   selected: string | null;
   refreshing: boolean;
   embedded: boolean;
@@ -995,6 +1055,7 @@ export function McpConfigView({
   onAddSubmit?: (request: McpAddActionRequest) => void;
   onSelect: (key: string) => void;
   onRefresh: () => void;
+  onBackendChange?: (backend: McpBackend) => void;
   onCodemodeChange: (preference: McpCodemodePreference) => void;
   /** Saves the global `codemode.mode`; "on" removes it, pi's default. */
   onCodemodeModeChange?: (mode: CodemodeMode) => void;
@@ -1031,7 +1092,10 @@ export function McpConfigView({
   const unavailable = data ? mcpUnavailableNotice(data.mcp) : undefined;
   // MCP off says more: no session connects anything then.
   const externalAdapter = data?.mcp.available ? data.mcp.externalAdapter : undefined;
-  const hostInactive = unavailable || externalAdapter ? undefined : data?.hostInactive;
+  const activeBackend: McpBackend = backend ?? data?.backend ?? "pi";
+  const backends: McpBackend[] = data?.backends && data.backends.length > 0 ? data.backends : ["pi"];
+  const adapterBackend = activeBackend !== "pi";
+  const hostInactive = unavailable || externalAdapter || adapterBackend ? undefined : data?.hostInactive;
   const projectFile = data?.files.find((file) => file.scope === "project");
   const trustNotice = data ? mcpTrustNotice(data.project, projectFile) : undefined;
   // Trust only where the dialog would offer it: the folder requires trust and is not trusted.
@@ -1122,8 +1186,11 @@ export function McpConfigView({
             )}
           </ConfigNotice>
         )}
-        {externalAdapter && (
+        {externalAdapter && !adapterBackend && (
           <ConfigNotice>{t("mcp.externalAdapter", { name: revealHiddenCharacters(externalAdapter) })}</ConfigNotice>
+        )}
+        {adapterBackend && (
+          <ConfigNotice>{t(activeBackend === "pi-mcp-adapter" ? "mcp.backend.adapterNotice" : "mcp.backend.sharedNotice")}</ConfigNotice>
         )}
         {hostInactive && (
           <ConfigNotice>{t("mcp.hostInactive", { path: displayMcpPath(hostInactive.cwd), owner: displayMcpPath(hostInactive.owner) })}</ConfigNotice>
@@ -1156,6 +1223,7 @@ export function McpConfigView({
             signIn={signIns[added.key]}
             signingOut={busy === `sign-out:${added.key}`}
             signInBlock={addedServer ? mcpSignInBlock(addedServer, data) : undefined}
+            allowSignIn={activeBackend === "pi"}
             onSignIn={onSignIn}
           />
         )}
@@ -1181,6 +1249,25 @@ export function McpConfigView({
                     onSelect={onSelect}
                   />
                 </div>
+                {backends.length > 1 && (
+                  <div className="config-sidebar-group">
+                    <ConfigSidebarGroupLabel>{t("mcp.backend.label")}</ConfigSidebarGroupLabel>
+                    {backends.map((id) => {
+                      const label = t(MCP_BACKEND_LABEL_KEYS[id]);
+                      return (
+                        <ConfigSidebarItem
+                          key={id}
+                          active={activeBackend === id}
+                          disabled={controlsBusy}
+                          aria-label={label}
+                          onClick={() => onBackendChange?.(id)}
+                        >
+                          <ConfigSidebarText className={`is-grow${activeBackend === id ? "" : " is-muted"}`}>{label}</ConfigSidebarText>
+                        </ConfigSidebarItem>
+                      );
+                    })}
+                  </div>
+                )}
                 {groups.map((group) => {
                   const block = writeBlock(group.scope);
                   return (
@@ -1299,6 +1386,7 @@ export function McpConfigView({
                 inProject={mcpInProjectView(selectedServer, data)}
                 inProjectBlock={writeBlock("project")}
                 savedWhileOff={!data.mcp.available && !writesOff}
+                backend={activeBackend}
                 busy={busy}
                 controlsBusy={controlsBusy}
                 actionError={actionError?.key === mcpServerKey(selectedServer) ? actionError.failure : null}
@@ -1378,6 +1466,7 @@ function McpAddedNoticeView({
   signIn,
   signingOut,
   signInBlock,
+  allowSignIn = true,
   onSignIn,
 }: {
   added: McpAddedNotice;
@@ -1390,13 +1479,15 @@ function McpAddedNoticeView({
   /** A Sign out of the same server is on its way; it would cancel a sign-in started now on arrival. */
   signingOut: boolean;
   signInBlock: McpTestBlock | undefined;
+  /** pi-mcp-adapter keeps its own OAuth credentials, so Pi Web's Sign in is not offered for its files. */
+  allowSignIn?: boolean;
   onSignIn: (server: McpServerInfo) => void;
 }) {
   const { t } = useI18n();
   const name = revealHiddenCharacters(added.name);
   const path = added.scope === "project" && cwd ? revealHiddenCharacters(displayPathWithin(added.path, cwd)) : displayMcpPath(added.path);
   const status = server.status;
-  const asksSignIn = !testing && status?.origin === "test" && status.state === "needs-auth" && server.usesOAuth;
+  const asksSignIn = allowSignIn && !testing && status?.origin === "test" && status.state === "needs-auth" && server.usesOAuth;
   const signingIn = signIn?.starting === true || mcpSignInActive(signIn);
   return (
     <ConfigNotice
@@ -1577,6 +1668,7 @@ function McpServerDetail({
   inProject,
   inProjectBlock,
   savedWhileOff,
+  backend = "pi",
   busy,
   controlsBusy,
   actionError,
@@ -1613,6 +1705,8 @@ function McpServerDetail({
   inProjectBlock: McpWriteBlock | undefined;
   /** MCP is off by `-builtin:mcp`: changes are written, but no session connects these servers. */
   savedWhileOff: boolean;
+  /** Which backend's files the panel is editing. */
+  backend?: McpBackend;
   busy: string | null;
   controlsBusy: boolean;
   /** The last change to this server that failed. */
@@ -1780,7 +1874,7 @@ function McpServerDetail({
             </span>
           </ConfigDetailGridRow>
         )}
-        {http && connects && (
+        {http && connects && backend === "pi" && (
           <McpSignInRow
             server={server}
             run={signIn}

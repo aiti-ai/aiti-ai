@@ -3,6 +3,7 @@ import { getAgentDir, type McpExposure } from "@earendil-works/pi-coding-agent";
 import type {
   McpActionItemResult,
   McpActionResponse,
+  McpBackend,
   McpErrorResponse,
   McpRefusalReason,
   McpResponse,
@@ -52,6 +53,7 @@ import { freshFolderTrustBreadth, getProjectTrustStatus, trustFreshFolderAndWrit
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import { errorMessage } from "@/lib/errors";
 import { isRecord } from "@/lib/is-record";
+import { isAdapterBackend, isMcpBackend, mcpBackendProjectLabel, piEntryToAdapterEntry } from "@/lib/mcp-backend";
 
 export const dynamic = "force-dynamic";
 
@@ -106,7 +108,13 @@ async function validateProject(value: unknown): Promise<Project | Refusal> {
 // (never the URL: access logs / proxy logs / browser history keep URLs verbatim).
 // The `?cwd=` query param stays as a fallback for callers predating the header.
 export async function GET(req: Request) {
-  const value = req.headers.get("x-mcp-cwd") ?? new URL(req.url).searchParams.get("cwd");
+  const url = new URL(req.url);
+  const value = req.headers.get("x-mcp-cwd") ?? url.searchParams.get("cwd");
+  const rawBackend = url.searchParams.get("backend");
+  if (rawBackend !== null && !isMcpBackend(rawBackend)) {
+    return mcpRefusalResponse(400, "invalid-request", 'backend must be "pi" or "pi-mcp-adapter"');
+  }
+  const backend = rawBackend ?? undefined;
   let project: Project | undefined;
   if (value !== null) {
     const result = await validateProject(value);
@@ -115,10 +123,15 @@ export async function GET(req: Request) {
   }
 
   try {
-    return NextResponse.json((await readMcpOverview({ agentDir: getAgentDir(), project })) satisfies McpResponse);
+    return NextResponse.json((await readMcpOverview({ agentDir: getAgentDir(), project, backend })) satisfies McpResponse);
   } catch (error) {
     return mcpRefusalResponse(500, "internal", errorMessage(error));
   }
+}
+
+function readBackend(value: unknown): McpBackend | "invalid" | undefined {
+  if (value === undefined || value === null) return undefined;
+  return isMcpBackend(value) ? value : "invalid";
 }
 
 /**
@@ -127,12 +140,13 @@ export async function GET(req: Request) {
  * it by (`mayReadProjectConfigNow()`), never `trusted`, which a folder with no
  * trust-requiring resources gets with no decision at all.
  */
-function writeTarget(scope: McpScope, project: Project | undefined, agentDir: string): McpConfigFileTarget | Refusal {
-  if (scope === "global") return { scope: "global", agentDir };
+function writeTarget(scope: McpScope, project: Project | undefined, agentDir: string, backend: McpBackend = "pi"): McpConfigFileTarget | Refusal {
+  if (scope === "global") return { scope: "global", agentDir, backend };
   if (!project) return new Refusal(400, "invalid-request", "A project server needs the project's cwd");
-  const refused = mcpProjectTrustRefusal(project.cwd, agentDir, "The project is not trusted, so its .pi/mcp.json is not changed");
+  const projectFile = mcpBackendProjectLabel(backend);
+  const refused = mcpProjectTrustRefusal(project.cwd, agentDir, `The project is not trusted, so its ${projectFile} is not changed`);
   if (refused) return asRefusal(refused);
-  return { scope: "project", cwd: project.cwd, allowedRoots: project.allowedRoots };
+  return { scope: "project", cwd: project.cwd, allowedRoots: project.allowedRoots, backend };
 }
 
 /** A writer refusal as the route answers it: 409 for a file state the user can fix, 500 for anything else. */
@@ -171,9 +185,14 @@ function readServerList(value: unknown): McpServerRef[] | undefined {
   return [...servers.values()];
 }
 
-async function overviewResponse(agentDir: string, project: Project | undefined, extra: Omit<McpActionResponse, keyof McpResponse> = {}) {
+async function overviewResponse(
+  agentDir: string,
+  project: Project | undefined,
+  backend?: McpBackend,
+  extra: Omit<McpActionResponse, keyof McpResponse> = {},
+) {
   try {
-    const overview = await readMcpOverview({ agentDir, project });
+    const overview = await readMcpOverview({ agentDir, project, backend });
     return NextResponse.json({ ...overview, ...extra } satisfies McpActionResponse);
   } catch (error) {
     return mcpRefusalResponse(500, "internal", errorMessage(error));
@@ -206,8 +225,9 @@ async function switchServer(
   internals: PiSdkInternals,
   server: McpServerRef,
   enabled: boolean,
+  backend: McpBackend,
 ) {
-  const target = writeTarget(server.scope, project, agentDir);
+  const target = writeTarget(server.scope, project, agentDir, backend);
   if (target instanceof Refusal) return target.response();
   try {
     const { value: [outcome], path } = await setMcpServersEnabled(
@@ -221,7 +241,7 @@ async function switchServer(
   } catch (error) {
     return writeRefusal(error).response();
   }
-  return overviewResponse(agentDir, project);
+  return overviewResponse(agentDir, project, backend);
 }
 
 /**
@@ -234,8 +254,9 @@ async function setServerExposure(
   project: Project | undefined,
   server: McpServerRef,
   exposure: McpExposure,
+  backend: McpBackend,
 ) {
-  const target = writeTarget(server.scope, project, agentDir);
+  const target = writeTarget(server.scope, project, agentDir, backend);
   if (target instanceof Refusal) return target.response();
   try {
     const { value: outcome, path } = await setMcpServerExposure(target, server.name, exposure);
@@ -244,7 +265,7 @@ async function setServerExposure(
   } catch (error) {
     return writeRefusal(error).response();
   }
-  return overviewResponse(agentDir, project);
+  return overviewResponse(agentDir, project, backend);
 }
 
 /** Sets one server's per-tool exclusion list (`excludeTools`); an empty list clears the key. */
@@ -253,8 +274,9 @@ async function setServerExcludedTools(
   project: Project | undefined,
   server: McpServerRef,
   excludeTools: string[],
+  backend: McpBackend,
 ) {
-  const target = writeTarget(server.scope, project, agentDir);
+  const target = writeTarget(server.scope, project, agentDir, backend);
   if (target instanceof Refusal) return target.response();
   try {
     const { value: outcome, path } = await setMcpServerExcludedTools(target, server.name, excludeTools);
@@ -263,7 +285,7 @@ async function setServerExcludedTools(
   } catch (error) {
     return writeRefusal(error).response();
   }
-  return overviewResponse(agentDir, project);
+  return overviewResponse(agentDir, project, backend);
 }
 
 /**
@@ -280,17 +302,18 @@ async function switchServerInProject(
   internals: PiSdkInternals,
   name: string,
   enabled: boolean,
+  backend: McpBackend,
 ) {
-  const target = writeTarget("project", project, agentDir);
+  const target = writeTarget("project", project, agentDir, backend);
   if (target instanceof Refusal) return target.response();
   if (target.scope !== "project") return mcpRefusalResponse(500, "internal", "No project file to write to");
-  const read = readMcpServerEntry({ agentDir, scope: "global", name });
+  const read = readMcpServerEntry({ agentDir, scope: "global", name, backend });
   if (!read.ok) {
     const params = { path: read.path, ...(read.reason === "server-missing" ? { name } : {}) };
     if (read.reason === "unreadable") return mcpRefusalResponse(500, "internal", read.error, params);
     return mcpRefusalResponse(409, read.reason, read.error, params);
   }
-  const global = readMcpServerConfig({ agentDir, internals, scope: "global", name });
+  const global = readMcpServerConfig({ agentDir, internals, scope: "global", name, backend });
   if (typeof global === "string") return mcpRefusalResponse(409, "server-invalid", global, { name });
   if (enabled && findWebPasswordField(global.config, internals)) {
     return mcpRefusalResponse(409, "web-password", `"${name}" references PI_WEB_PASSWORD, so Pi Web does not turn it on`, { name });
@@ -302,7 +325,7 @@ async function switchServerInProject(
   } catch (error) {
     return writeRefusal(error).response();
   }
-  return overviewResponse(agentDir, project);
+  return overviewResponse(agentDir, project, backend);
 }
 
 /**
@@ -317,13 +340,14 @@ async function switchServers(
   internals: PiSdkInternals,
   servers: McpServerRef[],
   enabled: boolean,
+  backend: McpBackend,
 ) {
   const results = new Map<string, McpActionItemResult>();
   const key = (server: McpServerRef) => `${server.scope}\0${server.name}`;
   for (const scope of ["global", "project"] as const) {
     const group = servers.filter((server) => server.scope === scope);
     if (group.length === 0) continue;
-    const target = writeTarget(scope, project, agentDir);
+    const target = writeTarget(scope, project, agentDir, backend);
     if (target instanceof Refusal) {
       for (const server of group) results.set(key(server), target.item(server));
       continue;
@@ -344,11 +368,11 @@ async function switchServers(
       for (const server of group) results.set(key(server), failure.item(server));
     }
   }
-  return overviewResponse(agentDir, project, { results: servers.map((server) => results.get(key(server)) ?? server) });
+  return overviewResponse(agentDir, project, backend, { results: servers.map((server) => results.get(key(server)) ?? server) });
 }
 
-async function removeServer(agentDir: string, project: Project | undefined, server: McpServerRef) {
-  const target = writeTarget(server.scope, project, agentDir);
+async function removeServer(agentDir: string, project: Project | undefined, server: McpServerRef, backend: McpBackend) {
+  const target = writeTarget(server.scope, project, agentDir, backend);
   if (target instanceof Refusal) return target.response();
   let removed: Awaited<ReturnType<typeof removeMcpServer>>;
   try {
@@ -358,12 +382,13 @@ async function removeServer(agentDir: string, project: Project | undefined, serv
   }
   const { token, expiresAt } = holdRemovedEntry({
     ...server,
+    backend,
     path: removed.path,
     ...(target.scope === "project" ? { cwd: target.cwd } : {}),
     entry: removed.value.entry,
     index: removed.value.index,
   });
-  return overviewResponse(agentDir, project, {
+  return overviewResponse(agentDir, project, backend, {
     undo: { ...server, token, path: removed.path, expiresInMs: Math.max(0, expiresAt - Date.now()) },
   });
 }
@@ -378,6 +403,7 @@ async function removeServer(agentDir: string, project: Project | undefined, serv
 async function undoRemoval(agentDir: string, project: Project | undefined, token: string) {
   const held = takeRemovedEntry(token);
   if (!held) return mcpRefusalResponse(410, "undo-unavailable", "Nothing to undo: the removal is unknown, already undone, or older than 60 seconds");
+  const backend = held.backend ?? "pi";
   const server = { scope: held.scope, name: held.name };
   let failure: Refusal | undefined;
   try {
@@ -388,7 +414,7 @@ async function undoRemoval(agentDir: string, project: Project | undefined, token
       else heldProject = result;
     }
     if (!failure) {
-      const target = writeTarget(held.scope, heldProject, agentDir);
+      const target = writeTarget(held.scope, heldProject, agentDir, backend);
       if (target instanceof Refusal) failure = target;
       else await insertMcpServer(target, held.name, held.entry, held.index);
     }
@@ -405,7 +431,7 @@ async function undoRemoval(agentDir: string, project: Project | undefined, token
     returnRemovedEntry(held);
     return failure.response();
   }
-  return overviewResponse(agentDir, project, { restored: server });
+  return overviewResponse(agentDir, project, backend, { restored: server });
 }
 
 /**
@@ -418,11 +444,14 @@ async function undoRemoval(agentDir: string, project: Project | undefined, token
  * connections found before is forgotten, since signed-out ones no longer see
  * it; open sessions lose access at their next request to the server.
  */
-async function signOutServer(agentDir: string, project: Project | undefined, internals: PiSdkInternals, server: McpServerRef) {
-  const target = writeTarget(server.scope, project, agentDir);
+async function signOutServer(agentDir: string, project: Project | undefined, internals: PiSdkInternals, server: McpServerRef, backend: McpBackend) {
+  if (isAdapterBackend(backend)) {
+    return mcpRefusalResponse(409, "sign-in-not-oauth", "pi-mcp-adapter keeps its own OAuth credentials; sign-out is not available here");
+  }
+  const target = writeTarget(server.scope, project, agentDir, backend);
   if (target instanceof Refusal) return target.response();
   const { name } = server;
-  const read = readMcpServerEntry({ agentDir, scope: server.scope, name, project });
+  const read = readMcpServerEntry({ agentDir, scope: server.scope, name, project, backend });
   if (!read.ok) {
     const params = { path: read.path, ...(read.reason === "server-missing" ? { name } : {}) };
     if (read.reason === "unreadable") return mcpRefusalResponse(500, "internal", read.error, params);
@@ -432,7 +461,7 @@ async function signOutServer(agentDir: string, project: Project | undefined, int
     return mcpRefusalResponse(409, "entry-not-object", `${read.sourcePath} defines MCP server "${name}" as something other than an object`, { name });
   }
   // A project override signs in and out as the global server it changes: same name, same URL.
-  const resolved = readMcpServerConfig({ agentDir, project, internals, scope: server.scope, name });
+  const resolved = readMcpServerConfig({ agentDir, project, internals, scope: server.scope, name, backend });
   if (typeof resolved === "string") return mcpRefusalResponse(409, "server-invalid", resolved, { name });
   const url = mcpOAuthUrl(resolved.config);
   if (url === undefined) {
@@ -440,13 +469,13 @@ async function signOutServer(agentDir: string, project: Project | undefined, int
   }
   const removed = signOutMcpServer(name, url, agentDir, internals);
   forgetMcpEntryStatuses({ scope: server.scope, sourcePath: read.sourcePath, name });
-  return overviewResponse(agentDir, project, { signedOut: { ...server, removed } });
+  return overviewResponse(agentDir, project, backend, { signedOut: { ...server, removed } });
 }
 
 /** The names a file defines now, for a name the add must not take; empty when the file cannot be listed (the write then says why). */
-function namesInFile(agentDir: string, project: Project | undefined, scope: McpScope, internals: PiSdkInternals): string[] {
+function namesInFile(agentDir: string, project: Project | undefined, scope: McpScope, internals: PiSdkInternals, backend: McpBackend = "pi"): string[] {
   try {
-    const { servers } = readMcpServerConfigs({ agentDir, project: scope === "project" ? project : undefined, internals });
+    const { servers } = readMcpServerConfigs({ agentDir, backend, project: scope === "project" ? project : undefined, internals });
     return servers.filter((server) => server.scope === scope).map((server) => server.name);
   } catch {
     return [];
@@ -464,9 +493,9 @@ function addRefusal({ status, reason, error, name, suggestedName, notes, names, 
 }
 
 /** A failed insert as the add answers it: a name taken meanwhile gets a free one to suggest. */
-function insertRefusal(error: unknown, agentDir: string, project: Project | undefined, scope: McpScope, internals: PiSdkInternals): Refusal {
+function insertRefusal(error: unknown, agentDir: string, project: Project | undefined, scope: McpScope, internals: PiSdkInternals, backend: McpBackend = "pi"): Refusal {
   if (isMcpConfigWriteError(error) && error.reason === "name-taken" && error.serverName !== undefined) {
-    const suggestedName = suggestFreeName(error.serverName, namesInFile(agentDir, project, scope, internals));
+    const suggestedName = suggestFreeName(error.serverName, namesInFile(agentDir, project, scope, internals, backend));
     return new Refusal(409, "name-taken", error.message, { path: error.path, name: error.serverName, suggestedName });
   }
   return writeRefusal(error);
@@ -523,6 +552,7 @@ async function addServer(
   project: Project | undefined,
   internals: PiSdkInternals,
   body: Record<string, unknown>,
+  backend: McpBackend,
 ) {
   const request = readAddRequest(body);
   if (request instanceof Refusal) return request.response();
@@ -530,22 +560,23 @@ async function addServer(
   if (scope === "project" && !project) return mcpRefusalResponse(400, "invalid-request", "A project server needs the project's cwd");
   const trustFolder = scope === "project" && body.trustFolder === true && project !== undefined;
   // Where it may go is said first: a confirmation asked for a server the folder then refuses would be asked for nothing.
-  const target = trustFolder ? undefined : writeTarget(scope, project, agentDir);
+  const target = trustFolder ? undefined : writeTarget(scope, project, agentDir, backend);
   if (target instanceof Refusal) return target.response();
   if (trustFolder && project) {
     const breadth = freshFolderTrustBreadth(project.cwd, { agentDir, knownFolders: project.allowedRoots });
     if (breadth) return mcpRefusalResponse(409, "trust-too-broad", `Trusting ${project.cwd} would also trust ${breadth.path}`, { breadth });
   }
-  const prepared = prepareMcpAdd(request, { takenNames: namesInFile(agentDir, project, scope, internals), internals });
+  const prepared = prepareMcpAdd(request, { takenNames: namesInFile(agentDir, project, scope, internals, backend), internals });
   if (!prepared.ok) return addRefusal(prepared).response();
   const { name, entry } = prepared;
+  const entryToWrite = isAdapterBackend(backend) && isRecord(entry) ? piEntryToAdapterEntry(entry) : entry;
 
   if (trustFolder && project) {
-    const target = { scope: "project" as const, cwd: project.cwd, allowedRoots: project.allowedRoots };
+    const target = { scope: "project" as const, cwd: project.cwd, allowedRoots: project.allowedRoots, backend };
     const result = await trustFreshFolderAndWrite(
       project.cwd,
       agentDir,
-      () => insertMcpServer(target, name, entry),
+      () => insertMcpServer(target, name, entryToWrite),
       { knownFolders: project.allowedRoots },
     );
     if (!result.ok) {
@@ -557,7 +588,7 @@ async function addServer(
         case "trust-unreadable":
           return mcpRefusalResponse(409, "trust-unreadable", result.error);
         case "write-failed": {
-          const failure = insertRefusal(result.writeError, agentDir, project, scope, internals);
+          const failure = insertRefusal(result.writeError, agentDir, project, scope, internals, backend);
           if (result.rollbackError === undefined) return failure.response();
           // The write's own reason still says why nothing was added; `trustKept` says the folder stays trusted.
           return mcpRefusalResponse(failure.status, failure.reason, `${failure.error}; the folder stays trusted, since taking the trust back failed: ${result.rollbackError}`, {
@@ -569,7 +600,7 @@ async function addServer(
       }
     }
     invalidateModelsCache();
-    return overviewResponse(agentDir, project, {
+    return overviewResponse(agentDir, project, backend, {
       added: { scope, name, path: result.value.path },
       trust: result.status,
       trustedFolder: true,
@@ -579,12 +610,12 @@ async function addServer(
   if (!target) return mcpRefusalResponse(500, "internal", "No file to write to");
   let path: string;
   try {
-    ({ path } = await insertMcpServer(target, name, entry));
+    ({ path } = await insertMcpServer(target, name, entryToWrite));
   } catch (error) {
-    return insertRefusal(error, agentDir, project, scope, internals).response();
+    return insertRefusal(error, agentDir, project, scope, internals, backend).response();
   }
   const trust = scope === "project" && project ? trustAfterWrite(project.cwd, agentDir) : undefined;
-  return overviewResponse(agentDir, project, { added: { scope, name, path }, ...(trust ? { trust } : {}) });
+  return overviewResponse(agentDir, project, backend, { added: { scope, name, path }, ...(trust ? { trust } : {}) });
 }
 
 // POST /api/mcp body: { action, cwd?, ... }
@@ -608,6 +639,10 @@ export async function POST(req: Request) {
   }
   if (!isRecord(body)) return mcpRefusalResponse(400, "invalid-request", "Expected a JSON object");
 
+  const requestedBackend = readBackend(body.backend);
+  if (requestedBackend === "invalid") {
+    return mcpRefusalResponse(400, "invalid-request", 'backend must be "pi" or "pi-mcp-adapter"');
+  }
   let project: Project | undefined;
   if (body.cwd !== undefined && body.cwd !== null) {
     const result = await validateProject(body.cwd);
@@ -618,13 +653,14 @@ export async function POST(req: Request) {
   const internals = await mcpWritable();
   if (internals instanceof Refusal) return internals.response();
   const agentDir = getAgentDir();
+  const backend: McpBackend = requestedBackend ?? "pi";
 
   try {
     switch (body.action) {
       // Read-only overview: the same payload GET /api/mcp answers, with cwd in the body so
       // the project folder never lands in a URL/access log. Writes below act as before.
       case "overview":
-        return await overviewResponse(agentDir, project);
+        return await overviewResponse(agentDir, project, requestedBackend);
       case "enable":
       case "disable":
       case "remove":
@@ -632,16 +668,16 @@ export async function POST(req: Request) {
         const scope = readMcpScope(body.scope);
         const name = readMcpServerName(body.name);
         if (!scope || name === undefined) return mcpRefusalResponse(400, "invalid-request", "scope must be \"global\" or \"project\", and name a server name");
-        if (body.action === "remove") return await removeServer(agentDir, project, { scope, name });
-        if (body.action === "sign-out") return await signOutServer(agentDir, project, internals, { scope, name });
-        return await switchServer(agentDir, project, internals, { scope, name }, body.action === "enable");
+        if (body.action === "remove") return await removeServer(agentDir, project, { scope, name }, backend);
+        if (body.action === "sign-out") return await signOutServer(agentDir, project, internals, { scope, name }, backend);
+        return await switchServer(agentDir, project, internals, { scope, name }, body.action === "enable", backend);
       }
       case "set-enabled": {
         const servers = readServerList(body.servers);
         if (typeof body.enabled !== "boolean" || !servers) {
           return mcpRefusalResponse(400, "invalid-request", `enabled must be a boolean, and servers a list of 1 to ${MAX_BULK_SERVERS} { scope, name }`);
         }
-        return await switchServers(agentDir, project, internals, servers, body.enabled);
+        return await switchServers(agentDir, project, internals, servers, body.enabled, backend);
       }
       case "set-exposure": {
         const scope = readMcpScope(body.scope);
@@ -649,7 +685,7 @@ export async function POST(req: Request) {
         if (!scope || name === undefined || !isMcpExposure(body.exposure)) {
           return mcpRefusalResponse(400, "invalid-request", `scope must be "global" or "project", name a server name, and exposure one of ${MCP_EXPOSURES.join(", ")}`);
         }
-        return await setServerExposure(agentDir, project, { scope, name }, body.exposure);
+        return await setServerExposure(agentDir, project, { scope, name }, body.exposure, backend);
       }
       case "set-excluded-tools": {
         const scope = readMcpScope(body.scope);
@@ -658,14 +694,14 @@ export async function POST(req: Request) {
         if (!scope || name === undefined || !list || list.some((t: unknown) => typeof t !== "string" || !t.trim()) || list.length > 500) {
           return mcpRefusalResponse(400, "invalid-request", 'scope must be "global" or "project", name a server name, and excludeTools a list of tool names (empty list = clear)');
         }
-        return await setServerExcludedTools(agentDir, project, { scope, name }, list.map((t: string) => t.trim()));
+        return await setServerExcludedTools(agentDir, project, { scope, name }, list.map((t: string) => t.trim()), backend);
       }
       case "set-in-project": {
         const name = readMcpServerName(body.name);
         if (name === undefined || typeof body.enabled !== "boolean") {
           return mcpRefusalResponse(400, "invalid-request", "name must name a global server, and enabled be a boolean");
         }
-        return await switchServerInProject(agentDir, project, internals, name, body.enabled);
+        return await switchServerInProject(agentDir, project, internals, name, body.enabled, backend);
       }
       case "undo": {
         if (typeof body.token !== "string" || body.token.length === 0 || body.token.length > 100) {
@@ -674,7 +710,7 @@ export async function POST(req: Request) {
         return await undoRemoval(agentDir, project, body.token);
       }
       case "add":
-        return await addServer(agentDir, project, internals, body);
+        return await addServer(agentDir, project, internals, body, backend);
       default:
         return mcpRefusalResponse(400, "invalid-request", "action must be overview, add, enable, disable, remove, set-enabled, set-exposure, set-excluded-tools, set-in-project, undo or sign-out");
     }

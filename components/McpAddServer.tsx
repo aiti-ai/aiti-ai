@@ -184,8 +184,11 @@ export function McpAddServer({
     if (canSubmit) onSubmit(mcpAddRequest(draft, analysis));
   };
   const change = (patch: Partial<McpAddDraft>) => onDraftChange({ ...draft, ...patch });
+  const backend = data.backend ?? "pi";
+  const fallbackProject = backend === "pi-mcp-adapter" ? ".pi/mcp-adapter.json" : backend === "pi-mcp-adapter-shared" ? ".mcp.json" : ".pi/mcp.json";
+  const fallbackGlobal = backend === "pi-mcp-adapter" ? "mcp-adapter.json" : "mcp.json";
   const targetFile = data.files.find((file) => file.scope === analysis.scope)?.path
-    ?? (analysis.scope === "project" && cwd ? `${cwd.replace(/[\\/]+$/, "")}/.pi/mcp.json` : "mcp.json");
+    ?? (analysis.scope === "project" && cwd ? `${cwd.replace(/[\\/]+$/, "")}/${fallbackProject}` : fallbackGlobal);
   // Why Add waits, under it. Project picked, then blocked (a secret typed since) is said here too:
   // the switch at the top explains only a disabled option, and the way out is often in the fields above Add.
   const ownBlockLine = submitBlock && (draft.text.trim() !== "" || submitBlock.kind === "mcp-off")
