@@ -1685,7 +1685,7 @@ async function startReservedRpcSession(
     if (getStartingSessionIds().delete(sessionId)) notifyRunningChange();
   });
 
-  return starting;
+  return await starting;
   } catch (error) {
     forgetStartingManager();
     throw error;

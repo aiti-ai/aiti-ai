@@ -774,7 +774,7 @@ export async function POST(req: Request) {
         } catch (error) {
           return writeRefusal(error).response();
         }
-        return overviewResponse(agentDir, project, backend);
+        return await overviewResponse(agentDir, project, backend);
       }
       case "set-adapter-settings": {
         const notAdapter = adapterOnlyRefusal(backend);
@@ -801,7 +801,7 @@ export async function POST(req: Request) {
         } catch (error) {
           return writeRefusal(error).response();
         }
-        return overviewResponse(agentDir, project, backend);
+        return await overviewResponse(agentDir, project, backend);
       }
       case "set-adapter-enabled": {
         const notAdapter = adapterOnlyRefusal(backend);
@@ -833,7 +833,7 @@ export async function POST(req: Request) {
         } catch (error) {
           return writeRefusal(error).response();
         }
-        return overviewResponse(agentDir, project, backend);
+        return await overviewResponse(agentDir, project, backend);
       }
       case "adapter-doctor": {
         const notAdapter = adapterOnlyRefusal(backend);
@@ -855,7 +855,7 @@ export async function POST(req: Request) {
         if (!result.ok) {
           return mcpRefusalResponse(500, "internal", `pi-mcp-adapter doctor failed (${result.reason})`);
         }
-        return overviewResponse(agentDir, project, backend, { adapterDoctor: { results: result.results } });
+        return await overviewResponse(agentDir, project, backend, { adapterDoctor: { results: result.results } });
       }
       case "undo": {
         if (typeof body.token !== "string" || body.token.length === 0 || body.token.length > 100) {
