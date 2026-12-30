@@ -39,7 +39,7 @@ node … history --limit 20
 node … workspace
 ```
 
-- Writes require `--note`, at most 3 per run; the token expires in 2h and is bound to this task.
+- Writes require `--note`, at most 10 per run; the token expires in 4h and is bound to this task.
 - Enabling/approval/delivery/mode/model/schedule cannot be changed (the API rejects them); send the user to the management page.
 
 ## When to change
@@ -49,7 +49,7 @@ node … workspace
 - The same stat/fetch was rewritten twice or more → put it in `scripts/` and note it in memory.
 - A stable fact appeared (endpoint works, field meaning, definition, failure mode) → `memory --append`.
 - The prompt is ambiguous, lacks acceptance criteria or an output location → rewrite it (keep the goal, add checks).
-- Memory is near the cap (the context shows `n/8192`) → merge and dedupe first.
+- Memory is near the cap (the context shows `n/16384`) → merge and dedupe first.
 
 Do **not** rewrite the prompt after one flaky failure, copy this run's output into memory, or change your own schedule.
 

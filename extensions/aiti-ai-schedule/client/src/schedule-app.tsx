@@ -1289,11 +1289,11 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
             ), true)}
             {row(t("ed.memory"), (
               <div>
-                <textarea value={memory} onChange={(e) => setMemory(e.target.value)} rows={3} maxLength={8192}
+                <textarea value={memory} onChange={(e) => setMemory(e.target.value)} rows={3} maxLength={16384}
                   placeholder={t("ed.memoryPh")}
                   style={{ ...inputStyle, resize: "vertical", fontFamily: "var(--font-mono)", fontSize: 11.5 }} />
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, color: "var(--text-muted)", marginTop: 2 }}>
-                  <span>{t("ed.memoryHint")}</span><span>{memory.length}/8192</span>
+                  <span>{t("ed.memoryHint")}</span><span>{memory.length}/16384</span>
                 </div>
               </div>
             ), true)}

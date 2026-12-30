@@ -11,7 +11,7 @@ import { join as pathJoin } from "node:path";
 import type { Plan, RunRecord } from "./store.ts";
 
 /** Hard cap for Plan.memory (characters, not bytes). */
-export const MEMORY_MAX = 8192;
+export const MEMORY_MAX = 16384;
 /** Hard cap for a self-managed prompt rewrite. */
 export const PROMPT_MAX = 20000;
 
@@ -171,7 +171,7 @@ export function buildRunContext(o: RunContextOptions): string {
 
   if (o.self) {
     const cli = `node "${pathJoin(o.self.extDir, "tools", "task-self.mjs")}" --state "${o.self.stateFile}"`;
-    lines.push("[自管理]（本任务允许；只改自己，每次运行最多 3 次）");
+    lines.push("[自管理]（本任务允许；只改自己，每次运行最多 10 次）");
     lines.push("命令模板（把 <...> 换成实际内容）：");
     lines.push(`  ${cli} show`);
     lines.push(`  ${cli} memory --append "结论" --note "为什么"`

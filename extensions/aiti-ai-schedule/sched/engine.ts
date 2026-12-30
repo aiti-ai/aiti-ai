@@ -91,10 +91,10 @@ export interface EngineEvents {
   emit(type: string, payload: any): void;
 }
 
-/** Self-management token lifetime: covers the 10min run timeout, the 60s retry and session wrap-up. */
-export const SELF_TOKEN_TTL_MS = 2 * 60 * 60 * 1000;
+/** Self-management token lifetime: long enough for long merge/e2e runs (timeout, retry and wrap-up included). */
+export const SELF_TOKEN_TTL_MS = 4 * 60 * 60 * 1000;
 /** Max self-management writes per run. */
-export const SELF_TOKEN_MAX_USES = 3;
+export const SELF_TOKEN_MAX_USES = 10;
 
 export interface SelfTokenView { ok: true; planId: string; runId: string; remaining: number }
 /** Single flat shape: the repo compiles with strictNullChecks off, where literal-union narrowing is unreliable. */

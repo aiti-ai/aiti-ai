@@ -35,7 +35,7 @@ function usage(msg) {
   update --patch-file <json>    高级：提交 {prompt?,memory?} 补丁
   workspace                    显示工作区路径与脚本/笔记清单
 
-所有写操作必须带 --note "为什么改"；每次运行最多 3 次。
+所有写操作必须带 --note "为什么改"；每次运行最多 10 次。
 连接信息默认读 --state 文件（{base, token}），也可 --base/--token 直接给。`);
   process.exit(msg ? 2 : 0);
 }
@@ -136,7 +136,7 @@ function printTask(t) {
 
 function printMemory(m) {
   const mem = m || "";
-  console.log(`[记忆 ${mem.length}/8192 字符]`);
+  console.log(`[记忆 ${mem.length}/16384 字符]`);
   console.log(mem || "（空）");
 }
 

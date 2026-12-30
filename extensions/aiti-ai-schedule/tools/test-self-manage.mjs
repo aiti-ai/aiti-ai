@@ -7,7 +7,7 @@
  *   - buildRunContext: identity/memory/stats/workspace/self block; invokeAI has no
  *     workspace/self; memory truncation; selfEvolve=false / env gate remove the self block
  *   - listWorkspace + describeSchedule + runStats
- *   - Engine self tokens: bind to one plan, 3 uses, newest token revokes the old one
+ *   - Engine self tokens: bind to one plan, capped uses, newest token revokes the old one
  *   - handleSelfGet/Post: token errors, note required, prompt/memory whitelist and caps,
  *     plan update + audit history + badge fields, use exhaustion
  *   - Store: recentRuns(targetId) filter, plan history filter
@@ -24,7 +24,7 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
-const { Engine } = await import("../sched/engine.ts");
+const { Engine, SELF_TOKEN_MAX_USES } = await import("../sched/engine.ts");
 const { buildRunContext, listWorkspace, describeSchedule, runStats, MEMORY_MAX, PROMPT_MAX } = await import("../sched/context.ts");
 const { handleSelfGet, handleSelfPost, logPlanEdit, planSnapshot } = await import("../sched/self-manage.ts");
 
@@ -118,19 +118,20 @@ test("describeSchedule / runStats / listWorkspace", () => {
 
 // ───────────────────────── tokens ─────────────────────────
 
-test("自管理令牌：绑定单任务、3 次上限、新令牌作废旧令牌", () => {
+test("自管理令牌：绑定单任务、次数上限、新令牌作废旧令牌", () => {
   const dir = tmp("tok");
   const engine = mkEngine(dir);
   const t1 = engine.issueSelfToken("p_a", "r1");
   const r1 = engine.resolveSelfToken(t1);
   assert.equal(r1.ok, true);
   assert.equal(r1.planId, "p_a");
-  assert.equal(r1.remaining, 3);
+  assert.equal(r1.remaining, SELF_TOKEN_MAX_USES);
 
-  assert.equal(engine.consumeSelfToken(t1).remaining, 2);
-  assert.equal(engine.resolveSelfToken(t1).remaining, 2);
-  assert.equal(engine.consumeSelfToken(t1).remaining, 1);
-  assert.equal(engine.consumeSelfToken(t1).remaining, 0);
+  assert.equal(engine.consumeSelfToken(t1).remaining, SELF_TOKEN_MAX_USES - 1);
+  assert.equal(engine.resolveSelfToken(t1).remaining, SELF_TOKEN_MAX_USES - 1);
+  for (let left = SELF_TOKEN_MAX_USES - 2; left >= 0; left -= 1) {
+    assert.equal(engine.consumeSelfToken(t1).remaining, left);
+  }
   const exhausted = engine.consumeSelfToken(t1);
   assert.equal(exhausted.ok, false);
   assert.equal(exhausted.status, 429);
@@ -167,7 +168,7 @@ test("GET /self：任务摘要 + 最近运行 + 编辑历史 + 工作区；坏�
   assert.equal(good.body.task.memory, "old fact");
   assert.equal(good.body.runs.length, 1);
   assert.equal(good.body.workspace.scripts[0].name, "s.mjs");
-  assert.equal(good.body.remaining, 3);
+  assert.equal(good.body.remaining, SELF_TOKEN_MAX_USES);
 
   const bad = handleSelfGet(engine, "bogus");
   assert.equal(bad.status, 403);
@@ -183,13 +184,13 @@ test("POST /self：白名单/上限/note 校验，失败不消耗次数；成功
   assert.equal(handleSelfPost(engine, { token, patch: { prompt: "   " }, note: "x" }).status, 400);
   assert.equal(handleSelfPost(engine, { token, patch: { prompt: "y".repeat(PROMPT_MAX + 1) }, note: "x" }).status, 400);
   assert.equal(handleSelfPost(engine, { token, patch: { memory: "z".repeat(MEMORY_MAX + 1) }, note: "x" }).status, 400);
-  assert.equal(engine.resolveSelfToken(token).remaining, 3); // validation failures consumed nothing
+  assert.equal(engine.resolveSelfToken(token).remaining, SELF_TOKEN_MAX_USES); // validation failures consumed nothing
   assert.equal(plan.enabled, true);
 
   const ok = handleSelfPost(engine, { token, patch: { memory: "better fact", prompt: "new prompt" }, note: "learned" });
   assert.equal(ok.status, 200);
   assert.deepEqual(ok.body.changed.sort(), ["memory", "prompt"]);
-  assert.equal(ok.body.remaining, 2);
+  assert.equal(ok.body.remaining, SELF_TOKEN_MAX_USES - 1);
   assert.equal(plan.memory, "better fact");
   assert.equal(plan.prompt, "new prompt");
   assert.equal(plan.lastSelfEditNote, "learned");
@@ -205,10 +206,12 @@ test("POST /self：白名单/上限/note 校验，失败不消耗次数；成功
   assert.equal(cleared.status, 200);
   assert.equal(plan.memory, undefined);
 
-  // third use, then exhausted
-  assert.equal(handleSelfPost(engine, { token, patch: { memory: "again" }, note: "third" }).status, 200);
-  const fourth = handleSelfPost(engine, { token, patch: { memory: "nope" }, note: "fourth" });
-  assert.equal(fourth.status, 429);
+  // use the remaining writes, then exhausted
+  for (let left = SELF_TOKEN_MAX_USES - 2; left > 0; left -= 1) {
+    assert.equal(handleSelfPost(engine, { token, patch: { memory: "again" }, note: "again" }).status, 200);
+  }
+  const exhausted = handleSelfPost(engine, { token, patch: { memory: "nope" }, note: "after cap" });
+  assert.equal(exhausted.status, 429);
   engine.stop();
   rmSync(dir, { recursive: true, force: true });
 });
