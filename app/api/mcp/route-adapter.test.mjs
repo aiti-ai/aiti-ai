@@ -103,7 +103,7 @@ test("switching, exposure and exclusion write adapter fields and preserve adapte
   ({ status, body } = await post({ action: "enable", backend: "pi-mcp-adapter", scope: "global", name: "demo" }));
   assert.equal(status, 200);
   doc = await readJson(adapterPath);
-  assert.equal(doc.mcpServers.demo.disabled, false);
+  assert.equal(doc.mcpServers.demo.disabled, false, "the generic enable switch keeps an explicit false override");
 
   ({ status, body } = await post({ action: "set-exposure", backend: "pi-mcp-adapter", scope: "global", name: "chrome", exposure: "deferred" }));
   assert.equal(status, 200);
@@ -237,7 +237,7 @@ test("set-adapter-enabled creates a minimal adapter override for a server from a
   });
   assert.equal(projectEnable.status, 200);
   const projectDoc = await readJson(projectAdapterPath);
-  assert.equal(projectDoc.mcpServers.demo.disabled, false);
+  assert.equal(Object.hasOwn(projectDoc.mcpServers, "demo"), false, "an empty project override is removed");
 });
 
 test("add merges recommended adapter defaults into the adapter file and keeps the server enabled", async () => {
@@ -358,4 +358,84 @@ test("provider auth is refused in project adapter entries", async () => {
     fields: { auth: { provider: "openai" } },
   });
   assert.deepEqual([refused.status, refused.body.reason], [400, "invalid-request"]);
+});
+
+test("adapter field patch merges env/headers/oauth maps and preserves nested secrets", async () => {
+  await writeFile(adapterPath, JSON.stringify({
+    mcpServers: {
+      sec: {
+        url: "https://sec.example/mcp",
+        env: { KEEP: "keep-value", OLD: "old-value" },
+        headers: { Authorization: "Bearer existing", "X-Keep": "1" },
+        oauth: { clientId: "cid", clientSecret: "secret-value", scope: "read" },
+      },
+    },
+  }, null, 2));
+  const updated = await post({
+    action: "update-adapter-server",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    name: "sec",
+    fields: {
+      env: { ADDED: "new-value", OLD: null },
+      headers: { "X-New": "2" },
+      oauth: { scope: "read write", clientSecret: null },
+    },
+  });
+  assert.equal(updated.status, 200);
+  const entry = (await readJson(adapterPath)).mcpServers.sec;
+  assert.deepEqual(entry.env, { KEEP: "keep-value", ADDED: "new-value" });
+  assert.deepEqual(entry.headers, { Authorization: "Bearer existing", "X-Keep": "1", "X-New": "2" });
+  assert.deepEqual(entry.oauth, { clientId: "cid", scope: "read write" }, "omitted secrets stay, null removes");
+});
+
+test("adapter top-level imports, claudePlugins and scriptTools can be edited and validated", async () => {
+  const imports = await post({
+    action: "update-adapter-top-level",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    patch: { imports: ["cursor", "claude-code"] },
+  });
+  assert.equal(imports.status, 200);
+  assert.deepEqual((await readJson(adapterPath)).imports, ["cursor", "claude-code"]);
+
+  const bad = await post({
+    action: "update-adapter-top-level",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    patch: { imports: ["bad-kind"] },
+  });
+  assert.deepEqual([bad.status, bad.body.reason], [400, "invalid-request"]);
+
+  const plugins = await post({
+    action: "update-adapter-top-level",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    patch: { claudePlugins: [{ path: "/tmp/plugin", mcp: true }] },
+  });
+  assert.equal(plugins.status, 200);
+  assert.deepEqual((await readJson(adapterPath)).claudePlugins, [{ path: "/tmp/plugin", mcp: true }]);
+
+  const tools = await post({
+    action: "update-adapter-top-level",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    patch: { scriptTools: { demo: { description: "demo tool", file: "scripts/demo.js", declare: true } } },
+  });
+  assert.equal(tools.status, 200);
+  assert.deepEqual((await readJson(adapterPath)).scriptTools, {
+    demo: { description: "demo tool", file: "scripts/demo.js", declare: true },
+  });
+
+  const clear = await post({
+    action: "update-adapter-top-level",
+    backend: "pi-mcp-adapter",
+    scope: "global",
+    patch: { imports: [], claudePlugins: null, scriptTools: {} },
+  });
+  assert.equal(clear.status, 200);
+  const doc = await readJson(adapterPath);
+  assert.equal("imports" in doc, false);
+  assert.equal("claudePlugins" in doc, false);
+  assert.equal("scriptTools" in doc, false);
 });

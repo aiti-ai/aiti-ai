@@ -6,12 +6,14 @@ import { useEffect, useRef, useState } from "react";
 import { useBackToClose } from "@/hooks/useBackToClose";
 import { useI18n } from "@/hooks/useI18n";
 import type {
+  McpAdapterApprovalState,
   McpConfigFieldRef,
   McpConfigFileInfo,
   McpErrorResponse,
   McpOverrideKey,
   McpRefusalReason,
   McpServerInfo,
+  ProjectAdapterMcpListing,
   ProjectMcpListing,
   ProjectTrustResponse,
   ProjectTrustStatus,
@@ -76,6 +78,7 @@ export function projectTrustListingFrom(
     ? {
         mcpServers: data.mcpServers,
         ...(data.mcpFile ? { mcpFile: data.mcpFile } : {}),
+        ...(data.adapter ? { adapter: data.adapter } : {}),
         ...(data.mcpError !== undefined ? { mcpError: data.mcpError } : {}),
       }
     : undefined;
@@ -339,23 +342,61 @@ export function ProjectTrustMcpSection({ listing }: { listing: ProjectTrustMcpLi
     );
   }
 
-  const { mcpFile: file, mcpServers: servers } = listing.listing;
-  // No file and nothing wrong with one: there is nothing about MCP to say.
-  if (!file.exists && file.problems.length === 0) return null;
+  const { mcpFile: file, mcpServers: servers, adapter } = listing.listing;
+  const adapterPresent = Boolean(adapter && (adapter.servers.length > 0 || adapter.files.length > 0 || (adapter.warnings?.length ?? 0) > 0));
+  // No file, no adapter content and nothing wrong with either: nothing about MCP to say.
+  if (!file.exists && file.problems.length === 0 && !adapterPresent) return null;
   return (
-    <section className="project-trust-mcp" aria-labelledby="project-trust-mcp-title">
-      <div id="project-trust-mcp-title" className="project-trust-mcp-title">{t("trust.mcp.title")}</div>
-      {servers.length > 0 && <p className="project-trust-mcp-intro">{t("trust.mcp.intro")}</p>}
-      <McpFileProblems file={file} />
-      {servers.length === 0 && file.problems.length === 0 && (
+    <>
+      {file.exists || file.problems.length > 0 ? (
+        <section className="project-trust-mcp" aria-labelledby="project-trust-mcp-title">
+          <div id="project-trust-mcp-title" className="project-trust-mcp-title">{t("trust.mcp.title")}</div>
+          {servers.length > 0 && <p className="project-trust-mcp-intro">{t("trust.mcp.intro")}</p>}
+          <McpFileProblems file={file} />
+          {servers.length === 0 && file.problems.length === 0 && (
+            <p className="project-trust-mcp-line">{t("trust.mcp.none")}</p>
+          )}
+          {servers.some((server) => !server.validated) && (
+            <p className="project-trust-mcp-line">{t("trust.mcp.unchecked")}</p>
+          )}
+          {servers.length > 0 && (
+            <ul className="project-trust-mcp-list">
+              {servers.map((server) => <McpServerItem key={server.name} server={server} />)}
+            </ul>
+          )}
+        </section>
+      ) : null}
+      {adapterPresent && adapter ? <ProjectTrustAdapterSection adapter={adapter} /> : null}
+    </>
+  );
+}
+
+function ProjectTrustAdapterSection({ adapter }: { adapter: ProjectAdapterMcpListing }) {
+  const { t } = useI18n();
+  return (
+    <section className="project-trust-mcp" aria-labelledby="project-trust-adapter-title">
+      <div id="project-trust-adapter-title" className="project-trust-mcp-title">{t("trust.adapter.title")}</div>
+      {adapter.servers.length > 0 && <p className="project-trust-mcp-intro">{t("trust.mcp.intro")}</p>}
+      {adapter.files.map((file) => (
+        <div key={file.path}>
+          <code className="project-trust-mcp-detail">{revealHiddenCharacters(file.path)}</code>
+          <McpFileProblems file={file} />
+        </div>
+      ))}
+      {(adapter.warnings ?? []).map((warning) => (
+        <p key={warning} className="project-trust-mcp-line is-warning">{revealHiddenCharacters(warning)}</p>
+      ))}
+      {adapter.servers.length === 0 && adapter.files.length === 0 && (
         <p className="project-trust-mcp-line">{t("trust.mcp.none")}</p>
       )}
-      {servers.some((server) => !server.validated) && (
+      {adapter.servers.some((server) => !server.validated) && (
         <p className="project-trust-mcp-line">{t("trust.mcp.unchecked")}</p>
       )}
-      {servers.length > 0 && (
+      {adapter.servers.length > 0 && (
         <ul className="project-trust-mcp-list">
-          {servers.map((server) => <McpServerItem key={server.name} server={server} />)}
+          {adapter.servers.map((server) => (
+            <McpServerItem key={server.name} server={server} approval={adapter.approvals[server.name]} />
+          ))}
         </ul>
       )}
     </section>
@@ -411,7 +452,7 @@ function McpVariableChips({ server }: { server: McpServerInfo }) {
   );
 }
 
-function McpServerItem({ server }: { server: McpServerInfo }) {
+function McpServerItem({ server, approval }: { server: McpServerInfo; approval?: McpAdapterApprovalState }) {
   const { t } = useI18n();
   const overrideText = (keys: McpOverrideKey[]) => {
     const notice = mcpOverrideNotice(keys);
@@ -456,6 +497,11 @@ function McpServerItem({ server }: { server: McpServerInfo }) {
       )}
       {server.replacesGlobal && <p className="project-trust-mcp-line is-warning">{t("mcp.server.replacesGlobal")}</p>}
       {server.override && <p className="project-trust-mcp-line is-warning">{overrideText(server.override.keys)}</p>}
+      {approval && (
+        <p className={`project-trust-mcp-line${approval === "approved" ? " is-dim" : " is-warning"}`}>
+          {t(`trust.adapter.${approval}`)}
+        </p>
+      )}
       {server.masked && <p className="project-trust-mcp-line is-dim">{t("mcp.server.masked")}</p>}
     </li>
   );

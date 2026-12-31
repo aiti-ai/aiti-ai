@@ -110,8 +110,37 @@ function validateOAuth(value: unknown): string | undefined {
   return undefined;
 }
 
+function isPatchStringRecord(value: unknown): value is Record<string, string | null> {
+  return isRecord(value)
+    && Object.entries(value).every(([key, item]) => !DANGEROUS_KEYS.has(key) && (item === null || typeof item === "string"));
+}
+
+function validateOAuthPatch(value: unknown, allowNull: boolean): string | undefined {
+  if (value === false) return undefined;
+  if (!isRecord(value)) return "oauth must be an object or false";
+  if (value.grantType !== undefined && value.grantType !== null && value.grantType !== "authorization_code" && value.grantType !== "client_credentials") {
+    return "oauth.grantType must be authorization_code or client_credentials";
+  }
+  for (const key of [
+    "clientId", "clientSecret", "clientMetadataUrl", "scope", "redirectUri", "clientName",
+    "clientUri", "logoUri", "authServerMetadataUrl",
+  ]) {
+    if (value[key] !== undefined && value[key] !== null && typeof value[key] !== "string") return `oauth.${key} must be a string`;
+    if (!allowNull && value[key] === null) return `oauth.${key} must be a string`;
+  }
+  if (value.authorizationParams !== undefined && value.authorizationParams !== null && !isStringRecord(value.authorizationParams)) {
+    return "oauth.authorizationParams must be an object of strings";
+  }
+  if (!allowNull && value.authorizationParams === null) return "oauth.authorizationParams must be an object of strings";
+  if (value.skipIssuerMetadataValidation !== undefined && value.skipIssuerMetadataValidation !== null && typeof value.skipIssuerMetadataValidation !== "boolean") {
+    return "oauth.skipIssuerMetadataValidation must be a boolean";
+  }
+  return undefined;
+}
+
 /** Validate one non-deletion server field value; returns an error message or undefined. */
-export function validateAdapterServerField(key: string, value: unknown): string | undefined {
+export function validateAdapterServerField(key: string, value: unknown, options: { allowNullDeletes?: boolean } = {}): string | undefined {
+  const allowNullDeletes = options.allowNullDeletes === true;
   if (DANGEROUS_KEYS.has(key)) return `field "${key}" is not allowed`;
   const fail = (expected: string) => `${key} must be ${expected}`;
   switch (key) {
@@ -129,7 +158,7 @@ export function validateAdapterServerField(key: string, value: unknown): string 
     case "args": case "includeTools": case "excludeTools":
       return isStringArray(value) ? undefined : fail("a list of strings");
     case "env": case "headers":
-      return isStringRecord(value) ? undefined : fail("an object of strings");
+      return (allowNullDeletes ? isPatchStringRecord(value) : isStringRecord(value)) ? undefined : fail("an object of strings");
     case "searchKeywords":
       return isStringArrayRecord(value) ? undefined : fail("an object mapping names to string lists");
     case "requestHeadersCommand": {
@@ -159,7 +188,7 @@ export function validateAdapterServerField(key: string, value: unknown): string 
     case "idleTimeout": case "requestTimeoutMs":
       return isFiniteNumber(value) && value >= 0 ? undefined : fail("a non-negative number");
     case "oauth":
-      return validateOAuth(value);
+      return validateOAuthPatch(value, allowNullDeletes);
     default:
       // Unknown adapter fields are kept and validated only as JSON values.
       return undefined;
@@ -173,7 +202,7 @@ export function validateAdapterServerPatch(patch: Record<string, unknown>): stri
       if (DANGEROUS_KEYS.has(key)) return `field "${key}" is not allowed`;
       continue;
     }
-    const error = validateAdapterServerField(key, value);
+    const error = validateAdapterServerField(key, value, { allowNullDeletes: key === "env" || key === "headers" || key === "oauth" });
     if (error) return error;
   }
   return undefined;
@@ -260,6 +289,59 @@ export function validateAdapterSettingsPatch(patch: Record<string, unknown>): st
     }
     const error = validateAdapterSettingValue(key, value);
     if (error) return error;
+  }
+  return undefined;
+}
+
+
+export const MCP_ADAPTER_IMPORT_KINDS = [
+  "cursor", "claude-code", "claude-desktop", "codex", "opencode", "windsurf", "vscode",
+] as const;
+
+function validateClaudePlugins(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return "claudePlugins must be a list";
+  for (const [index, plugin] of value.entries()) {
+    if (!isRecord(plugin)) return `claudePlugins[${index}] must be an object`;
+    if (typeof plugin.path !== "string" || plugin.path.trim() === "") return `claudePlugins[${index}].path must be a non-empty string`;
+    if (plugin.mcp !== undefined && typeof plugin.mcp !== "boolean") return `claudePlugins[${index}].mcp must be a boolean`;
+    if (plugin.skills !== undefined && typeof plugin.skills !== "boolean") return `claudePlugins[${index}].skills must be a boolean`;
+    if (plugin.mcp !== true && plugin.skills !== true) return `claudePlugins[${index}] must enable mcp, skills, or both`;
+  }
+  return undefined;
+}
+
+function validateScriptTools(value: unknown): string | undefined {
+  if (!isRecord(value)) return "scriptTools must be an object";
+  for (const [name, tool] of Object.entries(value)) {
+    if (!name || DANGEROUS_KEYS.has(name)) return `invalid scriptTools name "${name}"`;
+    if (!isRecord(tool)) return `scriptTools.${name} must be an object`;
+    if (typeof tool.description !== "string") return `scriptTools.${name}.description must be a string`;
+    if (typeof tool.file !== "string" || tool.file.trim() === "") return `scriptTools.${name}.file must be a non-empty string`;
+    if (tool.inputSchema !== undefined && !isRecord(tool.inputSchema)) return `scriptTools.${name}.inputSchema must be an object`;
+    if (tool.declare !== undefined && typeof tool.declare !== "boolean") return `scriptTools.${name}.declare must be a boolean`;
+    for (const key of Object.keys(tool)) {
+      if (!["description", "file", "inputSchema", "declare"].includes(key)) return `scriptTools.${name}.${key} is not allowed`;
+    }
+  }
+  return undefined;
+}
+
+/** Validate a top-level adapter config patch (`imports`, `claudePlugins`, `scriptTools`; null deletes). */
+export function validateAdapterTopLevelPatch(patch: Record<string, unknown>): string | undefined {
+  for (const [key, value] of Object.entries(patch)) {
+    if (!["imports", "claudePlugins", "scriptTools"].includes(key)) return `top-level field "${key}" is not editable here`;
+    if (value === null) continue;
+    if (key === "imports") {
+      if (!isStringArray(value) || value.some((kind) => !(MCP_ADAPTER_IMPORT_KINDS as readonly string[]).includes(kind))) {
+        return `imports must be a list of ${MCP_ADAPTER_IMPORT_KINDS.join(", ")}`;
+      }
+    } else if (key === "claudePlugins") {
+      const error = validateClaudePlugins(value);
+      if (error) return error;
+    } else {
+      const error = validateScriptTools(value);
+      if (error) return error;
+    }
   }
   return undefined;
 }

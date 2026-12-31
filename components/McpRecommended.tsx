@@ -182,6 +182,11 @@ export function McpRecommendedDetail({
         <ConfigDetailGridRow label={t("mcp.recommended.source")}>
           {t(mcpRecommendedInstallSourceKey(item, installSource))}
         </ConfigDetailGridRow>
+        {item.adapter && Object.keys(item.adapter).length > 0 && (
+          <ConfigDetailGridRow label={t("mcp.recommended.adapterDefaults")} tone="plain" mono className="mcp-config-code">
+            {Object.entries(item.adapter).map(([key, value]) => `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`).join(", ")}
+          </ConfigDetailGridRow>
+        )}
         {item.homepage && (
           <ConfigDetailGridRow label={t("mcp.recommended.homepage")} tone="plain">
             <a className="mcp-recommended-link" href={item.homepage} target="_blank" rel="noopener noreferrer">

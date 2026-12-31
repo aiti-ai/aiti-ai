@@ -666,9 +666,32 @@ export async function updateAdapterServerFields(
     }
     const record = entry as Record<string, unknown>;
     let changed = created;
+    const effectivePatch: Record<string, unknown> = { ...patch };
+    for (const mapKey of ["env", "headers"] as const) {
+      const value = patch[mapKey];
+      if (!isRecord(value)) continue;
+      const existingMap = isRecord(record[mapKey]) ? record[mapKey] as Record<string, unknown> : {};
+      const merged: Record<string, unknown> = { ...existingMap };
+      for (const [key, item] of Object.entries(value)) {
+        if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+        if (item === null) delete merged[key];
+        else defineEntry(merged, key, item);
+      }
+      effectivePatch[mapKey] = Object.keys(merged).length > 0 ? merged : null;
+    }
+    if (isRecord(patch.oauth)) {
+      const existingOAuth = isRecord(record.oauth) ? record.oauth as Record<string, unknown> : {};
+      const merged: Record<string, unknown> = { ...existingOAuth };
+      for (const [key, item] of Object.entries(patch.oauth)) {
+        if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+        if (item === null) delete merged[key];
+        else defineEntry(merged, key, item);
+      }
+      effectivePatch.oauth = merged;
+    }
     const cleanup = (fields: readonly string[]) => {
       for (const field of fields) {
-        if (Object.hasOwn(patch, field)) continue;
+        if (Object.hasOwn(effectivePatch, field)) continue;
         if (Object.hasOwn(record, field)) {
           delete record[field];
           changed = true;
@@ -689,7 +712,7 @@ export async function updateAdapterServerFields(
         "bearerTokenStore", "oauth", "httpTransport",
       ]);
     }
-    for (const [key, value] of Object.entries(patch)) {
+    for (const [key, value] of Object.entries(effectivePatch)) {
       if (value === null) {
         if (Object.hasOwn(record, key)) {
           delete record[key];
@@ -762,23 +785,84 @@ export async function setAdapterServerEnabled(
   target: McpConfigFileTarget,
   name: string,
   enabled: boolean,
-  options: { allowCreate?: boolean } = {},
+  options: { allowCreate?: boolean; lowerDisabled?: boolean; lowerExists?: boolean } = {},
 ): Promise<McpConfigEditOutcome<McpEnabledOutcome<never>>> {
   return editMcpConfigFile<McpEnabledOutcome<never>>(target, ({ document, servers, serversKey, path }) => {
     const existing = ownServerEntry(servers, name);
+    const lowerDisabled = options.lowerDisabled === true;
     if (existing === undefined) {
-      if (options.allowCreate !== true) {
-        return { changed: false, value: { name, outcome: "missing" } };
+      if (!enabled) {
+        if (options.allowCreate !== true) return { changed: false, value: { name, outcome: "missing" } };
+        insertMcpServerEntry(document, name, { disabled: true }, undefined, serversKey);
+        return { changed: true, value: { name, outcome: "changed" } };
       }
-      const entry = { disabled: !enabled };
-      insertMcpServerEntry(document, name, entry, undefined, serversKey);
+      if (!lowerDisabled) {
+        return { changed: false, value: { name, outcome: options.lowerExists === false ? "missing" : "unchanged" } };
+      }
+      if (options.allowCreate !== true) return { changed: false, value: { name, outcome: "missing" } };
+      insertMcpServerEntry(document, name, { disabled: false }, undefined, serversKey);
       return { changed: true, value: { name, outcome: "changed" } };
     }
     if (!isRecord(existing)) {
       return { changed: false, value: { name, outcome: "not-an-object" } };
     }
-    const changed = patchMcpServerEntry(existing, { enabled }, "pi-mcp-adapter");
+    let changed = false;
+    if (!enabled) {
+      if (existing.disabled !== true) {
+        defineEntry(existing, "disabled", true);
+        changed = true;
+      }
+    } else {
+      if (Object.hasOwn(existing, "disabled")) {
+        delete existing.disabled;
+        changed = true;
+      }
+      if (lowerDisabled) {
+        defineEntry(existing, "disabled", false);
+        changed = true;
+      }
+      if (Object.keys(existing).length === 0 && servers) {
+        delete servers[name];
+        changed = true;
+      }
+    }
     void path;
     return { changed, value: { name, outcome: changed ? "changed" : "unchanged" } };
+  });
+}
+
+
+/** Applies a validated top-level adapter patch (`imports`, `claudePlugins`, `scriptTools`; null removes). */
+export async function updateAdapterTopLevel(
+  target: McpConfigFileTarget,
+  patch: Record<string, unknown>,
+): Promise<McpConfigEditOutcome<McpEnabledOutcome<never>>> {
+  return editMcpConfigFile<McpEnabledOutcome<never>>(target, ({ document, path }) => {
+    let changed = false;
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) {
+        if (Object.hasOwn(document, key)) {
+          delete document[key];
+          changed = true;
+        }
+        continue;
+      }
+      const empty = (key === "imports" && Array.isArray(value) && value.length === 0)
+        || ((key === "claudePlugins" || key === "scriptTools") && isRecord(value) && Object.keys(value).length === 0)
+        || ((key === "claudePlugins") && Array.isArray(value) && value.length === 0);
+      if (empty) {
+        if (Object.hasOwn(document, key)) {
+          delete document[key];
+          changed = true;
+        }
+        continue;
+      }
+      if (JSON.stringify(document[key]) !== JSON.stringify(value)) {
+        defineEntry(document, key, value);
+        changed = true;
+      }
+    }
+    void path;
+    return { changed, value: { name: "top-level", outcome: changed ? "changed" : "unchanged" } };
   });
 }

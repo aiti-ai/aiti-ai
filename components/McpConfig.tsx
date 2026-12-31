@@ -828,6 +828,10 @@ export function McpConfig({
   // Recommended items without fields add straight to the global file; entries
   // with placeholders open the add pane prefilled so the user fills them first.
   const openRecommendedInAdd = useCallback((item: McpRecommendedItem) => {
+    const current = loadRef.current;
+    if (current.state === "loaded" && current.data.adapter?.active === true && current.data.backend !== "pi-mcp-adapter") {
+      changeBackend("pi-mcp-adapter");
+    }
     const draft: McpAddDraft = { ...EMPTY_MCP_ADD_DRAFT, text: mcpRecommendedServerText(item) };
     addDraftRef.current = draft;
     setAddDraft(draft);
@@ -837,7 +841,7 @@ export function McpConfig({
     setActionError(null);
     setAdding(true);
     setAdded(null);
-  }, []);
+  }, [changeBackend]);
 
   const addRecommended = useCallback(async (item: McpRecommendedItem) => {
     const pressed = pressedButton();
@@ -897,6 +901,13 @@ export function McpConfig({
     setActionError(null);
     setGroupStatus(null);
     const result = await runAction({ action: "set-adapter-settings", scope, patch }, "adapter-settings");
+    if (result && !result.ok) setActionError({ key: MCP_ADAPTER_SETTINGS_SELECTION, failure: result.error });
+  }, [runAction]);
+
+  const saveAdapterTopLevel = useCallback(async (scope: McpAdapterSettingScope, patch: Record<string, unknown>) => {
+    setActionError(null);
+    setGroupStatus(null);
+    const result = await runAction({ action: "update-adapter-top-level", scope, patch }, "adapter-settings");
     if (result && !result.ok) setActionError({ key: MCP_ADAPTER_SETTINGS_SELECTION, failure: result.error });
   }, [runAction]);
 
@@ -991,6 +1002,7 @@ export function McpConfig({
       onRecommendedEnable={(item, enabled, scope) => void setRecommendedEnabled(item, enabled, scope)}
       onSaveAdapterFields={(server, fields) => void saveAdapterFields(server, fields)}
       onSaveAdapterSettings={(scope, patch) => void saveAdapterSettings(scope, patch)}
+      onSaveAdapterTopLevel={(scope, patch) => void saveAdapterTopLevel(scope, patch)}
       onAdapterDoctor={() => void runAdapterDoctor()}
       onAddOpen={() => {
         setRecommendedAddItem(null);
@@ -1068,6 +1080,7 @@ export function McpConfigView({
   onRecommendedEnable = () => {},
   onSaveAdapterFields = () => {},
   onSaveAdapterSettings = () => {},
+  onSaveAdapterTopLevel = () => {},
   onAdapterDoctor = () => {},
   onAddOpen = () => {},
   onAddDraftChange = () => {},
@@ -1132,6 +1145,7 @@ export function McpConfigView({
   onRecommendedEnable?: (item: McpRecommendedItem, enabled: boolean, scope: McpScope) => void;
   onSaveAdapterFields?: (server: McpServerInfo, fields: Record<string, unknown>) => void;
   onSaveAdapterSettings?: (scope: McpAdapterSettingScope, patch: Record<string, unknown>) => void;
+  onSaveAdapterTopLevel?: (scope: McpAdapterSettingScope, patch: Record<string, unknown>) => void;
   onAdapterDoctor?: () => void;
   onAddOpen?: () => void;
   onAddDraftChange?: (draft: McpAddDraft) => void;
@@ -1186,12 +1200,15 @@ export function McpConfigView({
     }
     return { installed: mcpRecommendedInstalledServer(item, servers) !== undefined, disabled: false };
   };
-  const adapterBlockedFor = (name: string): boolean => Boolean(
-    adapterActive
-    && data?.project
-    && data.adapter?.projectServers?.includes(name)
-    && data.project.trust?.decision !== true,
-  );
+  const adapterBlockedFor = (name: string): boolean => {
+    if (!adapterActive || !data?.project) return false;
+    const approval = data.adapter?.approvals?.[name];
+    if (approval === "required" || approval === "untrusted") return true;
+    return Boolean(
+      data.adapter?.projectServers?.includes(name)
+      && data.project.trust?.trusted !== true,
+    );
+  };
   const hostInactive = unavailable || externalAdapter || adapterBackend ? undefined : data?.hostInactive;
   const projectFile = data?.files.find((file) => file.scope === "project");
   const trustNotice = data ? mcpTrustNotice(data.project, projectFile) : undefined;
@@ -1299,8 +1316,12 @@ export function McpConfigView({
           <ConfigTrustNotice id={trustNoticeId} message={trustMessage} trustLabel={t("mcp.trust.trustButton")} onTrust={onTrust} />
         )}
         {trustNotice?.kind === "inherited" && <ConfigNotice>{noticeText(trustNotice, t)}</ConfigNotice>}
-        {adapterActive && data?.project && (data.adapter?.projectServers?.length ?? 0) > 0 && data.project.trust?.decision !== true && (
+        {adapterActive && data?.project && (data.adapter?.projectServers?.length ?? 0) > 0 && data.project.trust?.trusted !== true && (
           <ConfigNotice>{t("mcp.adapter.projectTrustNotice")}</ConfigNotice>
+        )}
+        {adapterActive && data?.project && data.project.trust?.trusted === true
+          && Object.values(data.adapter?.approvals ?? {}).some((state) => state !== "approved") && (
+          <ConfigNotice>{t("mcp.adapter.approvalNotice")}</ConfigNotice>
         )}
         {undo && (
           <ConfigNotice
@@ -1473,6 +1494,7 @@ export function McpConfigView({
                 failure={actionError?.key === MCP_ADAPTER_SETTINGS_SELECTION ? actionFailureText(actionError.failure, t) : null}
                 onDoctor={onAdapterDoctor}
                 onSave={onSaveAdapterSettings}
+                onSaveTopLevel={onSaveAdapterTopLevel}
               />
             ) : selected === MCP_CODEMODE_SELECTION ? (
               <McpCodemodeDetail
@@ -2135,12 +2157,14 @@ function McpServerDetail({
         )}
         {!server.validated && !uncheckedSaid && <p className="mcp-config-line is-warning">{t("mcp.server.unchecked")}</p>}
         {server.replacesGlobal && <p className="mcp-config-line is-warning">{t("mcp.server.replacesGlobal")}</p>}
-        {server.override && <p className="mcp-config-line">{noticeText(mcpOverrideNotice(server.override.keys), t)}</p>}
+        {server.adapter?.projectOverrideFields?.length
+          ? <p className="mcp-config-line">{t("mcp.adapter.projectOverrides", { fields: server.adapter.projectOverrideFields.join(", ") })}</p>
+          : server.override && <p className="mcp-config-line">{noticeText(mcpOverrideNotice(server.override.keys), t)}</p>}
         {server.shadowedByProject && state !== "replaced" && (
           <p className="mcp-config-line">{t("mcp.server.shadowedByProject")}</p>
         )}
         {server.overriddenByProject && state !== "overridden" && (
-          <p className="mcp-config-line">{t("mcp.server.overriddenByProject")}</p>
+          <p className="mcp-config-line">{t(backend !== "pi" ? "mcp.adapter.overriddenByProject" : "mcp.server.overriddenByProject")}</p>
         )}
         {server.masked && <p className="mcp-config-line is-dim">{t("mcp.server.masked")}</p>}
       </div>

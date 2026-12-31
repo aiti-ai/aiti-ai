@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { McpAdapterInfo, McpAdapterProvenanceInfo, McpAdapterSourceInfo, McpAdapterConflictInfo, McpAdapterEffectiveServerInfo } from "./api-types.ts";
 import { resolveNodeBinary } from "./node-cli.ts";
@@ -16,8 +16,10 @@ import { resolveNodeBinary } from "./node-cli.ts";
 const PROBE_TIMEOUT_MS = 3_000;
 const PROBE_MAX_OUTPUT_BYTES = 1024 * 1024;
 
-export interface McpAdapterProbeResult extends Omit<McpAdapterInfo, "active" | "probeError"> {
+export interface McpAdapterProbeResult extends Omit<McpAdapterInfo, "active" | "probeError" | "approvals"> {
   ok: true;
+  /** Effective server definition hashes (adapter's canonical hash) for approval checks; never sent to the browser. */
+  approvalHashes?: Record<string, string>;
 }
 
 export interface McpAdapterProbeFailure {
@@ -27,6 +29,7 @@ export interface McpAdapterProbeFailure {
 
 const PROBE_SCRIPT = String.raw`
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -49,9 +52,19 @@ process.stdin.on("end", async () => {
         ...(entry.ignoredSettings !== undefined ? { ignoredSettings: entry.ignoredSettings } : {}),
       };
     }
+    const canon = (value) => {
+      if (Array.isArray(value)) return value.map(canon);
+      if (!value || typeof value !== "object") return value;
+      return Object.fromEntries(Object.entries(value)
+        .filter(([, entryValue]) => entryValue !== undefined)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, entryValue]) => [key, canon(entryValue)]));
+    };
+    const approvalHashes = {};
     const effectiveServers = {};
     for (const [name, entry] of Object.entries(loaded.config.mcpServers ?? {})) {
       if (!entry || typeof entry !== "object") continue;
+      approvalHashes[name] = createHash("sha256").update(JSON.stringify(canon(entry))).digest("hex");
       effectiveServers[name] = {
         disabled: entry.disabled === true,
         ...(entry.directTools !== undefined ? { directTools: entry.directTools } : {}),
@@ -93,6 +106,7 @@ process.stdin.on("end", async () => {
         name,
         description: String(definition?.description ?? ""),
         file: String(definition?.file ?? ""),
+        ...(definition?.inputSchema && typeof definition.inputSchema === "object" ? { inputSchema: definition.inputSchema } : {}),
         ...(typeof definition?.declare === "boolean" ? { declare: definition.declare } : {}),
       }))
       : [];
@@ -111,6 +125,7 @@ process.stdin.on("end", async () => {
       hostConfigDiscovery: typeof summary.hostConfigDiscovery === "string" ? summary.hostConfigDiscovery : undefined,
       projectServers: [...loaded.projectServers.keys()],
       provenance,
+      approvalHashes,
       effectiveServers,
       settings: loaded.config.settings && typeof loaded.config.settings === "object" ? loaded.config.settings : {},
       configuredImports,
@@ -157,7 +172,8 @@ export function probeMcpAdapter(options: {
     return Promise.resolve({ ok: false, reason: "unavailable" });
   }
   const homeDir = options.homeDir ?? homedir();
-  const cwd = options.cwd ?? options.agentDir;
+  // No project: spawn in the OS temp directory (outside HOME) so project/ancestor discovery finds no project files.
+  const cwd = options.cwd ?? tmpdir();
   const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
   return new Promise((resolve) => {
     let settled = false;
@@ -205,11 +221,12 @@ export function probeMcpAdapter(options: {
           ...(typeof parsed.hostConfigDiscovery === "string" ? { hostConfigDiscovery: parsed.hostConfigDiscovery } : {}),
           projectServers: Array.isArray(parsed.projectServers) ? parsed.projectServers.map(String) : [],
           provenance: parsed.provenance && typeof parsed.provenance === "object" ? parsed.provenance as Record<string, McpAdapterProvenanceInfo> : {},
+          approvalHashes: parsed.approvalHashes && typeof parsed.approvalHashes === "object" ? parsed.approvalHashes as Record<string, string> : {},
           effectiveServers: parsed.effectiveServers && typeof parsed.effectiveServers === "object" ? parsed.effectiveServers as Record<string, McpAdapterEffectiveServerInfo> : {},
           settings: parsed.settings && typeof parsed.settings === "object" && !Array.isArray(parsed.settings) ? parsed.settings as Record<string, unknown> : {},
           configuredImports: Array.isArray(parsed.configuredImports) ? parsed.configuredImports.map(String) : [],
           claudePlugins: Array.isArray(parsed.claudePlugins) ? parsed.claudePlugins as { path: string; mcp?: boolean; skills?: boolean }[] : [],
-          scriptTools: Array.isArray(parsed.scriptTools) ? parsed.scriptTools as { name: string; description: string; file: string; declare?: boolean }[] : [],
+          scriptTools: Array.isArray(parsed.scriptTools) ? parsed.scriptTools as { name: string; description: string; file: string; inputSchema?: Record<string, unknown>; declare?: boolean }[] : [],
           projectServerPolicy: parsed.projectServerPolicy === "allow" ? "allow" : "ask",
           scriptToolIssues: Array.isArray(parsed.scriptToolIssues) ? parsed.scriptToolIssues.map(String) : [],
         };

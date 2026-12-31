@@ -22,6 +22,7 @@ import {
   setMcpServersEnabled,
   updateAdapterServerFields,
   updateAdapterSettings,
+  updateAdapterTopLevel,
   type McpConfigFileTarget,
   type McpEnabledOutcome,
 } from "@/lib/mcp-config-file";
@@ -57,9 +58,10 @@ import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security"
 import { errorMessage } from "@/lib/errors";
 import { isRecord } from "@/lib/is-record";
 import { isAdapterBackend, isMcpBackend, mcpBackendProjectLabel, piEntryToAdapterEntry } from "@/lib/mcp-backend";
-import { validateAdapterServerPatch, validateAdapterSettingsPatch, MCP_ADAPTER_SETTING_FIELDS } from "@/lib/mcp-adapter-schema";
+import { validateAdapterServerPatch, validateAdapterSettingsPatch, validateAdapterTopLevelPatch, MCP_ADAPTER_SETTING_FIELDS } from "@/lib/mcp-adapter-schema";
 import { probeMcpAdapter } from "@/lib/mcp-adapter-probe";
 import { runMcpAdapterDoctor } from "@/lib/mcp-adapter-doctor";
+import { adapterLowerLayerState } from "@/lib/mcp-adapter-provenance";
 import { detectExternalMcpAdapter } from "@/lib/mcp-external-adapter";
 
 export const dynamic = "force-dynamic";
@@ -803,6 +805,25 @@ export async function POST(req: Request) {
         }
         return await overviewResponse(agentDir, project, backend);
       }
+      case "update-adapter-top-level": {
+        const notAdapter = adapterOnlyRefusal(backend);
+        if (notAdapter) return notAdapter.response();
+        const scope = readMcpScope(body.scope);
+        const patch = body.patch;
+        if (!scope || !isRecord(patch) || Object.keys(patch).length === 0) {
+          return mcpRefusalResponse(400, "invalid-request", "update-adapter-top-level needs scope and a non-empty patch object");
+        }
+        const invalid = validateAdapterTopLevelPatch(patch);
+        if (invalid) return mcpRefusalResponse(400, "invalid-request", invalid);
+        const target = writeTarget(scope, project, agentDir, backend);
+        if (target instanceof Refusal) return target.response();
+        try {
+          await updateAdapterTopLevel(target, patch);
+        } catch (error) {
+          return writeRefusal(error).response();
+        }
+        return overviewResponse(agentDir, project, backend);
+      }
       case "set-adapter-enabled": {
         const notAdapter = adapterOnlyRefusal(backend);
         if (notAdapter) return notAdapter.response();
@@ -826,8 +847,20 @@ export async function POST(req: Request) {
           }
           allowCreate = true;
         }
+        const lower = adapterLowerLayerState({
+          name,
+          agentDir,
+          cwd: project?.cwd,
+          allowedRoots: project?.allowedRoots,
+          backend,
+          scope,
+        });
         try {
-          const { value: outcome, path } = await setAdapterServerEnabled(target, name, body.enabled, { allowCreate });
+          const { value: outcome, path } = await setAdapterServerEnabled(target, name, body.enabled, {
+            allowCreate,
+            lowerDisabled: lower.disabled,
+            lowerExists: lower.exists,
+          });
           const refused = outcomeRefusal(outcome, path);
           if (refused) return refused.response();
         } catch (error) {

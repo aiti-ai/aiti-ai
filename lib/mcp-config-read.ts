@@ -18,6 +18,7 @@ import type {
   McpConfigFileProblem,
   McpOverrideKey,
   McpProjectInfo,
+  ProjectAdapterMcpListing,
   ProjectMcpListing,
   McpResponse,
   McpScope,
@@ -55,6 +56,8 @@ import { hasParentDirectorySegment, isPathWithinRoots, resolveRealRoots } from "
 import { loadPiSdkInternals, type PiSdkInternals } from "./pi-sdk-internals.ts";
 import { detectExternalMcpAdapter } from "./mcp-external-adapter.ts";
 import { probeMcpAdapter } from "./mcp-adapter-probe.ts";
+import { mcpAdapterApprovalScope, mcpAdapterApprovalState, readMcpAdapterApprovals } from "./mcp-adapter-approvals.ts";
+import { adapterFieldSources, adapterSettingSources } from "./mcp-adapter-provenance.ts";
 import { parseMcpJsonc, stripMcpJsoncComments } from "./mcp-jsonc.ts";
 import { freshFolderTrustBreadth, getProjectTrustStatus, hasTrustRelevantEntries } from "./project-trust.ts";
 import { errorCode, errorMessage } from "./errors.ts";
@@ -853,7 +856,22 @@ function describeConfigs(options: McpConfigReadOptions): { files: McpConfigFileI
       globalRaw.set(name, value);
       const base = isAdapterBackend(backend) && adapterLowerBase.has(name) ? adapterLowerBase.get(name) : undefined;
       const displayValue = base !== undefined ? mergeAdapterEntry(base, value) : value;
-      described.push(describeServer(name, displayValue, "global", global.info.path, context));
+      const describedServer = describeServer(name, displayValue, "global", global.info.path, context);
+      if (isAdapterBackend(backend) && describedServer.info.adapter) {
+        const sources = adapterFieldSources({
+          name,
+          agentDir: options.agentDir,
+          homeDir: options.homeDir,
+          scope: "global",
+        });
+        if (isRecord(displayValue)) {
+          for (const key of Object.keys(displayValue)) {
+            if (!Object.hasOwn(sources, key)) sources[key] = "other";
+          }
+        }
+        describedServer.info.adapter.fieldSources = sources;
+      }
+      described.push(describedServer);
     }
   }
   if (options.internals) refuseAsLoaderDoes(described);
@@ -883,6 +901,21 @@ function describeConfigs(options: McpConfigReadOptions): { files: McpConfigFileI
           const override = isAdapterOverrideEntry(value) && base !== undefined;
           const merged = override ? mergeAdapterEntry(base, value) : value;
           const server = describeServer(name, merged, "project", project.info.path, context);
+          if (server.info.adapter && isRecord(value)) {
+            const sources = adapterFieldSources({
+              name,
+              agentDir: options.agentDir,
+              homeDir: options.homeDir,
+              cwd: options.project.cwd,
+              allowedRoots: options.project.allowedRoots,
+              scope: "project",
+            });
+            server.info.adapter.fieldSources = sources;
+            for (const key of Object.keys(merged as Record<string, unknown>)) {
+              if (!Object.hasOwn(sources, key)) sources[key] = "other";
+            }
+            server.info.adapter.projectOverrideFields = Object.keys(value);
+          }
           if (override && isRecord(value)) {
             const keys: McpOverrideKey[] = [];
             if (Object.hasOwn(value, "disabled")) keys.push("enabled");
@@ -1076,10 +1109,70 @@ export async function listProjectMcpServers(
 ): Promise<ProjectMcpListing> {
   try {
     const { file, servers } = await readProjectMcpServers({ agentDir, cwd, allowedRoots });
-    return { mcpFile: file, mcpServers: servers };
+    const adapter = await readProjectAdapterListing(agentDir, cwd, allowedRoots);
+    return { mcpFile: file, mcpServers: servers, ...(adapter ? { adapter } : {}) };
   } catch (error) {
     return { mcpServers: [], mcpError: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/** pi-mcp-adapter project servers + approval state for the trust dialog; undefined when the adapter is not in use. */
+async function readProjectAdapterListing(
+  agentDir: string,
+  cwd: string,
+  allowedRoots: Set<string>,
+): Promise<ProjectAdapterMcpListing | undefined> {
+  let trusted = false;
+  try {
+    trusted = getProjectTrustStatus(cwd, agentDir).trusted === true;
+  } catch {
+    trusted = false;
+  }
+  const external = await detectExternalMcpAdapter({ agentDir, cwd, projectTrusted: trusted });
+  if (!external) return undefined;
+  const internalsResult = await loadPiSdkInternals();
+  const internals = internalsResult.ok ? internalsResult : undefined;
+  const filesByPath = new Map<string, McpConfigFileInfo>();
+  const serverByName = new Map<string, McpServerInfo>();
+  for (const backend of ["pi-mcp-adapter-shared", "pi-mcp-adapter"] as const) {
+    const { files, servers } = readMcpServerConfigs({
+      agentDir,
+      project: { cwd, allowedRoots },
+      internals,
+      backend,
+      projectUntrusted: !trusted,
+    });
+    const projectFile = files.find((info) => info.scope === "project");
+    if (projectFile && (projectFile.exists || projectFile.problems.length > 0)) filesByPath.set(projectFile.path, projectFile);
+    for (const server of servers) {
+      if (server.scope === "project") serverByName.set(server.name, server);
+    }
+  }
+  let probe: Awaited<ReturnType<typeof probeMcpAdapter>> = { ok: false, reason: "unavailable" };
+  if (external.packageRoot) {
+    probe = await probeMcpAdapter({ packageRoot: external.packageRoot, agentDir, cwd });
+  }
+  if (filesByPath.size === 0 && serverByName.size === 0) return undefined;
+  const records = readMcpAdapterApprovals(agentDir);
+  const scope = mcpAdapterApprovalScope(cwd);
+  const approvals: Record<string, NonNullable<ProjectAdapterMcpListing["approvals"]>[string]> = {};
+  for (const name of serverByName.keys()) {
+    approvals[name] = mcpAdapterApprovalState({
+      trusted,
+      serverPolicy: probe.ok ? probe.projectServerPolicy : undefined,
+      records,
+      scope,
+      name,
+      definitionHash: probe.ok ? probe.approvalHashes?.[name] : undefined,
+    });
+  }
+  const warnings = probe.ok ? (probe.scriptToolIssues ?? []) : [];
+  return {
+    files: [...filesByPath.values()],
+    servers: [...serverByName.values()],
+    approvals,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
 }
 
 export async function readProjectMcpServers(options: {
@@ -1274,6 +1367,11 @@ export async function readMcpOverview(options: McpOverviewOptions): Promise<McpR
       exclusive: process.env.PI_MCP_CONFIG_MODE?.trim().toLowerCase() === "exclusive",
       globalConfigPath: mcpBackendGlobalPath("pi-mcp-adapter", agentDir, homeDir),
       ...(project ? { projectConfigPath: mcpBackendProjectPath("pi-mcp-adapter", project.cwd) } : {}),
+      settingsSources: adapterSettingSources({
+        agentDir,
+        homeDir,
+        ...(project ? { cwd: project.cwd, allowedRoots: project.allowedRoots } : {}),
+      }),
       ...(probe.ok ? {
         sources: probe.sources,
         conflicts: probe.conflicts,
@@ -1291,6 +1389,23 @@ export async function readMcpOverview(options: McpOverviewOptions): Promise<McpR
         scriptToolIssues: probe.scriptToolIssues,
       } : { probeError: true }),
     };
+    if (probe.ok && project) {
+      const records = readMcpAdapterApprovals(agentDir);
+      const scope = mcpAdapterApprovalScope(project.cwd);
+      const trusted = projectInfo?.trust?.trusted === true;
+      const approvals: Record<string, NonNullable<McpAdapterInfo["approvals"]>[string]> = {};
+      for (const name of probe.projectServers ?? []) {
+        approvals[name] = mcpAdapterApprovalState({
+          trusted,
+          serverPolicy: probe.projectServerPolicy,
+          records,
+          scope,
+          name,
+          definitionHash: probe.approvalHashes?.[name],
+        });
+      }
+      adapterInfo.approvals = approvals;
+    }
   }
   const { files, servers } = readMcpServerConfigs({
     agentDir,

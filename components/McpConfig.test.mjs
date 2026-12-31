@@ -1630,3 +1630,30 @@ test("recommended add pane shows the adapter target file when the visible backen
   assert.match(shown, /mcp-adapter\.json/);
   assert.doesNotMatch(shown, /add a server to its \.pi\/mcp\.json/);
 });
+
+test("adapter server detail shows field provenance and project override fields", () => {
+  const data = overview({
+    backend: "pi-mcp-adapter",
+    backends: ["pi", "pi-mcp-adapter", "pi-mcp-adapter-shared"],
+    adapter: { active: true, globalConfigPath: "/Users/me/.pi/agent/mcp-adapter.json" },
+    project: { cwd: "/Users/me/repo", trust: trusted },
+    files: [globalFile, { scope: "project", path: "/Users/me/repo/.pi/mcp-adapter.json", exists: true, problems: [] }],
+    servers: [server({
+      name: "demo",
+      scope: "project",
+      sourcePath: "/Users/me/repo/.pi/mcp-adapter.json",
+      adapter: {
+        lifecycle: "eager",
+        directTools: true,
+        projectOverrideFields: ["directTools", "lifecycle"],
+        fieldSources: { lifecycle: "pi-project", directTools: "pi-project", command: "pi-global" },
+      },
+    })],
+  });
+  const shown = text(view({ cwd: "/Users/me/repo", backend: "pi-mcp-adapter", selected: "project\0demo", load: { state: "loaded", data } }));
+  assert.match(shown, /Fields set by this project override: directTools, lifecycle/);
+  assert.match(shown, /This project's adapter config sets: directTools, lifecycle/);
+  assert.match(shown, /Field sources/);
+  assert.match(shown, /pi-project/);
+  assert.match(shown, /pi-global/);
+});

@@ -400,3 +400,43 @@ test("the page keeps a refusal's reason for the dialog and follows the status th
   assert.match(trust, /setProjectTrustError\(\{ error: data\.error \?\? `HTTP \$\{response\.status\}`, \.\.\.\(data\.reason \? \{ reason: data\.reason \} : \{\}\) \}\);/);
   assert.match(appShellSource, /<ProjectTrustDialog[\s\S]*?onStatus=\{setProjectTrust\}[\s\S]*?\/>/);
 });
+
+test("the trust dialog lists pi-mcp-adapter project servers with approval state", () => {
+  const html = render(h(ProjectTrustMcpSection, {
+    listing: {
+      state: "loaded",
+      listing: {
+        mcpFile: { scope: "project", path: "/repo/.pi/mcp.json", exists: false, problems: [] },
+        mcpServers: [],
+        adapter: {
+          files: [{ scope: "project", path: "/repo/.mcp.json", exists: true, problems: [] }],
+          servers: [server({ name: "adapter-demo", sourcePath: "/repo/.mcp.json", transport: "stdio", command: "npx", args: ["-y", "demo"], adapter: { lifecycle: "lazy" } })],
+          approvals: { "adapter-demo": "required" },
+          warnings: ["script tool skipped"],
+        },
+      },
+      status: untrusted,
+    },
+  }));
+  const shown = text(html);
+  assert.match(shown, /pi-mcp-adapter project servers/);
+  assert.match(shown, /adapter-demo/);
+  assert.match(shown, /Needs approval in a trusted Pi session/);
+  assert.match(shown, /script tool skipped/);
+  assert.match(shown, /\/repo\/\.mcp\.json/);
+});
+
+test("projectTrustListingFrom keeps the adapter listing", () => {
+  const adapter = { files: [], servers: [], approvals: {} };
+  const loaded = projectTrustListingFrom(true, 200, {
+    requiresTrust: true,
+    trusted: false,
+    decision: null,
+    inherited: false,
+    mcpFile: { scope: "project", path: "/repo/.pi/mcp.json", exists: false, problems: [] },
+    mcpServers: [],
+    adapter,
+  });
+  assert.equal(loaded.state, "loaded");
+  if (loaded.state === "loaded") assert.deepEqual(loaded.listing.adapter, adapter);
+});

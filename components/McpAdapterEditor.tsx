@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { McpBackend, McpResponse, McpServerInfo } from "@/lib/api-types";
 import type { McpAdapterServerInfo } from "@/lib/api-types";
-import { MCP_ADAPTER_SETTING_FIELDS, type McpAdapterSettingMeta } from "@/lib/mcp-adapter-schema";
+import { MCP_ADAPTER_IMPORT_KINDS, MCP_ADAPTER_SETTING_FIELDS, type McpAdapterSettingMeta } from "@/lib/mcp-adapter-schema";
 import { useI18n } from "@/hooks/useI18n";
 import { displayMcpPath } from "@/lib/mcp-server-display";
 import { ConfigButton, ConfigNotice, ConfigScopeTag } from "./SettingsUi.tsx";
@@ -16,6 +16,16 @@ export type McpAdapterSettingScope = "global" | "project";
 
 interface ServerFormDraft {
   description: string;
+  command: string;
+  args: string;
+  url: string;
+  cwd: string;
+  socket: string;
+  caFile: string;
+  envPatch: string;
+  headersPatch: string;
+  oauthPatch: string;
+  searchKeywords: string;
   lifecycle: string;
   idleTimeout: string;
   requestTimeoutMs: string;
@@ -83,6 +93,16 @@ function draftFromServer(server: McpServerInfo): ServerFormDraft {
   }
   return {
     description: adapter.description ?? "",
+    command: "",
+    args: "",
+    url: "",
+    cwd: "",
+    socket: "",
+    caFile: "",
+    envPatch: "",
+    headersPatch: "",
+    oauthPatch: "",
+    searchKeywords: adapter.searchKeywords ? JSON.stringify(adapter.searchKeywords, null, 2) : "",
     lifecycle: adapter.lifecycle ?? "",
     idleTimeout: adapter.idleTimeout === undefined ? "" : String(adapter.idleTimeout),
     requestTimeoutMs: adapter.requestTimeoutMs === undefined ? "" : String(adapter.requestTimeoutMs),
@@ -131,6 +151,46 @@ function patchFromDraft(initial: ServerFormDraft, draft: ServerFormDraft, adapte
     if (value !== undefined) fields[key] = value;
   };
   set("description", stringField(initial.description, draft.description));
+  for (const key of ["command", "url", "cwd", "socket", "caFile"] as const) {
+    if (draft[key] !== initial[key]) {
+      const trimmed = draft[key].trim();
+      fields[key] = trimmed === "" ? null : trimmed;
+    }
+  }
+  if (draft.args !== initial.args) {
+    if (draft.args.trim() === "") fields.args = null;
+    else {
+      let parsed: unknown;
+      try { parsed = JSON.parse(draft.args); } catch { throw new Error("args must be a JSON array of strings"); }
+      if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === "string")) {
+        throw new Error("args must be a JSON array of strings");
+      }
+      fields.args = parsed;
+    }
+  }
+  const parseObjectPatch = (key: "envPatch" | "headersPatch" | "oauthPatch", field: string) => {
+    if (draft[key] === initial[key] || draft[key].trim() === "") return;
+    let parsed: unknown;
+    try { parsed = JSON.parse(draft[key]); } catch { throw new Error(`${field} patch must be a JSON object`); }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error(`${field} patch must be a JSON object`);
+    }
+    fields[field] = parsed;
+  };
+  parseObjectPatch("envPatch", "env");
+  parseObjectPatch("headersPatch", "headers");
+  parseObjectPatch("oauthPatch", "oauth");
+  if (draft.searchKeywords !== initial.searchKeywords) {
+    if (draft.searchKeywords.trim() === "") fields.searchKeywords = null;
+    else {
+      let parsed: unknown;
+      try { parsed = JSON.parse(draft.searchKeywords); } catch { throw new Error("searchKeywords must be a JSON object"); }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("searchKeywords must be a JSON object");
+      }
+      fields.searchKeywords = parsed;
+    }
+  }
   set("lifecycle", stringField(initial.lifecycle, draft.lifecycle));
   const idle = numberField(initial.idleTimeout, draft.idleTimeout);
   if (idle.error) throw new Error(`idleTimeout ${idle.error}`);
@@ -259,10 +319,66 @@ export function McpAdapterServerFieldsForm({
     <details className="mcp-config-lines">
       <summary className="mcp-config-line">{t("mcp.adapter.fieldsTitle")}</summary>
       <div className="mcp-config-lines">
+        {(adapter.projectOverrideFields?.length ?? 0) > 0 && (
+          <div className="mcp-config-lines">
+            <p className="mcp-config-line">{t("mcp.adapter.overrideFields", { fields: (adapter.projectOverrideFields ?? []).join(", ") })}</p>
+            {(adapter.projectOverrideFields ?? []).map((field) => (
+              <ConfigButton key={field} size="small" disabled={disabled} onClick={() => onSave({ [field]: null })}>
+                {t("mcp.adapter.resetField", { field })}
+              </ConfigButton>
+            ))}
+          </div>
+        )}
+        {adapter.fieldSources && Object.keys(adapter.fieldSources).length > 0 && (
+          <details className="mcp-config-lines">
+            <summary className="mcp-config-line">{t("mcp.adapter.fieldSources")}</summary>
+            {Object.entries(adapter.fieldSources).sort(([left], [right]) => left.localeCompare(right)).map(([field, source]) => (
+              <div className="mcp-config-line" key={field}>
+                <code className="mcp-config-chip">{field}</code>
+                <span>{source === "other" ? t("mcp.adapter.fieldSourceOther") : source}</span>
+              </div>
+            ))}
+          </details>
+        )}
         <label className="mcp-config-line">
           {t("mcp.adapter.description")}
           <input className="mcp-add-input" value={draft.description} disabled={disabled} onChange={(event) => set("description", event.target.value)} />
         </label>
+        <details className="mcp-config-lines">
+          <summary className="mcp-config-line">{t("mcp.adapter.connectionTitle")}</summary>
+          {(["command", "url", "cwd", "socket", "caFile"] as const).map((key) => (
+            <label className="mcp-config-line" key={key}>
+              {t(`mcp.adapter.field.${key}`)}
+              <input
+                className="mcp-add-input"
+                value={draft[key]}
+                disabled={disabled}
+                placeholder={String((key === "command" ? server.command : key === "url" ? server.url : key === "cwd" ? server.cwd : key === "socket" ? server.adapter?.socket : server.adapter?.caFile) ?? "")}
+                onChange={(event) => set(key, event.target.value)}
+              />
+            </label>
+          ))}
+          <label className="mcp-config-line">
+            {t("mcp.adapter.field.args")}
+            <textarea className="mcp-add-input" rows={2} value={draft.args} disabled={disabled} placeholder='["-y", "pkg"]' onChange={(event) => set("args", event.target.value)} />
+          </label>
+          <label className="mcp-config-line">
+            {t("mcp.adapter.field.env")}
+            <textarea className="mcp-add-input" rows={2} value={draft.envPatch} disabled={disabled} placeholder='{"KEY":"value","OLD_KEY":null}' onChange={(event) => set("envPatch", event.target.value)} />
+          </label>
+          <label className="mcp-config-line">
+            {t("mcp.adapter.field.headers")}
+            <textarea className="mcp-add-input" rows={2} value={draft.headersPatch} disabled={disabled} placeholder='{"X-Header":"value","Old":null}' onChange={(event) => set("headersPatch", event.target.value)} />
+          </label>
+          <label className="mcp-config-line">
+            {t("mcp.adapter.field.oauth")}
+            <textarea className="mcp-add-input" rows={2} value={draft.oauthPatch} disabled={disabled} placeholder='{"clientId":"...","scope":"..."}' onChange={(event) => set("oauthPatch", event.target.value)} />
+          </label>
+          <label className="mcp-config-line">
+            {t("mcp.adapter.field.searchKeywords")}
+            <textarea className="mcp-add-input" rows={2} value={draft.searchKeywords} disabled={disabled} placeholder='{"tool":["keyword"]}' onChange={(event) => set("searchKeywords", event.target.value)} />
+          </label>
+        </details>
         <label className="mcp-config-line">
           {t("mcp.adapter.lifecycle")}
           <select className="mcp-add-input" value={draft.lifecycle} disabled={disabled} onChange={(event) => set("lifecycle", event.target.value)}>
@@ -476,6 +592,7 @@ export function McpAdapterSettingsPanel({
   failure = null,
   onDoctor,
   onSave,
+  onSaveTopLevel,
 }: {
   data: McpResponse;
   cwd: string | null;
@@ -486,6 +603,7 @@ export function McpAdapterSettingsPanel({
   failure?: string | null;
   onDoctor?: () => void;
   onSave: (scope: McpAdapterSettingScope, patch: Record<string, unknown>) => void;
+  onSaveTopLevel?: (scope: McpAdapterSettingScope, patch: Record<string, unknown>) => void;
 }) {
   const { t } = useI18n();
   const adapter = data.adapter;
@@ -501,7 +619,41 @@ export function McpAdapterSettingsPanel({
   const [draft, setDraft] = useState<Record<string, string>>(initial);
   const [error, setError] = useState<string | null>(null);
   const [doctorArmed, setDoctorArmed] = useState(false);
+  const topLevelKey = JSON.stringify([
+    data.adapter?.configuredImports ?? [],
+    data.adapter?.claudePlugins ?? [],
+    data.adapter?.scriptTools ?? [],
+  ]);
+  const [importsDraft, setImportsDraft] = useState<string[]>(data.adapter?.configuredImports ?? []);
+  const [pluginsText, setPluginsText] = useState(() => JSON.stringify(data.adapter?.claudePlugins ?? [], null, 2));
+  const [scriptToolsText, setScriptToolsText] = useState(() => {
+    const tools = Object.fromEntries((data.adapter?.scriptTools ?? []).map((tool) => [
+      tool.name,
+      {
+        description: tool.description,
+        file: tool.file,
+        ...(tool.inputSchema !== undefined ? { inputSchema: tool.inputSchema } : {}),
+        ...(tool.declare !== undefined ? { declare: tool.declare } : {}),
+      },
+    ]));
+    return JSON.stringify(tools, null, 2);
+  });
   useEffect(() => { setDraft(initial); setError(null); }, [initial]);
+  useEffect(() => {
+    setImportsDraft(data.adapter?.configuredImports ?? []);
+    setPluginsText(JSON.stringify(data.adapter?.claudePlugins ?? [], null, 2));
+    const tools = Object.fromEntries((data.adapter?.scriptTools ?? []).map((tool) => [
+      tool.name,
+      {
+        description: tool.description,
+        file: tool.file,
+        ...(tool.inputSchema !== undefined ? { inputSchema: tool.inputSchema } : {}),
+        ...(tool.declare !== undefined ? { declare: tool.declare } : {}),
+      },
+    ]));
+    setScriptToolsText(JSON.stringify(tools, null, 2));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [topLevelKey]);
   const disabled = busy || controlsBusy;
   const doctorDisabled = disabled || doctorBusy || !onDoctor;
   const projectBlocked = scope === "project" && !cwd;
@@ -525,6 +677,30 @@ export function McpAdapterSettingsPanel({
       setError(parseError instanceof Error ? parseError.message : String(parseError));
     }
   };
+
+  const saveTopLevelJson = (kind: "claudePlugins" | "scriptTools", text: string) => {
+    setError(null);
+    if (!onSaveTopLevel) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      setError(t("mcp.adapter.invalidJson"));
+      return;
+    }
+    if (kind === "claudePlugins" && !Array.isArray(parsed)) {
+      setError(t("mcp.adapter.invalidJson"));
+      return;
+    }
+    if (kind === "scriptTools" && (!parsed || typeof parsed !== "object" || Array.isArray(parsed))) {
+      setError(t("mcp.adapter.invalidJson"));
+      return;
+    }
+    onSaveTopLevel(scope, { [kind]: parsed });
+  };
+
+  const knownSettingKeys = new Set(MCP_ADAPTER_SETTING_FIELDS.map((field) => field.key));
+  const unknownSettings = Object.fromEntries(Object.entries(settings).filter(([key]) => !knownSettingKeys.has(key)));
 
   return (
     <div className="mcp-config-lines">
@@ -552,9 +728,14 @@ export function McpAdapterSettingsPanel({
           {MCP_ADAPTER_SETTING_FIELDS.filter((meta) => meta.group === group.id).map((meta) => {
             const isDisabled = disabled || projectBlocked || (scope === "project" && meta.userGlobalOnly === true);
             const value = draft[meta.key] ?? "";
+            const source = adapter?.settingsSources?.[meta.key];
+            const targetLayer = data.backend === "pi-mcp-adapter-shared"
+              ? (scope === "global" ? "shared-global" : "shared-project")
+              : (scope === "global" ? "pi-global" : "pi-project");
             return (
               <label className="mcp-config-line" key={meta.key}>
                 <code className="mcp-config-chip">{meta.key}</code>
+                {source && <span className="mcp-config-line is-dim">{t("mcp.adapter.settingSource", { source })}</span>}
                 {meta.kind === "boolean" ? (
                   <select className="mcp-add-input" value={value} disabled={isDisabled} onChange={(event) => setDraft((current) => ({ ...current, [meta.key]: event.target.value }))}>
                     <option value="">{t("mcp.adapter.inherit")}</option>
@@ -571,7 +752,7 @@ export function McpAdapterSettingsPanel({
                 ) : (
                   <input className="mcp-add-input" inputMode={meta.kind === "number" ? "numeric" : undefined} value={value} disabled={isDisabled} onChange={(event) => setDraft((current) => ({ ...current, [meta.key]: event.target.value }))} />
                 )}
-                {settings[meta.key] !== undefined && (
+                {source === targetLayer && (
                   <ConfigButton size="small" disabled={isDisabled} onClick={() => onSave(scope, { [meta.key]: null })}>{t("mcp.adapter.resetSetting")}</ConfigButton>
                 )}
               </label>
@@ -582,6 +763,59 @@ export function McpAdapterSettingsPanel({
       <div>
         <ConfigButton size="small" disabled={disabled || projectBlocked} onClick={save}>{t("mcp.adapter.saveSettings")}</ConfigButton>
       </div>
+      {onSaveTopLevel && (
+        <details className="mcp-config-lines">
+          <summary className="mcp-config-line">{t("mcp.adapter.topLevelTitle")}</summary>
+          <div className="mcp-config-lines">
+            <div className="mcp-config-line">
+              <strong>{t("mcp.adapter.importsTitle")}</strong>
+              {MCP_ADAPTER_IMPORT_KINDS.map((kind) => {
+                const checked = importsDraft.includes(kind);
+                return (
+                  <label className="mcp-config-line" key={kind}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={disabled}
+                      onChange={(event) => setImportsDraft((current) => event.target.checked
+                        ? [...new Set([...current, kind])]
+                        : current.filter((item) => item !== kind))}
+                    />
+                    {kind}
+                  </label>
+                );
+              })}
+              <ConfigButton size="small" disabled={disabled} onClick={() => onSaveTopLevel(scope, { imports: importsDraft })}>
+                {t("mcp.adapter.saveImports")}
+              </ConfigButton>
+            </div>
+            <label className="mcp-config-line">
+              {t("mcp.adapter.claudePluginsTitle")}
+              <textarea className="mcp-add-input" rows={4} value={pluginsText} disabled={disabled} onChange={(event) => setPluginsText(event.target.value)} />
+            </label>
+            <div>
+              <ConfigButton size="small" disabled={disabled} onClick={() => saveTopLevelJson("claudePlugins", pluginsText)}>
+                {t("mcp.adapter.saveClaudePlugins")}
+              </ConfigButton>
+            </div>
+            <label className="mcp-config-line">
+              {t("mcp.adapter.scriptToolsTitle")}
+              <textarea className="mcp-add-input" rows={5} value={scriptToolsText} disabled={disabled} onChange={(event) => setScriptToolsText(event.target.value)} />
+            </label>
+            <div>
+              <ConfigButton size="small" disabled={disabled} onClick={() => saveTopLevelJson("scriptTools", scriptToolsText)}>
+                {t("mcp.adapter.saveScriptTools")}
+              </ConfigButton>
+            </div>
+            {Object.keys(unknownSettings).length > 0 && (
+              <label className="mcp-config-line">
+                {t("mcp.adapter.unknownSettings")}
+                <pre className="mcp-add-input">{JSON.stringify(unknownSettings, null, 2)}</pre>
+              </label>
+            )}
+          </div>
+        </details>
+      )}
       <div className="mcp-config-lines">
         <strong>{t("mcp.adapter.doctorTitle")}</strong>
         {!doctorArmed && (

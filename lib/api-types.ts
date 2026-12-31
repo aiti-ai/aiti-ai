@@ -392,6 +392,10 @@ export interface McpAdapterServerInfo {
     authServerMetadataUrl?: string;
     skipIssuerMetadataValidation?: boolean;
   };
+  /** Which direct config layer last set each top-level field (for provenance display). */
+  fieldSources?: Record<string, string>;
+  /** Fields a project override explicitly sets (adapter project entries). */
+  projectOverrideFields?: string[];
   hasCommand?: boolean;
   hasArgs?: boolean;
   hasUrl?: boolean;
@@ -434,6 +438,8 @@ export interface McpAdapterEffectiveServerInfo {
   hasSocket?: boolean;
 }
 
+export type McpAdapterApprovalState = "approved" | "required" | "untrusted";
+
 export interface McpAdapterInfo {
   active: true;
   version?: string;
@@ -450,11 +456,15 @@ export interface McpAdapterInfo {
   projectServers?: string[];
   provenance?: Record<string, McpAdapterProvenanceInfo>;
   effectiveServers?: Record<string, McpAdapterEffectiveServerInfo>;
+  /** Project-server approval state by server name (pi-mcp-adapter's own approval store). */
+  approvals?: Record<string, McpAdapterApprovalState>;
+  /** Which direct layer last set each top-level setting (for reset/source hints). */
+  settingsSources?: Record<string, string>;
   settings?: Record<string, unknown>;
   /** Top-level adapter config extras (sanitized/read-only in the panel). */
   configuredImports?: string[];
   claudePlugins?: { path: string; mcp?: boolean; skills?: boolean }[];
-  scriptTools?: { name: string; description: string; file: string; declare?: boolean }[];
+  scriptTools?: { name: string; description: string; file: string; inputSchema?: Record<string, unknown>; declare?: boolean }[];
   projectServerPolicy?: "ask" | "allow";
   scriptToolIssues?: string[];
   /** True when the read-only adapter probe could not run; the overview falls back to selected files. */
@@ -933,12 +943,24 @@ export interface McpSignInFlowInfo extends McpServerRef {
   joined?: true;
 }
 
+export interface ProjectAdapterMcpListing {
+  /** Project adapter files (`.mcp.json`, `.pi/mcp-adapter.json`) read for the dialog. */
+  files: McpConfigFileInfo[];
+  /** Project-scoped pi-mcp-adapter servers, described like `McpResponse.servers`. */
+  servers: McpServerInfo[];
+  /** Their approval state in pi-mcp-adapter's own approval store. */
+  approvals: Record<string, McpAdapterApprovalState>;
+  warnings?: string[];
+}
+
 /** What a project's `.pi/mcp.json` declares, as `GET /api/project-trust` lists it. */
 export interface ProjectMcpListing {
   /** The project file; absent only when listing failed (`mcpError`). */
   mcpFile?: McpConfigFileInfo;
   /** Its entries in file order, described like `McpResponse.servers`. */
   mcpServers: McpServerInfo[];
+  /** pi-mcp-adapter project servers and their approval state, when the adapter is active. */
+  adapter?: ProjectAdapterMcpListing;
   /** Listing failed unexpectedly. */
   mcpError?: string;
 }

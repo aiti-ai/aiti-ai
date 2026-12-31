@@ -1204,6 +1204,7 @@ export type McpActionRequest =
   | { action: "update-adapter-server"; scope: McpScope; name: string; fields: Record<string, unknown> }
   | { action: "set-adapter-settings"; scope: McpScope; patch: Record<string, unknown> }
   | { action: "set-adapter-enabled"; scope: McpScope; name: string; enabled: boolean }
+  | { action: "update-adapter-top-level"; scope: McpScope; patch: Record<string, unknown> }
   | { action: "adapter-doctor"; confirm: true };
 
 /** A refused change: the reason, plus the file and the server it names, and what a refused add says. */
