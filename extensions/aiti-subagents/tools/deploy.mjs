@@ -42,6 +42,7 @@ const ENTRIES = [
   'package.json',
   'upstream-fleet.js', // fork 引擎数据源（扫上游工件 + bridge-registry）
   'subagent-config.js', // 并发配置纯函数层（index.ts api /config 路由 require；漏拷 → 整个扩展 API 404）
+  'launch-availability.mjs', // launch-command API dependency; missing -> route returns 500
   'icon.svg',
   'client',      // 目录（源码）
   'dist',        // 构建产物（manifest client 字段指向 dist/，2026-09-10 dist 迁移）
