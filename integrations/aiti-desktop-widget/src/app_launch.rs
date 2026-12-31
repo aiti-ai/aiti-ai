@@ -92,12 +92,18 @@ pub fn find_runtime(dirs: &[PathBuf]) -> Option<Runtime> {
 }
 
 pub enum Nav {
-    Url { url: String, local_fs: bool },
+    Url {
+        url: String,
+        local_fs: bool,
+    },
     Home,
     /// A second launch asked the existing window to come forward.
     Show,
     /// The launcher forwarded a pending local file (home topology stdout event).
-    OpenFile { path: String, request_id: String },
+    OpenFile {
+        path: String,
+        request_id: String,
+    },
     /// The launcher process ended with this exit code.
     Exited(i32),
 }
