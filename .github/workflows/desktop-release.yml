@@ -220,22 +220,25 @@ jobs:
     needs: [validate, test]
     strategy:
       fail-fast: false
-      # Both dmgs run on the arm64 image: the x64 shell comes from the npm
-      # package and hdiutil/codesign are architecture-neutral, while the
-      # macos-15-intel runner pool queued the job for 15 minutes and GitHub
-      # cancelled it (2026-12-25).
+      # macOS builds run on the org-level self-hosted runner (label mac-23):
+      # GitHub's hosted macOS pool had a multi-day capacity outage — jobs
+      # queued 15 minutes and were cancelled with zero steps. The x64 shell
+      # comes from the npm package; hdiutil/codesign are architecture-neutral.
       matrix:
         include:
-          - os: macos-15
+          - os: mac-23
             arch: x64
-          - os: macos-15
+          - os: mac-23
             arch: arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      # mac-23 already ships Node 22 (nvm); setup-node downloads can stall on
+      # the self-hosted box, so use the preinstalled toolchain there.
       - uses: actions/setup-node@v7.2.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        if: matrix.os != 'mac-23'
         with:
           node-version: 22
       - name: Fetch the shell (npm, latest published platform package)
