@@ -137,13 +137,19 @@ jobs:
             asset: aiti-desktop-widget-win32-arm64.exe
             deployment: ""
             ext: ".exe"
-          - os: macos-15-intel
+          # macOS builds run on the org-level self-hosted runner (label mac-23):
+          # GitHub's hosted macOS pool had a multi-day capacity outage — jobs
+          # queued 15 minutes and were cancelled with zero steps (community
+          # discussions #212075/#211885). x86_64 builds natively; aarch64 is
+          # cross-compiled on the same Intel box (Apple clang cross-links the
+          # arm64 slice; dtolnay/rust-toolchain installs the target via `targets:`).
+          - os: mac-23
             target: x86_64-apple-darwin
             platform: darwin-x64
             asset: aiti-desktop-widget-darwin-x64
             deployment: "10.15"
             ext: ""
-          - os: macos-15
+          - os: mac-23
             target: aarch64-apple-darwin
             platform: darwin-arm64
             asset: aiti-desktop-widget-darwin-arm64
