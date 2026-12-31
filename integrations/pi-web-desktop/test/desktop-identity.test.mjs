@@ -45,5 +45,5 @@ test("the identity carries the launcher version, the pi-web floor and the channe
   assert.equal(identity.installMode, "unknown");
   assert.equal(identity.channel, "stable");
   assert.equal(identity.shellVersion, null);
-  assert.equal(launcherPackage().minShell, ">=0.3.1");
+  assert.equal(launcherPackage().minShell, ">=0.4.7");
 });
