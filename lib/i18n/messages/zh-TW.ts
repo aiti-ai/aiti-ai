@@ -1697,6 +1697,7 @@ export const zhTWLocale: LocalePlugin = {
     "mcp.adapter.testApproxHint": "Test 使用 Pi SDK 近似測試，不覆蓋適配器專屬欄位（lifecycle、inheritEnv、socket、requestHeadersCommand、bearerTokenStore 等）；適配器自身檢查請使用 Doctor。",
     "mcp.adapter.projectTrustNotice": "pi-mcp-adapter 的專案伺服器需要專案信任，並在 Pi 工作階段中獲得適配器審批後才會連線。",
     "mcp.adapter.sourcesTitle": "來源與有效設定",
+    "mcp.adapter.runtimeTitle": "執行時狀態（最近開啟的工作階段）",
     "mcp.adapter.toolList": "工具清單（每行一個）",
     "mcp.adapter.toolPrefix": "工具前綴",
     "mcp.trust.untrusted": "此專案未受信任，其 .pi/mcp.json 中的伺服器不會連線。",

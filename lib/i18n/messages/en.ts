@@ -1795,6 +1795,7 @@ export const enMessages = {
   "mcp.adapter.testApproxHint": "Test uses Pi Web's Pi-SDK approximation and does not cover adapter-only fields (lifecycle, inheritEnv, socket, requestHeadersCommand, bearerTokenStore...). Use Doctor for the adapter's own check.",
   "mcp.adapter.projectTrustNotice": "pi-mcp-adapter project servers need project trust and adapter approval in a Pi session before they connect.",
   "mcp.adapter.sourcesTitle": "Sources and effective config",
+  "mcp.adapter.runtimeTitle": "Runtime status (latest open session)",
   "mcp.adapter.toolList": "Tools (one per line)",
   "mcp.adapter.toolPrefix": "Tool prefix",
   "mcp.trust.untrusted": "This project is not trusted, so the servers in its .pi/mcp.json do not connect.",

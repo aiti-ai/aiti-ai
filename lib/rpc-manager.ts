@@ -1,6 +1,7 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 
 import { createAgentSessionFromServices, createAgentSessionServices, createEventBus, getAgentDir, initTheme, SessionManager, SettingsManager, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { forgetMcpAdapterRuntimeSnapshot, recordMcpAdapterRuntimeSnapshot } from "./mcp-adapter-status.ts";
 import { bundledPiPluginPaths } from "./pi-plugins.ts";
 
 import { randomUUID } from "crypto";
@@ -1319,6 +1320,9 @@ async function startReservedRpcSession(
         )
       : subagentBaseLoaderOptions?.extensionsOverride;
     const eventBus = createEventBus();
+    eventBus.on("pi-mcp-adapter/status/v1", (data) => {
+      try { recordMcpAdapterRuntimeSnapshot(smId, sessionCwd, data); } catch { /* status snapshots never affect a session */ }
+    });
     const webPlugins = new WebPluginHost(eventBus);
     // Before any wrapper exists: an extension's footer reads the git branch as it is created.
     await prepareGitBranchSource();
@@ -1600,6 +1604,7 @@ async function startReservedRpcSession(
     // onDestroy 守卫因单槽语义会被下面的分发注册覆盖——分发移到独立槽，守卫
     // 由 registerRpcWrapper 自己持有，不再在此重复）。
     wrapper.onAgentSessionEndDispatch((reason) => {
+      try { forgetMcpAdapterRuntimeSnapshot(smId); } catch { /* best effort */ }
       // Plan M: notify extensions of session destruction. destroy ≠ the
       // session truly ending — a fork swapping wrappers and idle-GC recycling
       // both pass through here; pass the reason through as-is so extensions

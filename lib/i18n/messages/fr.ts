@@ -1340,6 +1340,7 @@ export const frLocale: LocalePlugin = {
     "mcp.adapter.testApproxHint": "Test uses Pi Web's Pi-SDK approximation and does not cover adapter-only fields (lifecycle, inheritEnv, socket, requestHeadersCommand, bearerTokenStore...). Use Doctor for the adapter's own check.",
     "mcp.adapter.projectTrustNotice": "pi-mcp-adapter project servers need project trust and adapter approval in a Pi session before they connect.",
     "mcp.adapter.sourcesTitle": "Sources and effective config",
+    "mcp.adapter.runtimeTitle": "Runtime status (latest open session)",
     "mcp.adapter.toolList": "Tools (one per line or comma separated)",
     "mcp.adapter.toolPrefix": "Tool prefix",
     "mcp.trust.untrusted": "Ce projet n'est pas approuvé, donc les serveurs dans son fichier .pi/mcp.json ne se connectent pas.",

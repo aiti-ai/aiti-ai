@@ -58,6 +58,7 @@ import { detectExternalMcpAdapter } from "./mcp-external-adapter.ts";
 import { probeMcpAdapter } from "./mcp-adapter-probe.ts";
 import { mcpAdapterApprovalScope, mcpAdapterApprovalState, readMcpAdapterApprovals } from "./mcp-adapter-approvals.ts";
 import { adapterFieldSources, adapterSettingSources } from "./mcp-adapter-provenance.ts";
+import { latestMcpAdapterRuntimeSnapshot } from "./mcp-adapter-status.ts";
 import { parseMcpJsonc, stripMcpJsoncComments } from "./mcp-jsonc.ts";
 import { freshFolderTrustBreadth, getProjectTrustStatus, hasTrustRelevantEntries } from "./project-trust.ts";
 import { errorCode, errorMessage } from "./errors.ts";
@@ -1372,6 +1373,7 @@ export async function readMcpOverview(options: McpOverviewOptions): Promise<McpR
         homeDir,
         ...(project ? { cwd: project.cwd, allowedRoots: project.allowedRoots } : {}),
       }),
+      ...(latestMcpAdapterRuntimeSnapshot(project?.cwd) ? { runtime: latestMcpAdapterRuntimeSnapshot(project?.cwd)! } : {}),
       ...(probe.ok ? {
         sources: probe.sources,
         conflicts: probe.conflicts,

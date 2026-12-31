@@ -853,6 +853,22 @@ export function McpAdapterSettingsPanel({
           </div>
         ))}
       </div>
+      {adapter?.runtime && (
+        <div className="mcp-config-lines">
+          <strong>{t("mcp.adapter.runtimeTitle")}</strong>
+          <p className="mcp-config-line is-dim">{displayMcpPath(adapter.runtime.cwd)}</p>
+          {adapter.runtime.servers.map((server) => (
+            <div className="mcp-config-line" key={server.name}>
+              <code className="mcp-config-chip">{server.name}</code>
+              <span>{server.status}</span>
+              <span>{`${server.toolCount}${server.directToolCount ? `/${server.directToolCount}` : ""}`}</span>
+              {server.listenState && <span className="mcp-config-line is-dim">{server.listenState}</span>}
+              {server.blockedReason && <span className="mcp-config-line is-warning">{server.blockedReason}</span>}
+            </div>
+          ))}
+          {adapter.runtime.servers.length === 0 && <p className="mcp-config-line is-dim">{t("mcp.adapter.doctorEmpty")}</p>}
+        </div>
+      )}
       <div className="mcp-config-lines">
         <strong>{t("mcp.adapter.sourcesTitle")}</strong>
         {!adapter?.sources?.length && <p className="mcp-config-line is-dim">{t("mcp.adapter.probeUnavailable")}</p>}

@@ -460,6 +460,15 @@ export interface McpAdapterInfo {
   approvals?: Record<string, McpAdapterApprovalState>;
   /** Which direct layer last set each top-level setting (for reset/source hints). */
   settingsSources?: Record<string, string>;
+  /** Latest runtime status snapshot emitted by an open session (in-memory, this process only). */
+  runtime?: {
+    sessionId: string;
+    cwd: string;
+    updatedAt: number;
+    servers: { name: string; status: string; toolCount: number; directToolCount?: number; resourceCount?: number; listenState?: string; blockedReason?: string; disabled?: boolean; catalogStale?: boolean; failedAgoSeconds?: number }[];
+    totalTools?: number;
+    connectedCount?: number;
+  };
   settings?: Record<string, unknown>;
   /** Top-level adapter config extras (sanitized/read-only in the panel). */
   configuredImports?: string[];
