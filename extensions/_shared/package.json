@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/ext-shared",
-  "version": "0.1.64",
+  "version": "0.1.65",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -101,7 +101,7 @@
   },
   "license": "MIT",
   "aitiExtProtocol": "1.0",
-  "contentHash": "8b53d197a009679a",
+  "contentHash": "1ba3314f27360cfe",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
