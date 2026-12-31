@@ -104,13 +104,17 @@ try {
 }
 
 const groups = new Set([...CORE_GROUPS.map((group) => `core:${group}`), ...PLUGIN_GROUPS]);
+// App-defined commands (permissions/*.toml) live in Tauri's `__app-acl__` manifest
+// group; their permission names are unprefixed (`allow-app-home`).
+const APP_ACL_GROUP = "__app-acl__";
 const expected = new Set();
 for (const [group, manifest] of Object.entries(manifests)) {
-  if (!groups.has(group)) continue;
+  const isApp = group === APP_ACL_GROUP;
+  if (!isApp && !groups.has(group)) continue;
   for (const name of Object.keys(manifest.permissions || {})) {
     // `allow-*` only: `deny-*` entries would shadow the grants and are never needed here.
     if (!name.startsWith("allow-")) continue;
-    expected.add(name.includes(":") ? name : `${group}:${name}`);
+    expected.add(isApp ? name : name.includes(":") ? name : `${group}:${name}`);
   }
 }
 if (expected.size === 0) usage(`manifest ${manifestPath} lists no permissions for ${[...groups].join(", ")}`);
