@@ -822,7 +822,7 @@ export async function POST(req: Request) {
         } catch (error) {
           return writeRefusal(error).response();
         }
-        return overviewResponse(agentDir, project, backend);
+        return await overviewResponse(agentDir, project, backend);
       }
       case "set-adapter-enabled": {
         const notAdapter = adapterOnlyRefusal(backend);
